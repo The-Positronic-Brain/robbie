@@ -1,0 +1,49 @@
+# Threat model
+
+Spec §19.1 lists twelve threats; §19.2 lists the controls. This maps one to the other and
+states honestly which controls exist in this build and which are designed but not yet built.
+
+**Status key:** ✅ implemented and tested · 🟡 partially implemented · ⬜ designed, not built
+
+| #   | Threat (§19.1)                 | Controls (§19.2)                                                                                                                                              | Status                                                                                                     |
+| --- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 1   | Mobile token theft             | Short-lived tokens; device registration as a distinct principal; per-device revocation via `devices.revoked_at`; refresh tokens in OS secure storage          | 🟡 Device model and revocation check exist; secure storage is client-side, and no mobile client exists yet |
+| 2   | VPS compromise                 | Runtime role is a non-owner with `NOBYPASSRLS` and no DDL; database not exposed to the network; encrypted backups; separate administrative access             | 🟡 Roles and network posture done; backups not implemented                                                 |
+| 3   | **Cross-tenant leakage**       | `ENABLE` + `FORCE` RLS on every cognitive table; mandatory explicit scope; identical responses for "absent" and "forbidden"; automated non-interference suite | ✅ 26 tests in `tests/rls/`                                                                                |
+| 4   | Prompt injection in documents  | Model output is untrusted data, schema-validated, never granted authority (ADR 0006)                                                                          | 🟡 Enforced by architecture — no model path exists yet to exercise it                                      |
+| 5   | Memory poisoning               | Claims require evidence or an explicit user assertion; full provenance so derived state is findable; retraction cascades to dependents                        | ⬜ Fase 2                                                                                                  |
+| 6   | Malicious connector            | Sandboxed connectors with their own tokens; network egress allowlist; the model never receives credentials                                                    | ⬜ Fase 6                                                                                                  |
+| 7   | Compromised worker             | Compute workers hold no database credentials and receive only their leased job's payload; a worker cannot author evidence                                     | ✅ Enforced by role separation and worker-specific policies (migration 0007), tested                       |
+| 8   | Unencrypted backup             | Encrypted backup target; offline recovery keys; periodic restore tests                                                                                        | ⬜ Not implemented                                                                                         |
+| 9   | Organization insider           | Space-level roles; narrow time-bounded grants; append-only audit                                                                                              | 🟡 Roles and grants in schema and policies; grant issuance flow is Fase 6                                  |
+| 10  | Repeated action via retry      | Idempotency keys checked before work; payload-hash mismatch rejected as 409                                                                                   | ✅ Tested                                                                                                  |
+| 11  | Incomplete deletion            | Tombstone retained, payload destroyed, derived records removed, key material destroyed, deletion manifest reapplied after restore                             | ⬜ Designed in schema (`encryption_key_id`); Fase 1 (Epic D07)                                             |
+| 12  | Inference about data existence | Errors and metrics never confirm foreign objects; a forbidden read is indistinguishable from a nonexistent id; aggregates are policy-filtered                 | ✅ Tested, including `count(*)`                                                                            |
+
+## What is deliberately not defended against
+
+Stated plainly, because an unstated gap reads as an oversight.
+
+- **A compromised Brain Server host.** It holds the decryption keys and the database. §19.4
+  accepts this as the cost of centralization and answers it with backups, restore tests and
+  offline recovery keys rather than with in-server defences.
+- **A malicious installation owner.** The owner is the root of authority by design.
+- **Traffic analysis.** Request timing and sizes may reveal activity patterns.
+- **Denial of service.** Rate limits are listed in §19.2 but not implemented; a personal
+  installation is not internet-facing (§21.1).
+
+## The load-bearing test
+
+`pnpm test:rls` is the suite that must never go red. It asserts every clause of §8.4 against a
+real PostgreSQL, as `robbie_app` — the same non-owner role the API connects as. Running it as
+the schema owner would pass while proving nothing, because an owner bypasses its own policies
+unless `FORCE ROW LEVEL SECURITY` is set.
+
+Verified properties include:
+
+- a user with another tenant's exact UUID still gets nothing;
+- unset or empty scope returns zero rows rather than everything;
+- naming a space you cannot read does not widen results;
+- rows cannot be inserted into, or moved into, another tenant's space;
+- the audit trail accepts inserts and silently affects zero rows on update or delete;
+- the runtime roles cannot disable RLS or create policies of their own.

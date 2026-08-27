@@ -1,0 +1,47 @@
+# Shared image for the Node services (spec §22.4 — ghcr.io/the-positronic-brain/robbie-*).
+#
+# One Dockerfile parameterised by SERVICE rather than two near-identical ones: brain-api and
+# brain-worker share the same workspace, the same build and the same base.
+
+FROM node:24-bookworm-slim AS base
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS build
+ARG SERVICE
+# Manifests first, so a source-only change does not invalidate the dependency layer.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
+COPY packages/contracts/package.json    packages/contracts/
+COPY packages/db/package.json           packages/db/
+COPY packages/domain/package.json       packages/domain/
+COPY services/brain-api/package.json    services/brain-api/
+COPY services/brain-worker/package.json services/brain-worker/
+RUN pnpm install --frozen-lockfile
+
+COPY packages/ packages/
+COPY services/ services/
+RUN pnpm exec tsc --build
+
+# `pnpm deploy` — not `pnpm prune --prod`.
+#
+# The workspace packages are linked as symlinks into ../../packages, and pruning removes those
+# links, producing an image that builds cleanly and then fails at startup with
+# ERR_MODULE_NOT_FOUND. `deploy` resolves workspace dependencies into a real, self-contained
+# node_modules tree, which is exactly what a runtime image needs.
+RUN CI=true pnpm --filter "@robbie/${SERVICE}" deploy --prod --legacy /deploy
+
+FROM base AS runtime
+ARG SERVICE
+ENV SERVICE=${SERVICE}
+ENV NODE_ENV=production
+
+COPY --from=build --chown=node:node /deploy /app
+# The migration runner resolves these relative to packages/db; they are the authoritative
+# schema and are read at runtime, not baked in.
+COPY --chown=node:node infra/migrations /app/infra/migrations
+
+USER node
+
+CMD ["node", "dist/main.js"]

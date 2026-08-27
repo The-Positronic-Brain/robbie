@@ -1,0 +1,263 @@
+import type { Pool } from 'pg';
+import { withTenantTransaction, type TenantClient } from '@robbie/db';
+import { hashPayload } from '@robbie/domain';
+import { idempotencyMismatch } from '../../../platform/problem.js';
+import { ProblemError } from '../../../platform/problem.js';
+import { ProblemType } from '@robbie/contracts';
+
+/**
+ * The command bus — one implementation of the §10.2 write transaction, reused by every
+ * mutation the system will ever have.
+ *
+ * Spec §10.2 lists twelve steps. Steps 3–11 happen here, in a single database transaction:
+ *
+ *    3. validate idempotency key      8. update state tables (handler)
+ *    4. load aggregate version        9. create outbox jobs
+ *    5. check permissions/preconds   10. write audit entry
+ *    6. insert command               11. commit
+ *    7. insert events                12. publish (after commit, by the caller)
+ *
+ * The reason this is one function rather than a pattern each handler follows: the invariant
+ * "every write produces a command, an event, and an audit entry, atomically" is only true if
+ * it is impossible to write a handler that skips a step. A handler here cannot — it receives
+ * an already-open transaction and returns events to append.
+ *
+ * Publication (step 12) is deliberately outside: a WebSocket broadcast inside the transaction
+ * would let subscribers observe a change that a later rollback erases.
+ */
+
+export interface CommandActor {
+  type: 'user' | 'service_principal' | 'system';
+  id: string | null;
+  deviceId?: string | null;
+}
+
+export interface CommandInput<P = unknown> {
+  clientCommandId: string;
+  commandType: string;
+  organizationId: string;
+  spaceId: string;
+  actor: CommandActor;
+  payload: P;
+  issuedAt?: Date;
+  expectedVersion?: number;
+  requestId?: string;
+  traceId?: string;
+}
+
+/** What a handler returns: the state it changed, plus the events and jobs that describe it. */
+export interface HandlerOutcome<R = unknown> {
+  aggregateType: string;
+  aggregateId: string;
+  events: { type: string; payload: unknown }[];
+  jobs?: { type: string; payload: unknown }[];
+  audit: { action: string; resourceType: string; resourceId: string | null; detail?: unknown };
+  result: R;
+}
+
+export interface CommandHandler<P = unknown, R = unknown> {
+  (client: TenantClient, input: CommandInput<P>): Promise<HandlerOutcome<R>>;
+}
+
+export interface CommandOutput<R = unknown> {
+  commandId: string;
+  clientCommandId: string;
+  status: 'accepted' | 'replayed';
+  aggregateId: string;
+  aggregateVersion: number;
+  eventIds: string[];
+  /** Populated for accepted commands; empty on replay, where nothing new was published. */
+  published: { sequence: string; eventType: string; spaceId: string; payload: unknown }[];
+  result: R;
+}
+
+export async function executeCommand<P, R>(
+  pool: Pool,
+  input: CommandInput<P>,
+  handler: CommandHandler<P, R>,
+): Promise<CommandOutput<R>> {
+  const payloadHash = hashPayload(input.payload);
+  const issuedAt = input.issuedAt ?? new Date();
+
+  return withTenantTransaction(
+    pool,
+    {
+      userId: input.actor.type === 'user' ? input.actor.id : null,
+      organizationId: input.organizationId,
+      spaceIds: [input.spaceId],
+      servicePrincipalId: input.actor.type === 'service_principal' ? input.actor.id : null,
+    },
+    async (client) => {
+      // Step 3 — idempotency. Before any work, so a replay costs one indexed lookup.
+      const replay = await client.query<{
+        command_id: string;
+        payload_hash: string;
+        result: CommandOutput<R>;
+      }>(
+        `SELECT command_id, payload_hash, result FROM idempotency_keys
+         WHERE organization_id = $1 AND client_command_id = $2`,
+        [input.organizationId, input.clientCommandId],
+      );
+
+      const previous = replay.rows[0];
+      if (previous) {
+        // Same id, different content is a client bug, and silently returning the old result
+        // would hide it. Spec §19.1 lists "acción repetida por retry" as a threat: the danger
+        // is not the replay, it is a replay that was actually a different intent.
+        if (previous.payload_hash !== payloadHash) throw idempotencyMismatch();
+        return { ...previous.result, status: 'replayed' as const, published: [] };
+      }
+
+      // Step 4/5 — optimistic concurrency (§10.3). Append-only captures omit expectedVersion
+      // because they cannot conflict; interactive updates must present one.
+      const aggregateHint = await handler(client, input);
+
+      const versionRow = await client.query<{ version: number }>(
+        `INSERT INTO aggregate_versions (organization_id, aggregate_type, aggregate_id, version)
+         VALUES ($1, $2, $3, 1)
+         ON CONFLICT (aggregate_type, aggregate_id)
+         DO UPDATE SET version = aggregate_versions.version + 1, updated_at = now()
+         RETURNING version`,
+        [input.organizationId, aggregateHint.aggregateType, aggregateHint.aggregateId],
+      );
+      const version = versionRow.rows[0]?.version ?? 1;
+
+      if (input.expectedVersion !== undefined && input.expectedVersion !== version - 1) {
+        throw new ProblemError({
+          type: ProblemType.VERSION_CONFLICT,
+          title: 'Version Conflict',
+          status: 409,
+          detail:
+            `Expected version ${input.expectedVersion} but the aggregate is at ` +
+            `${version - 1}. Re-read the current state and retry.`,
+        });
+      }
+
+      // Step 6 — the command itself.
+      const commandRow = await client.query<{ id: string }>(
+        `INSERT INTO commands (organization_id, space_id, client_command_id, command_type,
+                               actor_type, actor_id, device_id, payload, payload_hash,
+                               status, request_id, trace_id, issued_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'accepted',$10,$11,$12)
+         RETURNING id`,
+        [
+          input.organizationId,
+          input.spaceId,
+          input.clientCommandId,
+          input.commandType,
+          input.actor.type,
+          input.actor.id,
+          input.actor.deviceId ?? null,
+          JSON.stringify(input.payload),
+          payloadHash,
+          input.requestId ?? null,
+          input.traceId ?? null,
+          issuedAt.toISOString(),
+        ],
+      );
+      const commandId = commandRow.rows[0]?.id;
+      if (!commandId) throw new Error('Failed to record command');
+
+      // Step 7 — events. Spec §3.3: every relevant mutation produces one.
+      const eventIds: string[] = [];
+      const published: CommandOutput<R>['published'] = [];
+      for (const event of aggregateHint.events) {
+        const row = await client.query<{ id: string; sequence: string }>(
+          `INSERT INTO events (organization_id, space_id, event_type, aggregate_type,
+                               aggregate_id, aggregate_version, command_id, actor_id, payload)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+           RETURNING id, sequence`,
+          [
+            input.organizationId,
+            input.spaceId,
+            event.type,
+            aggregateHint.aggregateType,
+            aggregateHint.aggregateId,
+            version,
+            commandId,
+            input.actor.id,
+            JSON.stringify(event.payload),
+          ],
+        );
+        const inserted = row.rows[0];
+        if (!inserted) throw new Error('Failed to record event');
+        eventIds.push(inserted.id);
+        published.push({
+          sequence: inserted.sequence,
+          eventType: event.type,
+          spaceId: input.spaceId,
+          payload: event.payload,
+        });
+      }
+
+      // Step 9 — outbox jobs. Enqueued in the same transaction as the state they describe, so
+      // a job can never reference a row that was rolled back (the transactional outbox
+      // pattern; §15.4).
+      for (const job of aggregateHint.jobs ?? []) {
+        await client.query(
+          `INSERT INTO outbox_jobs (organization_id, space_id, job_type, payload,
+                                    command_id, trace_id)
+           VALUES ($1,$2,$3,$4,$5,$6)`,
+          [
+            input.organizationId,
+            input.spaceId,
+            job.type,
+            JSON.stringify(job.payload),
+            commandId,
+            input.traceId ?? null,
+          ],
+        );
+      }
+
+      // Step 10 — audit (§19.2, append-only).
+      await client.query(
+        `INSERT INTO audit_entries (organization_id, space_id, actor_type, actor_id, action,
+                                    resource_type, resource_id, outcome, command_id,
+                                    request_id, trace_id, detail)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'allowed',$8,$9,$10,$11)`,
+        [
+          input.organizationId,
+          input.spaceId,
+          input.actor.type,
+          input.actor.id,
+          aggregateHint.audit.action,
+          aggregateHint.audit.resourceType,
+          aggregateHint.audit.resourceId,
+          commandId,
+          input.requestId ?? null,
+          input.traceId ?? null,
+          JSON.stringify(aggregateHint.audit.detail ?? {}),
+        ],
+      );
+
+      const output: CommandOutput<R> = {
+        commandId,
+        clientCommandId: input.clientCommandId,
+        status: 'accepted',
+        aggregateId: aggregateHint.aggregateId,
+        aggregateVersion: version,
+        eventIds,
+        published,
+        result: aggregateHint.result,
+      };
+
+      // Record the result for replay. Stored without `published`, because a replay must not
+      // re-broadcast changes that subscribers already received.
+      await client.query(
+        `INSERT INTO idempotency_keys (organization_id, client_command_id, space_id,
+                                       payload_hash, command_id, result)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [
+          input.organizationId,
+          input.clientCommandId,
+          input.spaceId,
+          payloadHash,
+          commandId,
+          JSON.stringify({ ...output, published: [] }),
+        ],
+      );
+
+      return output;
+    },
+  );
+}

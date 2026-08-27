@@ -1,0 +1,12 @@
+DROP POLICY IF EXISTS events_worker_read ON events;
+DROP POLICY IF EXISTS events_worker_insert ON events;
+DROP POLICY IF EXISTS audit_worker_insert ON audit_entries;
+DROP POLICY IF EXISTS segments_worker_delete ON document_segments;
+DROP POLICY IF EXISTS segments_worker_insert ON document_segments;
+DROP POLICY IF EXISTS segments_worker_read ON document_segments;
+DROP POLICY IF EXISTS documents_worker_insert ON documents;
+DROP POLICY IF EXISTS documents_worker_read ON documents;
+DROP POLICY IF EXISTS evidence_versions_worker_read ON evidence_versions;
+DROP POLICY IF EXISTS evidence_worker_update ON evidence;
+DROP POLICY IF EXISTS evidence_worker_read ON evidence;
+DROP FUNCTION IF EXISTS app_worker_in_job_scope(uuid, uuid);

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+LICENSE
+docs/openapi.json
+docs/plan-tecnico-v0.2.md
+brand/*.svg
+pnpm-lock.yaml

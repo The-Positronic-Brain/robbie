@@ -1,0 +1,57 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { Sensitivity, Timestamp, Uuid } from './primitives.js';
+
+/**
+ * Spec §3.6 — "Toda consulta requiere scopes explícitos. No existe 'buscar en todo' implícito."
+ *
+ * `space_ids` has minItems 1 and no default. A caller who omits it gets a 400, not a silently
+ * narrowed search over whatever the server guessed. This is the cheapest possible place to
+ * enforce the rule, and the schema makes it impossible to forget at a call site.
+ */
+export const SearchRequest = Type.Object({
+  query: Type.String({ minLength: 1, maxLength: 4000 }),
+  space_ids: Type.Array(Uuid, {
+    minItems: 1,
+    description: 'Explicit scope. Required — there is no implicit search-everything (spec §3.6).',
+  }),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 20 })),
+  /** Spec §12.1 step 3 — temporal validity filter. */
+  as_of: Type.Optional(Timestamp),
+  max_sensitivity: Type.Optional(Sensitivity),
+});
+export type SearchRequest = Static<typeof SearchRequest>;
+
+/**
+ * Spec §12.1 step 12 and §13.3 — results carry citations back to the segment they came from.
+ * A result the user cannot trace to evidence is not a result; it is a claim without support.
+ */
+export const Citation = Type.Object({
+  segment_id: Uuid,
+  evidence_id: Uuid,
+  /** Character offsets within the segment, for exact quoting (spec §11.3). */
+  start_offset: Type.Integer({ minimum: 0 }),
+  end_offset: Type.Integer({ minimum: 0 }),
+  snippet: Type.String(),
+});
+export type Citation = Static<typeof Citation>;
+
+export const SearchHit = Type.Object({
+  evidence_id: Uuid,
+  space_id: Uuid,
+  title: Type.Union([Type.String(), Type.Null()]),
+  score: Type.Number(),
+  /** Which retrieval arms produced this hit — for debugging RRF (spec §12.1 step 9). */
+  matched_by: Type.Array(Type.Union([Type.Literal('lexical'), Type.Literal('vector')])),
+  citations: Type.Array(Citation),
+  created_at: Timestamp,
+});
+export type SearchHit = Static<typeof SearchHit>;
+
+export const SearchResponse = Type.Object({
+  hits: Type.Array(SearchHit),
+  /** Echoed so a caller can prove which scopes were actually searched. */
+  searched_space_ids: Type.Array(Uuid),
+  total_candidates: Type.Integer(),
+  took_ms: Type.Integer(),
+});
+export type SearchResponse = Static<typeof SearchResponse>;

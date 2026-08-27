@@ -1,0 +1,159 @@
+<p align="center">
+  <img src="brand/horizontal_logo.svg" alt="The Positronic Brain" width="520">
+</p>
+
+<p align="center">
+  <strong>Continuity for human–AI work.</strong><br>
+  <em>Your work should survive every model.</em>
+</p>
+
+---
+
+**The Positronic Brain is an open cognitive infrastructure for verifiable continuity across
+people, agents, tools and models. Robbie is its self-hostable reference implementation.**
+
+The Positronic Brain preserves missions, evidence, beliefs, decisions, actions, outcomes and
+learning as portable, verifiable state. Robbie centralizes that state in an owner-controlled
+**Brain Server** and connects it to mobile, desktop, IDE, automation and AI interfaces —
+without allowing models to become the authority.
+
+## Status
+
+**Fase 0 — foundation and walking skeleton.** Early. Not usable as a second brain yet.
+
+What runs today is one complete path through the architecture, so that the load-bearing parts
+are proven by executing code rather than by a diagram:
+
+```
+authenticated user → explicit space scope → POST /v1/captures
+  → command + event + outbox job + audit entry, in ONE transaction
+  → worker leases the job (FOR UPDATE SKIP LOCKED) → segments → indexes
+  → POST /v1/search returns it with a citation to the exact span
+  → WS /v1/realtime delivered the change as it happened
+  → and a user in another organization cannot see any of it
+```
+
+| Area                                                       | State                                                   |
+| ---------------------------------------------------------- | ------------------------------------------------------- |
+| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                 |
+| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS, 26 tests**                |
+| Journal: commands, events, idempotency, outbox, audit      | Working                                                 |
+| Evidence: text capture, versions, segments                 | Working (text only)                                     |
+| Retrieval                                                  | Lexical full-text with citations                        |
+| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer |
+| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`            |
+| Compute worker protocol                                    | Python client; server endpoints are Fase 3              |
+| Missions, claims, contradictions                           | Not yet — Fase 2                                        |
+| Embeddings, hybrid retrieval                               | Not yet — Fase 3                                        |
+| Context compiler, MCP server                               | Not yet — Fase 4                                        |
+| Web, desktop, mobile apps                                  | Not yet — Fase 5                                        |
+| Actions and connectors                                     | Not yet — Fase 6                                        |
+
+Roadmap: [`docs/plan-tecnico-v0.2.md`](docs/plan-tecnico-v0.2.md) §27.
+
+## Design commitments
+
+These are not aspirations; they are enforced, and the tests fail when they are violated.
+
+1. **One authoritative writer.** PostgreSQL is the system of record, not a projection.
+2. **Every write is a command.** Clients request; the server validates and records.
+3. **Every mutation emits an event.** The journal is authoritative history.
+4. **Models propose, never write.** Model output is untrusted data with provenance.
+5. **Every record belongs to exactly one space.** No accidental sharing.
+6. **Every query names its scope.** There is no implicit "search everything".
+7. **A memory never confers authority.**
+8. **Original evidence is kept separate from inferences and indexes.**
+9. **Indexes are reconstructible.**
+10. **Everything is exportable**, without depending on any AI provider.
+
+## Quick start
+
+Requires Node 24+, pnpm 11+, and Docker.
+
+```bash
+pnpm install
+cp .env.example .env          # then change the passwords
+
+docker compose -f infra/compose/docker-compose.yml up -d postgres
+pnpm db:migrate && pnpm db:seed
+
+pnpm dev:api      # in one terminal
+pnpm dev:worker   # in another
+```
+
+Then walk the loop:
+
+```bash
+TOKEN=$(pnpm -s dev:token alice | tail -1)
+ORG=01930000-0000-7000-8000-0000000000a0
+SPACE=01930000-0000-7000-8000-0000000000a1
+
+curl -s -H "Authorization: Bearer $TOKEN" -H "X-Robbie-Organization: $ORG" \
+  localhost:8080/v1/me
+
+curl -s -X POST localhost:8080/v1/captures \
+  -H "Authorization: Bearer $TOKEN" -H "X-Robbie-Organization: $ORG" \
+  -H 'Content-Type: application/json' \
+  -d "{\"client_command_id\":\"$(uuidgen)\",\"device_id\":\"01930000-0000-7000-8000-0000000000ad\",
+       \"space_id\":\"$SPACE\",\"kind\":\"text\",\"title\":\"First capture\",
+       \"text\":\"The retrieval engine uses reciprocal rank fusion.\"}"
+
+curl -s -X POST localhost:8080/v1/search \
+  -H "Authorization: Bearer $TOKEN" -H "X-Robbie-Organization: $ORG" \
+  -H 'Content-Type: application/json' \
+  -d "{\"query\":\"reciprocal rank fusion\",\"space_ids\":[\"$SPACE\"]}"
+```
+
+The seed creates **two** organizations that must never see each other. Try Alice's token with
+Bob's organization id — you should get a 403, and Bob searching Alice's space should return
+nothing at all.
+
+> The dev issuer signs real JWTs with a shared secret and exists only so the identity _port_
+> can be exercised before an OIDC provider is wired up. `brain-api` refuses to start if it is
+> enabled with `NODE_ENV=production`.
+
+## Tests
+
+```bash
+pnpm test              # unit — pure domain logic
+pnpm test:integration  # real PostgreSQL via Testcontainers
+pnpm test:rls          # the multi-tenant non-interference matrix
+```
+
+`pnpm test:rls` is the suite that must never go red. It asserts every clause of §8.4 as the
+same non-owner role the API uses, including that knowing another tenant's exact UUID gets you
+nothing. See [`docs/threat-model.md`](docs/threat-model.md).
+
+## Layout
+
+```
+services/brain-api      HTTP, WebSocket, auth, commands, queries
+services/brain-worker   Deterministic jobs: ingestion, parsing, indexing
+services/ai-worker      Compute worker — no database access, by design
+packages/contracts      TypeBox schemas: wire types, validation, OpenAPI
+packages/domain         Pure domain logic; imports no framework or driver
+packages/db             Pool, tenant transactions, migrations
+infra/migrations        Versioned SQL — 0005 is the RLS boundary
+adr/                    Architecture decisions and why the alternatives lost
+docs/                   Spec, generated OpenAPI, threat model
+```
+
+## Documentation
+
+- [Technical plan v0.2](docs/plan-tecnico-v0.2.md) — the full specification (Spanish)
+- [Architecture decisions](adr/) — including [why AGPL](adr/0011-license-agpl.md) and
+  [why RLS](adr/0002-postgres-tenancy-and-rls.md)
+- [Threat model](docs/threat-model.md) — what is defended, and what is not
+- [Brand](brand/README.md) — identity, palette, voice
+- [Contributing](CONTRIBUTING.md)
+
+## License
+
+[AGPL-3.0-or-later](LICENSE). Running a modified Robbie as a network service obliges you to
+offer that modified source. Reasoning: [ADR 0011](adr/0011-license-agpl.md).
+
+---
+
+<sub>The literary names are public codenames within an explicit technical architecture. This
+project asserts no affiliation with, authorization by, or official status regarding Isaac
+Asimov, his estate, or any adaptation.</sub>

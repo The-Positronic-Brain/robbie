@@ -1,0 +1,66 @@
+import { ProblemType, type ProblemDetails } from '@robbie/contracts';
+
+/**
+ * RFC 9457 error responses (spec §20.3).
+ *
+ * Spec §8.4 requires that "errores y métricas no revelan existencia de objetos ajenos". The
+ * practical consequence is `notFound()`: a request for an object in another tenant's space and
+ * a request for a UUID that was never issued must be indistinguishable. So there is no
+ * `forbidden()` helper for object access — only for operations the caller may know exist.
+ */
+export class ProblemError extends Error {
+  readonly problem: ProblemDetails;
+
+  constructor(problem: ProblemDetails) {
+    super(problem.title);
+    this.name = 'ProblemError';
+    this.problem = problem;
+  }
+}
+
+export const badRequest = (detail: string, type: string = ProblemType.VALIDATION) =>
+  new ProblemError({ type, title: 'Bad Request', status: 400, detail });
+
+export const unauthenticated = (detail = 'Authentication required') =>
+  new ProblemError({
+    type: ProblemType.UNAUTHENTICATED,
+    title: 'Unauthenticated',
+    status: 401,
+    detail,
+  });
+
+/** For operations, not objects. Denying access to a *known* capability is safe to state. */
+export const forbidden = (detail: string) =>
+  new ProblemError({ type: ProblemType.FORBIDDEN, title: 'Forbidden', status: 403, detail });
+
+/**
+ * The response for "does not exist" AND for "exists but you may not see it". Callers must not
+ * be able to tell the two apart — that distinction is exactly the enumeration oracle §8.4
+ * forbids. The detail string is deliberately generic for the same reason.
+ */
+export const notFound = () =>
+  new ProblemError({
+    type: ProblemType.NOT_FOUND,
+    title: 'Not Found',
+    status: 404,
+    detail: 'No such resource in the requested scope.',
+  });
+
+/** Spec §3.6 — an unscoped query is refused, never silently narrowed. */
+export const scopeRequired = (detail: string) =>
+  new ProblemError({
+    type: ProblemType.SCOPE_REQUIRED,
+    title: 'Explicit Scope Required',
+    status: 400,
+    detail,
+  });
+
+export const idempotencyMismatch = () =>
+  new ProblemError({
+    type: ProblemType.IDEMPOTENCY_MISMATCH,
+    title: 'Idempotency Key Reused',
+    status: 409,
+    detail:
+      'This client_command_id was already used with a different payload. Generate a new id ' +
+      'for a new command, or resend the original payload to replay the result.',
+  });

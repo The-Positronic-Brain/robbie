@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS grants;
+DROP TABLE IF EXISTS service_principals;
+DROP TABLE IF EXISTS devices;
+DROP TABLE IF EXISTS space_memberships;
+DROP TABLE IF EXISTS spaces;
+DROP TABLE IF EXISTS team_memberships;
+DROP TABLE IF EXISTS teams;
+DROP TABLE IF EXISTS organization_memberships;
+DROP TABLE IF EXISTS organizations;
+DROP TABLE IF EXISTS auth_identities;
+DROP TABLE IF EXISTS users;

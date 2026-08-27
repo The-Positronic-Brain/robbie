@@ -1,0 +1,156 @@
+import { hashContent } from '@robbie/domain';
+import type { TenantClient } from '@robbie/db';
+import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import { badRequest } from '../../../platform/problem.js';
+
+/**
+ * capture.create — the write half of the walking skeleton (spec §11.2).
+ *
+ * The pipeline in §11.1 is received → stored → parsed → segmented → … → available. This
+ * handler is responsible for `received` and `stored` only, then hands off to a job. That
+ * split is the point: segmentation and indexing are slow and retryable, and doing them inline
+ * would put a capture at the mercy of a parser bug. The user's evidence is durable the
+ * instant this transaction commits; enrichment catches up.
+ *
+ * Spec §25 budgets accepted text capture at p95 < 300 ms, which is only achievable if the
+ * request path does no parsing.
+ */
+
+export interface CreateCapturePayload {
+  kind: 'text' | 'file' | 'audio' | 'image';
+  text?: string;
+  title?: string;
+  sensitivity?: 'public' | 'internal' | 'confidential' | 'secret';
+  occurredAt?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface CreateCaptureResult {
+  evidenceId: string;
+  contentHash: string;
+  ingestState: string;
+  createdAt: string;
+  deduplicated: boolean;
+}
+
+export async function createCaptureHandler(
+  client: TenantClient,
+  input: CommandInput<CreateCapturePayload>,
+): Promise<HandlerOutcome<CreateCaptureResult>> {
+  const { payload } = input;
+
+  // The skeleton implements the text path; file/audio/image need the resumable upload session
+  // from §11.2 step 2, which arrives with the object store in Fase 1.
+  if (payload.kind !== 'text') {
+    throw badRequest(
+      `Capture kind '${payload.kind}' requires an upload session, which is not implemented ` +
+        `yet (spec §11.2). Only 'text' capture is available in this build.`,
+    );
+  }
+  const text = payload.text?.trim();
+  if (!text) throw badRequest('A text capture requires a non-empty `text` field.');
+
+  const contentHash = hashContent(text);
+
+  // Spec §11.2 step 4 — deduplicate within the space, never across spaces. Two organizations
+  // holding identical bytes must not be able to learn that about each other, so the lookup is
+  // scoped to space_id and RLS confines it further.
+  const existing = await client.query<{ id: string; created_at: string; ingest_state: string }>(
+    `SELECT id, created_at, ingest_state FROM evidence
+     WHERE space_id = $1 AND content_hash = $2 AND deleted_at IS NULL
+     LIMIT 1`,
+    [input.spaceId, contentHash],
+  );
+
+  const duplicate = existing.rows[0];
+  if (duplicate) {
+    return {
+      aggregateType: 'evidence',
+      aggregateId: duplicate.id,
+      // Still an event: the fact that this content was captured again, by whom and when, is
+      // real history even though no new evidence row was created.
+      events: [
+        {
+          type: 'capture.deduplicated',
+          payload: { evidence_id: duplicate.id, content_hash: contentHash },
+        },
+      ],
+      audit: {
+        action: 'capture.create',
+        resourceType: 'evidence',
+        resourceId: duplicate.id,
+        detail: { deduplicated: true, content_hash: contentHash },
+      },
+      result: {
+        evidenceId: duplicate.id,
+        contentHash,
+        ingestState: duplicate.ingest_state,
+        createdAt: duplicate.created_at,
+        deduplicated: true,
+      },
+    };
+  }
+
+  const inserted = await client.query<{ id: string; created_at: string }>(
+    `INSERT INTO evidence (organization_id, space_id, kind, title, media_type, ingest_state,
+                           created_by, source_type, source_id, sensitivity, content_hash,
+                           valid_from, metadata)
+     VALUES ($1,$2,'text',$3,'text/plain','stored',$4,$5,$6,$7,$8,$9,$10)
+     RETURNING id, created_at`,
+    [
+      input.organizationId,
+      input.spaceId,
+      payload.title ?? null,
+      input.actor.id,
+      input.actor.deviceId ? 'device' : 'user',
+      input.actor.deviceId ?? input.actor.id,
+      payload.sensitivity ?? 'internal',
+      contentHash,
+      payload.occurredAt ?? null,
+      JSON.stringify(payload.metadata ?? {}),
+    ],
+  );
+  const evidence = inserted.rows[0];
+  if (!evidence) throw new Error('Failed to insert evidence');
+
+  // Version 1 holds the original text. Corrections append versions; the original is never
+  // overwritten (§1 "provenance, vigencia, corrección, retractación y olvido").
+  await client.query(
+    `INSERT INTO evidence_versions (evidence_id, version, text_content, byte_size, created_by)
+     VALUES ($1, 1, $2, $3, $4)`,
+    [evidence.id, text, Buffer.byteLength(text, 'utf8'), input.actor.id],
+  );
+
+  return {
+    aggregateType: 'evidence',
+    aggregateId: evidence.id,
+    events: [
+      {
+        type: 'capture.created',
+        payload: {
+          evidence_id: evidence.id,
+          kind: 'text',
+          title: payload.title ?? null,
+          content_hash: contentHash,
+          sensitivity: payload.sensitivity ?? 'internal',
+        },
+      },
+    ],
+    // Step 9 of §10.2. This is what carries the capture on to `segmented` and `indexed`.
+    jobs: [{ type: 'capture.index', payload: { evidence_id: evidence.id } }],
+    audit: {
+      action: 'capture.create',
+      resourceType: 'evidence',
+      resourceId: evidence.id,
+      // Non-sensitive detail only: the hash and size, never the captured text (§24).
+      detail: { content_hash: contentHash, bytes: Buffer.byteLength(text, 'utf8') },
+    },
+    result: {
+      evidenceId: evidence.id,
+      contentHash,
+      ingestState: 'stored',
+      createdAt: evidence.created_at,
+      deduplicated: false,
+    },
+  };
+}

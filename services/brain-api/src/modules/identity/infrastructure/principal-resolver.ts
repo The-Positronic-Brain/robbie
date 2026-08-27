@@ -1,0 +1,53 @@
+import type { Pool } from 'pg';
+import { withSystemTransaction } from '@robbie/db';
+import type { PrincipalResolver, VerifiedToken } from '../application/identity-provider.js';
+import type { Principal } from '../domain/principal.js';
+
+/**
+ * Maps a verified token to a local user via `resolve_auth_identity` (migration 0006).
+ *
+ * That function is SECURITY DEFINER and takes (issuer, subject) as arguments, so it answers
+ * only "who is this exact token holder" and cannot be turned into a user directory. See the
+ * header of 0006 for why the bootstrap path needs it at all.
+ */
+export class SqlPrincipalResolver implements PrincipalResolver {
+  readonly #pool: Pool;
+
+  constructor(pool: Pool) {
+    this.#pool = pool;
+  }
+
+  async resolve(token: VerifiedToken): Promise<Principal | null> {
+    return withSystemTransaction(this.#pool, async (client) => {
+      const { rows } = await client.query<{ user_id: string }>(
+        'SELECT user_id FROM resolve_auth_identity($1, $2)',
+        [token.issuer, token.subject],
+      );
+      const row = rows[0];
+      if (!row) return null;
+
+      // A token may name a device; we confirm the device belongs to this user before
+      // trusting it, so a stolen token cannot claim another user's device identity (§19.1).
+      //
+      // Via the bootstrap resolver, not a direct SELECT: at this point no app.user_id is set,
+      // so the devices_own policy would filter every row away and every session would look
+      // deviceless.
+      let deviceId: string | null = null;
+      if (token.deviceId) {
+        const device = await client.query<{ id: string }>(
+          'SELECT id FROM resolve_user_device($1, $2)',
+          [row.user_id, token.deviceId],
+        );
+        deviceId = device.rows[0]?.id ?? null;
+      }
+
+      return {
+        kind: 'user',
+        userId: row.user_id,
+        deviceId,
+        issuer: token.issuer,
+        subject: token.subject,
+      };
+    });
+  }
+}

@@ -1,0 +1,14 @@
+packages:
+  - 'packages/*'
+  - 'services/brain-api'
+  - 'services/brain-worker'
+
+# Dependencies permitted to run install scripts. esbuild fetches its platform binary that way
+# and tsx/vitest are unusable without it; the rest are native deps of testcontainers.
+# Anything not listed here is installed without executing its scripts (spec §19.2, dependency
+# scanning) — new entries should be a deliberate review step, not a reflex.
+allowBuilds:
+  cpu-features: true
+  esbuild: true
+  protobufjs: true
+  ssh2: true

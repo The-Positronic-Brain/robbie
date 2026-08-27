@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/contracts" },
+    { "path": "./packages/domain" },
+    { "path": "./packages/db" },
+    { "path": "./services/brain-api" },
+    { "path": "./services/brain-worker" }
+  ]
+}

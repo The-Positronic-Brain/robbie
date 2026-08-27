@@ -1,0 +1,94 @@
+# Robbie — personal deployment profile (spec §21.1).
+#
+# Deliberately few processes (spec §4): brain-api, brain-worker, PostgreSQL, and a
+# filesystem object store. §3.13 — "El MVP será un monolito modular, no microservicios."
+#
+# Caddy, S3, backups and an OIDC provider belong to the VPS profile (§21.3) and are not here.
+
+name: robbie
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: robbie_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: robbie
+    ports:
+      # Bound to loopback only. Spec §19.4: "no publicar PostgreSQL ni object store a
+      # Internet." The host port is configurable because a developer machine very often
+      # already runs PostgreSQL on 5432 and 5433 — if the chosen port is taken, Docker fails
+      # to publish and the symptom is a confusing authentication error from whatever else
+      # answers there.
+      - '127.0.0.1:${ROBBIE_POSTGRES_PORT:-5434}:5432'
+    volumes:
+      # PostgreSQL 18 images expect the mount at /var/lib/postgresql (not .../data), which
+      # puts the cluster in a version-named subdirectory and keeps `pg_upgrade --link`
+      # possible later. Mounting the old path makes the container refuse to start.
+      - postgres-data:/var/lib/postgresql
+      - ./init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U robbie_migrator -d robbie']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  brain-api:
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile.node
+      args:
+        SERVICE: brain-api
+    environment:
+      # NODE_ENV=development, deliberately.
+      #
+      # The only identity provider that exists today is the local dev issuer (spec §30
+      # decision 3, "port-first"), and brain-api refuses to start if that is enabled under
+      # NODE_ENV=production — which is exactly the guard we want. Rather than weaken the
+      # guard, this stack declares what it actually is: a personal/development deployment.
+      #
+      # Going to production means configuring a real OIDC provider (Fase 1: Zitadel),
+      # removing ROBBIE_DEV_ISSUER_SECRET, and setting NODE_ENV=production. The server will
+      # then refuse to start if the dev issuer was left behind.
+      NODE_ENV: development
+      ROBBIE_DEV_ISSUER_SECRET: ${ROBBIE_DEV_ISSUER_SECRET:?set ROBBIE_DEV_ISSUER_SECRET in .env}
+      ROBBIE_DATABASE_URL: postgres://robbie_app:${ROBBIE_APP_PASSWORD:-change-me-app}@postgres:5432/robbie
+      ROBBIE_API_HOST: 0.0.0.0
+      ROBBIE_API_PORT: 8080
+      ROBBIE_OIDC_ISSUER: ${ROBBIE_OIDC_ISSUER:-https://dev-issuer.robbie.localhost}
+      ROBBIE_OIDC_AUDIENCE: ${ROBBIE_OIDC_AUDIENCE:-robbie-brain-api}
+      ROBBIE_OBJECT_STORE_ROOT: /var/lib/robbie/objects
+      ROBBIE_LOG_LEVEL: ${ROBBIE_LOG_LEVEL:-info}
+    ports:
+      - '127.0.0.1:8080:8080'
+    volumes:
+      - object-store:/var/lib/robbie/objects
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  brain-worker:
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile.node
+      args:
+        SERVICE: brain-worker
+    environment:
+      NODE_ENV: production
+      # The worker has no identity provider and no HTTP surface, so production is correct here.
+      ROBBIE_WORKER_DATABASE_URL: postgres://robbie_worker:${ROBBIE_WORKER_PASSWORD:-change-me-worker}@postgres:5432/robbie
+      ROBBIE_DATABASE_URL: postgres://robbie_worker:${ROBBIE_WORKER_PASSWORD:-change-me-worker}@postgres:5432/robbie
+      ROBBIE_WORKER_POLL_MS: ${ROBBIE_WORKER_POLL_MS:-500}
+    volumes:
+      - object-store:/var/lib/robbie/objects
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  object-store:

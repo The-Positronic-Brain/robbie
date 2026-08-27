@@ -1,0 +1,73 @@
+-- Reverse of 0005. Policies drop with their tables, but this migration must be independently
+-- reversible so `db:migrate:down` can unwind step by step (CI asserts up/down/up).
+
+DROP POLICY IF EXISTS outbox_worker_update ON outbox_jobs;
+DROP POLICY IF EXISTS outbox_worker_lease ON outbox_jobs;
+DROP POLICY IF EXISTS outbox_tenant_insert ON outbox_jobs;
+DROP POLICY IF EXISTS outbox_tenant_read ON outbox_jobs;
+DROP POLICY IF EXISTS audit_insert ON audit_entries;
+DROP POLICY IF EXISTS audit_read ON audit_entries;
+DROP POLICY IF EXISTS aggregate_versions_all ON aggregate_versions;
+DROP POLICY IF EXISTS idempotency_insert ON idempotency_keys;
+DROP POLICY IF EXISTS idempotency_read ON idempotency_keys;
+DROP POLICY IF EXISTS events_insert ON events;
+DROP POLICY IF EXISTS events_read ON events;
+DROP POLICY IF EXISTS commands_insert ON commands;
+DROP POLICY IF EXISTS commands_read ON commands;
+DROP POLICY IF EXISTS segments_delete ON document_segments;
+DROP POLICY IF EXISTS segments_update ON document_segments;
+DROP POLICY IF EXISTS segments_insert ON document_segments;
+DROP POLICY IF EXISTS segments_read ON document_segments;
+DROP POLICY IF EXISTS documents_insert ON documents;
+DROP POLICY IF EXISTS documents_read ON documents;
+DROP POLICY IF EXISTS objects_insert ON objects;
+DROP POLICY IF EXISTS objects_read ON objects;
+DROP POLICY IF EXISTS evidence_versions_insert ON evidence_versions;
+DROP POLICY IF EXISTS evidence_versions_read ON evidence_versions;
+DROP POLICY IF EXISTS evidence_update ON evidence;
+DROP POLICY IF EXISTS evidence_insert ON evidence;
+DROP POLICY IF EXISTS evidence_read ON evidence;
+
+DROP POLICY IF EXISTS grants_visible ON grants;
+DROP POLICY IF EXISTS service_principals_in_org ON service_principals;
+DROP POLICY IF EXISTS devices_own ON devices;
+DROP POLICY IF EXISTS space_memberships_visible ON space_memberships;
+DROP POLICY IF EXISTS spaces_permitted ON spaces;
+DROP POLICY IF EXISTS team_memberships_visible ON team_memberships;
+DROP POLICY IF EXISTS teams_in_org ON teams;
+DROP POLICY IF EXISTS org_memberships_visible ON organization_memberships;
+DROP POLICY IF EXISTS organizations_member ON organizations;
+DROP POLICY IF EXISTS auth_identities_self ON auth_identities;
+DROP POLICY IF EXISTS users_self_and_co_members ON users;
+
+ALTER TABLE outbox_jobs        DISABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_entries      DISABLE ROW LEVEL SECURITY;
+ALTER TABLE aggregate_versions DISABLE ROW LEVEL SECURITY;
+ALTER TABLE idempotency_keys   DISABLE ROW LEVEL SECURITY;
+ALTER TABLE events             DISABLE ROW LEVEL SECURITY;
+ALTER TABLE commands           DISABLE ROW LEVEL SECURITY;
+ALTER TABLE document_segments  DISABLE ROW LEVEL SECURITY;
+ALTER TABLE documents          DISABLE ROW LEVEL SECURITY;
+ALTER TABLE objects            DISABLE ROW LEVEL SECURITY;
+ALTER TABLE evidence_versions  DISABLE ROW LEVEL SECURITY;
+ALTER TABLE evidence           DISABLE ROW LEVEL SECURITY;
+ALTER TABLE grants             DISABLE ROW LEVEL SECURITY;
+ALTER TABLE service_principals DISABLE ROW LEVEL SECURITY;
+ALTER TABLE devices            DISABLE ROW LEVEL SECURITY;
+ALTER TABLE space_memberships  DISABLE ROW LEVEL SECURITY;
+ALTER TABLE spaces             DISABLE ROW LEVEL SECURITY;
+ALTER TABLE team_memberships   DISABLE ROW LEVEL SECURITY;
+ALTER TABLE teams              DISABLE ROW LEVEL SECURITY;
+ALTER TABLE organization_memberships DISABLE ROW LEVEL SECURITY;
+ALTER TABLE organizations      DISABLE ROW LEVEL SECURITY;
+ALTER TABLE auth_identities    DISABLE ROW LEVEL SECURITY;
+ALTER TABLE users              DISABLE ROW LEVEL SECURITY;
+
+DROP FUNCTION IF EXISTS app_can_access_space(uuid, text);
+DROP FUNCTION IF EXISTS has_space_permission(uuid, uuid, text);
+DROP FUNCTION IF EXISTS app_space_role_level(text);
+DROP FUNCTION IF EXISTS app_permission_level(text);
+DROP FUNCTION IF EXISTS app_current_service_principal_id();
+DROP FUNCTION IF EXISTS app_current_space_ids();
+DROP FUNCTION IF EXISTS app_current_organization_id();
+DROP FUNCTION IF EXISTS app_current_user_id();
