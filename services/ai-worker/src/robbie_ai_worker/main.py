@@ -22,15 +22,19 @@ import time
 from collections.abc import Callable
 
 from .client import BrainClient
+from .embeddings import build_provider
 from .protocol import Job, JobFailure, JobLeaseRequest, JobResult, WorkerRegistration
 
 logger = logging.getLogger("robbie.ai_worker")
 
 JobHandler = Callable[[Job], JobResult]
 
-#: Fase 3 registers transcribe / ocr / embed / extract here. `echo` exists so the protocol is
-#: exercisable end to end today.
+#: Transcription, OCR and extraction join these in later phases.
 HANDLERS: dict[str, JobHandler] = {}
+
+#: Built once at import: the sentence-transformers provider loads a model, and paying that
+#: cost per job would dominate the runtime.
+_provider = build_provider()
 
 
 def handle_echo(job: Job) -> JobResult:
@@ -38,7 +42,39 @@ def handle_echo(job: Job) -> JobResult:
     return JobResult(output={"echo": job.payload}, duration_ms=0)
 
 
+def handle_embed(job: Job) -> JobResult:
+    """Embed the segments in this job (spec §11.2 step 8).
+
+    The job carries segment ids and their text and nothing else — no space, no evidence, no
+    way to ask for more. The server validates the shape, the dimensionality and that every
+    returned id was actually part of this job before it writes anything (§19.3).
+    """
+    segments = job.payload.get("segments", [])
+    if not segments:
+        raise ValueError("embed job carried no segments")
+
+    expected_dimensions = int(job.payload.get("dimensions", _provider.dimensions))
+    if expected_dimensions != _provider.dimensions:
+        # Fail loudly rather than return vectors the server will reject one at a time.
+        raise ValueError(
+            f"job expects {expected_dimensions}-dimensional vectors but "
+            f"{_provider.model_id} produces {_provider.dimensions}"
+        )
+
+    vectors = _provider.embed([segment["text"] for segment in segments])
+    return JobResult(
+        output={
+            "embeddings": [
+                {"segment_id": segment["segment_id"], "vector": vector}
+                for segment, vector in zip(segments, vectors)
+            ]
+        },
+        model_id=_provider.model_id,
+    )
+
+
 HANDLERS["echo"] = handle_echo
+HANDLERS["embed"] = handle_embed
 
 _running = True
 
@@ -87,7 +123,7 @@ def run() -> None:
 
         while _running:
             try:
-                jobs = client.lease(JobLeaseRequest(capabilities=capabilities))
+                jobs = client.lease(JobLeaseRequest(worker_id=worker_id, capabilities=capabilities))
             except Exception:
                 logger.exception("lease failed; retrying")
                 time.sleep(poll_seconds)

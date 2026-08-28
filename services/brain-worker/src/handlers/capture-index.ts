@@ -83,6 +83,39 @@ export async function captureIndexHandler(client: TenantClient, job: Job): Promi
     );
   }
 
+  /**
+   * Enqueue embedding as an AI job (§11.2 step 8).
+   *
+   * Deliberately a separate queue from outbox_jobs: this work is leased over HTTP by a
+   * process with no database credentials (§2.5), whereas outbox_jobs is internal work that
+   * brain-worker runs with a live connection. Merging the two queues would make it easy to
+   * hand an external worker an internal job by mistake.
+   *
+   * The job carries only segment ids and their text — never the evidence, the space, or
+   * anything the worker was not asked to look at. Sensitivity travels with it so §15.2's
+   * routing rule can keep a `secret` document away from a cloud endpoint.
+   */
+  if (segments.length > 0) {
+    await client.query(
+      `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                            required_capability, trace_id)
+       SELECT $1, $2, 'embed',
+              jsonb_build_object(
+                'segments', (
+                  SELECT jsonb_agg(jsonb_build_object('segment_id', s.id, 'text', s.content)
+                                   ORDER BY s.ordinal)
+                  FROM document_segments s
+                  WHERE s.evidence_id = $3 AND s.deleted_at IS NULL
+                ),
+                'dimensions', 384
+              ),
+              e.sensitivity, 'embed', $4
+       FROM evidence e
+       WHERE e.id = $3`,
+      [job.organizationId, job.spaceId, evidenceId, job.traceId],
+    );
+  }
+
   // `available` is the terminal state of §11.1 for the text path. A capture that also needed
   // enrichment or review would stop at `proposed` and wait for a decision instead.
   await client.query(

@@ -6,8 +6,26 @@
  * than eroding one convenient import at a time.
  */
 export { canonicalize, hashPayload, hashContent } from './hashing.js';
+export { hashClientSecret, verifyClientSecret } from './secrets.js';
+export {
+  embedWithHashing,
+  HASHING_EMBEDDING_MODEL_ID,
+  HASHING_EMBEDDING_DIMENSIONS,
+} from './hashing-embedding.js';
 export { backoffDelayMs, isDeadLettered, type BackoffOptions } from './backoff.js';
 export { segmentText, type Segment, type SegmentOptions } from './segmentation.js';
+export {
+  reciprocalRankFusion,
+  recallAtK,
+  ndcgAtK,
+  leakageRate,
+  citationPrecision,
+  percentile,
+  type RankedItem,
+  type FusionArm,
+  type FusedItem,
+  type RrfOptions,
+} from './rrf.js';
 export {
   collectDependents,
   claimIsAcceptable,

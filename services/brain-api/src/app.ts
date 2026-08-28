@@ -12,6 +12,7 @@ import type { IdentityProvider } from './modules/identity/application/identity-p
 import { Broadcaster } from './modules/journal/infrastructure/broadcaster.js';
 import { registerRoutes } from './routes/index.js';
 import { registerMissionRoutes } from './routes/missions.js';
+import { registerWorkerRoutes } from './routes/workers.js';
 
 export interface BuildOptions {
   config: ApiConfig;
@@ -141,6 +142,10 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
     },
     { prefix: '' },
   );
+
+  // Registered outside the user-auth scope: worker endpoints authenticate their own client
+  // credentials and must never accept a human session (§7.5).
+  await registerWorkerRoutes(app, { pool, config });
 
   await registerRealtime(app, { pool, broadcaster, identityProvider, principalResolver });
 

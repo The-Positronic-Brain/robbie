@@ -119,6 +119,9 @@ jobs:
           pip install -e ".[dev]"
           ruff check .
           ruff format --check .
+          # The embedding provider's behaviour is what the hybrid benchmark rests on, so it
+          # is tested here rather than only through the TypeScript side.
+          pytest -q
 
   build:
     name: Container images build
@@ -142,7 +145,7 @@ jobs:
 # Not yet wired, and the phase that activates each (spec §23):
 #   schema compatibility checks ......... Fase 4, once contracts have external consumers
 #   worker/connector contract tests ..... Fase 3 (workers) and Fase 6 (connectors)
-#   prompt injection / memory poisoning . Fase 3, when a model path exists to attack
+#   prompt injection / memory poisoning . Fase 3+, when a generative model path exists
 #   context golden tests ................ Fase 4, with the context compiler
 #   Playwright web and desktop .......... Fase 5, with the apps
 #   mobile smoke test ................... Fase 5, after the framework spike (ADR 0010)

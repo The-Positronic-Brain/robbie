@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import { hashClientSecret } from '@robbie/domain';
 
 /**
  * Development fixture: two organizations that must never see each other.
@@ -41,6 +42,12 @@ export const SEED = {
 } as const;
 
 export const DEV_ISSUER = 'https://dev-issuer.robbie.localhost';
+
+/**
+ * The client secret for both seeded agents. Development only — a real installation issues a
+ * secret once at registration and stores only its hash (spec §7.5).
+ */
+export const DEV_CLIENT_SECRET = 'dev-worker-secret-change-me';
 
 /** Idempotent: safe to run repeatedly against the same database. */
 export async function seed(pool: Pool, issuer = DEV_ISSUER): Promise<void> {
@@ -90,14 +97,20 @@ export async function seed(pool: Pool, issuer = DEV_ISSUER): Promise<void> {
       await client.query(
         `INSERT INTO service_principals (id, organization_id, name, kind, client_id,
                                          secret_hash, capabilities)
-         VALUES ($1, $2, $3, 'worker', $4, 'dev-only-not-a-real-secret',
-                 '["claim.propose"]'::jsonb)
-         ON CONFLICT (id) DO NOTHING`,
+         VALUES ($1, $2, $3, 'worker', $4, $5, '["claim.propose", "embed"]'::jsonb)
+         -- Refresh the credential on re-seed rather than DO NOTHING: an existing development
+         -- database would otherwise keep whatever hash it was first created with, and the
+         -- agent would fail to authenticate for reasons nothing in the output explains.
+         ON CONFLICT (id) DO UPDATE
+           SET secret_hash = EXCLUDED.secret_hash,
+               capabilities = EXCLUDED.capabilities`,
         [
           person.servicePrincipalId,
           person.organizationId,
           `${person.subject}-agent`,
           `${person.subject}-agent`,
+          // The column holds hashes. Seeding a placeholder made the auth path untestable.
+          hashClientSecret(DEV_CLIENT_SECRET),
         ],
       );
       await client.query(

@@ -1,5 +1,12 @@
 import { Type, type Static } from '@sinclair/typebox';
 
+// Imported for its side effect, and imported HERE specifically: every format-bearing type in
+// this package is defined below, so registering formats alongside them makes it impossible to
+// obtain a `Uuid` or `Timestamp` whose format is unregistered. Putting this only in index.ts
+// left a gap — a module importing `./primitives.js` directly got schemas that reject valid
+// input, which is exactly how the compute worker's correct results came to be rejected.
+import './formats.js';
+
 /**
  * Contract rules from spec §20.3:
  *   - UUIDv7 for sortable IDs

@@ -45,6 +45,10 @@ Verified properties include:
 - an agent acts only through a grant naming it, never by inheriting its owner's permissions,
   and goes inert the moment that grant is revoked;
 - a retraction cascade cannot flag a claim in another tenant's space;
+- embeddings cannot be read, overwritten, or probed by nearest-neighbour search across
+  tenants — a stolen vector leaks meaning even when no text column was selected;
+- a tenant cannot insert or alter a model endpoint, which would let it point inference at a
+  host it controls;
 - unset or empty scope returns zero rows rather than everything;
 - naming a space you cannot read does not widen results;
 - rows cannot be inserted into, or moved into, another tenant's space;

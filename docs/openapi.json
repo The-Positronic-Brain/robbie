@@ -115,6 +115,117 @@
         }
       }
     },
+    "/v1/auth/token": {
+      "post": {
+        "operationId": "issueWorkerToken",
+        "summary": "Client-credentials grant for a service principal (spec §7.5). Human sessions use Authorization Code + PKCE against the configured OIDC provider instead.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "grant_type",
+                  "client_id",
+                  "client_secret"
+                ],
+                "properties": {
+                  "grant_type": {
+                    "const": "client_credentials",
+                    "type": "string"
+                  },
+                  "client_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "client_secret": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "access_token",
+                    "token_type",
+                    "expires_in"
+                  ],
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "const": "Bearer",
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/captures": {
       "post": {
         "operationId": "createCapture",
@@ -3845,6 +3956,23 @@
                         "type": "string"
                       }
                     ]
+                  },
+                  "strategy": {
+                    "default": "hybrid",
+                    "anyOf": [
+                      {
+                        "const": "lexical",
+                        "type": "string"
+                      },
+                      {
+                        "const": "vector",
+                        "type": "string"
+                      },
+                      {
+                        "const": "hybrid",
+                        "type": "string"
+                      }
+                    ]
                   }
                 }
               }
@@ -3961,6 +4089,9 @@
                         }
                       }
                     },
+                    "strategy": {
+                      "type": "string"
+                    },
                     "searched_space_ids": {
                       "type": "array",
                       "items": {
@@ -4036,6 +4167,783 @@
         ],
         "responses": {
           "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workers/heartbeat": {
+      "post": {
+        "operationId": "workerHeartbeat",
+        "summary": "Keep leases alive. A silent worker has its jobs reclaimed (§15.4).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "worker_id"
+                ],
+                "properties": {
+                  "worker_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workers/jobs/lease": {
+      "post": {
+        "operationId": "leaseJobs",
+        "summary": "Lease jobs matching this worker capabilities, within its organization and its sensitivity ceiling (spec §15.2, §15.3).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "worker_id",
+                  "capabilities"
+                ],
+                "properties": {
+                  "worker_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  },
+                  "capabilities": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "max_jobs": {
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 1,
+                    "type": "integer"
+                  },
+                  "lease_seconds": {
+                    "minimum": 30,
+                    "maximum": 3600,
+                    "default": 300,
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "jobs"
+                  ],
+                  "properties": {
+                    "jobs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "job_type",
+                          "payload",
+                          "lease_until",
+                          "attempt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "job_type": {
+                            "type": "string"
+                          },
+                          "payload": {},
+                          "lease_until": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "attempt": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workers/jobs/{id}/complete": {
+      "post": {
+        "operationId": "completeJob",
+        "summary": "Return a typed result. Validated against the schema for the job type before anything is written; the server decides whether to accept (spec §3.4, §19.3).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "output"
+                ],
+                "properties": {
+                  "output": {},
+                  "model_id": {
+                    "type": "string"
+                  },
+                  "prompt_version": {
+                    "type": "string"
+                  },
+                  "confidence": {
+                    "minimum": 0,
+                    "maximum": 1,
+                    "type": "number"
+                  },
+                  "duration_ms": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workers/jobs/{id}/fail": {
+      "post": {
+        "operationId": "failJob",
+        "summary": "Report a failure. Non-retryable failures dead-letter immediately.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "error_code",
+                  "message"
+                ],
+                "properties": {
+                  "error_code": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workers/register": {
+      "post": {
+        "operationId": "registerWorker",
+        "summary": "Announce a worker and its capabilities. The requested sensitivity ceiling is clamped to what the service principal is permitted (spec §15.2).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "capabilities"
+                ],
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "capabilities": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "sensitivity_ceiling": {
+                    "description": "Ceiling that a compute target must satisfy before it may see this object.",
+                    "anyOf": [
+                      {
+                        "const": "public",
+                        "type": "string"
+                      },
+                      {
+                        "const": "internal",
+                        "type": "string"
+                      },
+                      {
+                        "const": "confidential",
+                        "type": "string"
+                      },
+                      {
+                        "const": "secret",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "worker_id",
+                    "organization_id",
+                    "sensitivity_ceiling"
+                  ],
+                  "properties": {
+                    "worker_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "organization_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "sensitivity_ceiling": {
+                      "description": "Ceiling that a compute target must satisfy before it may see this object.",
+                      "anyOf": [
+                        {
+                          "const": "public",
+                          "type": "string"
+                        },
+                        {
+                          "const": "internal",
+                          "type": "string"
+                        },
+                        {
+                          "const": "confidential",
+                          "type": "string"
+                        },
+                        {
+                          "const": "secret",
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
             "description": "Problem Details (RFC 9457)",
             "content": {
               "application/problem+json": {

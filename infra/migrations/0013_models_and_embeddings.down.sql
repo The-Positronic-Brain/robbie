@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS evaluation_runs;
+DROP TABLE IF EXISTS evaluation_cases;
+DROP TABLE IF EXISTS segment_embeddings;
+ALTER TABLE document_segments DROP COLUMN IF EXISTS embedded_at;
+ALTER TABLE document_segments ADD COLUMN embedding vector(768);
+DROP TABLE IF EXISTS ai_job_attempts;
+DROP TABLE IF EXISTS ai_jobs;
+DROP TABLE IF EXISTS compute_workers;
+DROP TABLE IF EXISTS prompt_templates;
+DROP TABLE IF EXISTS model_endpoints;
+ALTER TABLE service_principals DROP COLUMN IF EXISTS max_sensitivity;

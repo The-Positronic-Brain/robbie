@@ -14,7 +14,8 @@ import { executeCommand } from '../modules/journal/application/command-bus.js';
 import { readChanges } from '../modules/journal/application/changes.js';
 import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 import { createCaptureHandler } from '../modules/evidence/application/create-capture.js';
-import { search } from '../modules/retrieval/application/search.js';
+import { hybridSearch } from '../modules/retrieval/application/hybrid-search.js';
+import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie/domain';
 import { badRequest, forbidden, notFound, scopeRequired } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
 
@@ -206,12 +207,27 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
     async (request) => {
       const { user, organizationId } = requireUser(request);
       const body = request.body as typeof SearchRequest.static;
-      return search(
+      const strategy = body.strategy ?? 'hybrid';
+
+      /**
+       * Queries are embedded inline rather than through the job queue: §25 budgets hybrid
+       * search at p95 < 1.5 s, and a queue round-trip would spend most of that on scheduling.
+       * `embedWithHashing` is byte-identical to the worker's document embedding, which
+       * `tests/integration/embedding-parity.test.ts` enforces.
+       *
+       * With a real semantic model configured this path changes: query embedding then goes
+       * through the model gateway (§15, Epic G06).
+       */
+      const queryVector = strategy === 'lexical' ? undefined : embedWithHashing(body.query);
+
+      return hybridSearch(
         pool,
         { userId: user.userId, organizationId },
         {
           query: body.query,
           spaceIds: body.space_ids,
+          strategy,
+          ...(queryVector ? { queryVector, modelId: HASHING_EMBEDDING_MODEL_ID } : {}),
           ...(body.limit !== undefined ? { limit: body.limit } : {}),
           ...(body.as_of !== undefined ? { asOf: body.as_of } : {}),
           ...(body.max_sensitivity !== undefined ? { maxSensitivity: body.max_sensitivity } : {}),

@@ -14,4 +14,4 @@ export {
   type TenantClient,
 } from './tenant-context.js';
 export { migrateUp, migrateDown, migrationStatus, discoverMigrations } from './migrate.js';
-export { seed, SEED, DEV_ISSUER } from './seed.js';
+export { seed, SEED, DEV_ISSUER, DEV_CLIENT_SECRET } from './seed.js';

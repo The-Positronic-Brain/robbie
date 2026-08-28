@@ -18,6 +18,17 @@ export const SearchRequest = Type.Object({
   /** Spec §12.1 step 3 — temporal validity filter. */
   as_of: Type.Optional(Timestamp),
   max_sensitivity: Type.Optional(Sensitivity),
+  /**
+   * Which arms to run (spec §12.1). `hybrid` is the default and the one meant for real use;
+   * `lexical` and `vector` exist so the evaluation suite can measure each arm against the
+   * others through the same code path production uses — a benchmark that bypasses the API
+   * measures something nobody runs (§12.4).
+   */
+  strategy: Type.Optional(
+    Type.Union([Type.Literal('lexical'), Type.Literal('vector'), Type.Literal('hybrid')], {
+      default: 'hybrid',
+    }),
+  ),
 });
 export type SearchRequest = Static<typeof SearchRequest>;
 
@@ -49,6 +60,8 @@ export type SearchHit = Static<typeof SearchHit>;
 
 export const SearchResponse = Type.Object({
   hits: Type.Array(SearchHit),
+  /** Echoed so a benchmark run records which arms actually produced its numbers. */
+  strategy: Type.Optional(Type.String()),
   /** Echoed so a caller can prove which scopes were actually searched. */
   searched_space_ids: Type.Array(Uuid),
   total_candidates: Type.Integer(),

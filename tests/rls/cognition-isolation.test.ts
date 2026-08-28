@@ -303,9 +303,22 @@ describe('every tenant table forces row level security', () => {
     const { rows } = await db.migratorPool.query<{ relname: string }>(
       `SELECT relname FROM pg_class
        WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
-         AND relname NOT IN ('schema_migrations','users','auth_identities','organizations',
-                             'organization_memberships','teams','team_memberships','spaces',
-                             'space_memberships','devices','service_principals','grants')
+         AND relname NOT IN (
+           -- Bookkeeping, owned by the migration runner.
+           'schema_migrations',
+           -- Tenancy tables: ENABLE but not FORCE, so the SECURITY DEFINER permission
+           -- function can resolve memberships without recursing through its own policies
+           -- (see migration 0005). The runtime roles are not their owner, so they remain
+           -- fully constrained.
+           'users','auth_identities','organizations','organization_memberships','teams',
+           'team_memberships','spaces','space_memberships','devices','service_principals',
+           'grants',
+           -- Installation configuration, not tenant data, and with no tenancy column to
+           -- write a policy against. Protected by GRANTs instead: the runtime roles may
+           -- SELECT and may not write (migration 0014), because a tenant that could add a
+           -- model endpoint could point inference at a host it controls.
+           'model_endpoints','prompt_templates'
+         )
          AND NOT relforcerowsecurity
        ORDER BY relname`,
     );

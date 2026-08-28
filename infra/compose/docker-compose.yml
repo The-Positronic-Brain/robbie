@@ -89,6 +89,25 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  ai-worker:
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile.python
+    environment:
+      ROBBIE_API_URL: http://brain-api:8080
+      ROBBIE_WORKER_CLIENT_ID: ${ROBBIE_WORKER_CLIENT_ID:-alice-agent}
+      ROBBIE_WORKER_CLIENT_SECRET: ${ROBBIE_WORKER_CLIENT_SECRET:-dev-worker-secret-change-me}
+      ROBBIE_WORKER_NAME: ai-worker
+      # `hashing` needs no model download and works offline. Set this to
+      # `sentence-transformers` (and install the `semantic` extra) for real semantic search —
+      # see ADR 0013 for what that changes.
+      ROBBIE_EMBEDDING_PROVIDER: ${ROBBIE_EMBEDDING_PROVIDER:-hashing}
+      ROBBIE_WORKER_POLL_SECONDS: ${ROBBIE_WORKER_POLL_SECONDS:-2}
+    depends_on:
+      brain-api:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   postgres-data:
   object-store:

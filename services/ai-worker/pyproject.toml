@@ -11,6 +11,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3", "ruff>=0.8"]
+# Real semantic embeddings. Pulls in torch, so it is deliberately optional: the default
+# hashing provider makes the pipeline runnable and testable with no model download.
+semantic = ["sentence-transformers>=3.0"]
 
 [project.scripts]
 robbie-ai-worker = "robbie_ai_worker.main:run"

@@ -1,0 +1,23 @@
+DROP POLICY IF EXISTS compute_workers_update ON compute_workers;
+DROP POLICY IF EXISTS compute_workers_insert ON compute_workers;
+DROP POLICY IF EXISTS compute_workers_read ON compute_workers;
+DROP POLICY IF EXISTS evaluation_runs_insert ON evaluation_runs;
+DROP POLICY IF EXISTS evaluation_runs_read ON evaluation_runs;
+DROP POLICY IF EXISTS evaluation_cases_delete ON evaluation_cases;
+DROP POLICY IF EXISTS evaluation_cases_insert ON evaluation_cases;
+DROP POLICY IF EXISTS evaluation_cases_read ON evaluation_cases;
+DROP POLICY IF EXISTS segment_embeddings_delete ON segment_embeddings;
+DROP POLICY IF EXISTS segment_embeddings_insert ON segment_embeddings;
+DROP POLICY IF EXISTS segment_embeddings_read ON segment_embeddings;
+DROP POLICY IF EXISTS ai_job_attempts_insert ON ai_job_attempts;
+DROP POLICY IF EXISTS ai_job_attempts_read ON ai_job_attempts;
+DROP POLICY IF EXISTS ai_jobs_update ON ai_jobs;
+DROP POLICY IF EXISTS ai_jobs_insert ON ai_jobs;
+DROP POLICY IF EXISTS ai_jobs_read ON ai_jobs;
+
+ALTER TABLE compute_workers    DISABLE ROW LEVEL SECURITY;
+ALTER TABLE evaluation_runs    DISABLE ROW LEVEL SECURITY;
+ALTER TABLE evaluation_cases   DISABLE ROW LEVEL SECURITY;
+ALTER TABLE segment_embeddings DISABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_job_attempts    DISABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_jobs            DISABLE ROW LEVEL SECURITY;

@@ -30,6 +30,7 @@ class WorkerRegistration(BaseModel):
 class JobLeaseRequest(BaseModel):
     """POST /v1/workers/jobs/lease."""
 
+    worker_id: str
     capabilities: list[str]
     max_jobs: int = Field(default=1, ge=1, le=10)
     lease_seconds: int = Field(default=300, ge=30, le=3600)

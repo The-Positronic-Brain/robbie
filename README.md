@@ -19,7 +19,7 @@ without allowing models to become the authority.
 
 ## Status
 
-**Fase 2 — missions and the cognitive kernel.** Early. Not usable as a second brain yet.
+**Fase 3 — ingest and retrieval.** Early. Not usable as a second brain yet.
 
 What runs today is one complete path through the architecture, so that the load-bearing parts
 are proven by executing code rather than by a diagram:
@@ -143,9 +143,32 @@ both `verified_claims` and `claims_needing_review`.
 
 ```bash
 pnpm test              # unit — pure domain logic
-pnpm test:integration  # real PostgreSQL via Testcontainers
+pnpm test:integration  # real PostgreSQL via Testcontainers, incl. the retrieval benchmark
 pnpm test:rls          # the multi-tenant non-interference matrix
 ```
+
+### The retrieval benchmark
+
+`pnpm test:integration` runs `tests/integration/retrieval-benchmark.test.ts`, which asserts
+the three claims of the Fase 3 gate separately — citations, scope, and beating the lexical
+baseline — and prints the comparison:
+
+```
+  strategy   recall@1  recall@5  nDCG@10  citations  leakage  p50   p95
+  ---------------------------------------------------------------------
+  lexical       0.500     0.500    0.500      1.000    0.000     3     5
+  vector        1.000     1.000    1.000      1.000    0.000     4     4
+  hybrid        1.000     1.000    1.000      1.000    0.000     5     7
+```
+
+The cases are in `evals/retrieval/dataset.ts`. They target a real weakness: PostgreSQL
+full-text search is configured with the `simple` dictionary, which does no stemming, so
+`deadline` and `deadlines` are unrelated terms to the lexical arm and a transposed letter is a
+different word. Character n-gram embeddings close exactly that gap.
+
+The shipped default provider does **not** do synonymy — `deadline` and `due date` share no
+characters. That needs `ROBBIE_EMBEDDING_PROVIDER=sentence-transformers`; see
+[ADR 0013](adr/0013-hybrid-retrieval-and-embedding-provider.md).
 
 `pnpm test:rls` is the suite that must never go red. It asserts every clause of §8.4 as the
 same non-owner role the API uses, including that knowing another tenant's exact UUID gets you
@@ -170,6 +193,7 @@ docs/                   Spec, generated OpenAPI, threat model
 
 - [Technical plan v0.2](docs/plan-tecnico-v0.2.md) — the full specification (Spanish)
 - [Architecture decisions](adr/) — including
+  [how retrieval is fused and why two embedding providers](adr/0013-hybrid-retrieval-and-embedding-provider.md),
   [why a retraction flags rather than cascades](adr/0012-retraction-flags-dependents.md),
   [why AGPL](adr/0011-license-agpl.md) and [why RLS](adr/0002-postgres-tenancy-and-rls.md)
 - [Threat model](docs/threat-model.md) — what is defended, and what is not
