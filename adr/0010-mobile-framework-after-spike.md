@@ -1,6 +1,6 @@
 # ADR 0010 — Defer the mobile framework choice to a spike
 
-- **Status:** Proposed (decision deferred)
+- **Status:** Superseded by [ADR 0017](./0017-mobile-and-watch-clients.md)
 - **Date:** 2026-08-27
 - **Spec reference:** §6.4, §30 decision 2
 

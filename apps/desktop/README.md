@@ -57,6 +57,9 @@ pnpm --filter @robbie/desktop test:rust  # the bridge: containment, grants, URL 
 pnpm --filter @robbie/desktop test:e2e   # the interface, with the IPC boundary stubbed
 ```
 
+Full test guide, the manual pass against a live stack, and how to produce a Windows build:
+[BUILDING.md](./BUILDING.md).
+
 Linux needs the WebKitGTK development packages Tauri links against:
 
 ```bash

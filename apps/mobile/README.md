@@ -4,4 +4,6 @@
 
 Capture and control: push-to-talk, share sheet, quick queries, reviewing proposed memories, approving actions, and an offline outbox (spec §2.3).
 
-Framework deliberately undecided — see [ADR 0010](../../adr/0010-mobile-framework-after-spike.md). The spike must prove eight capabilities from §6.4, including recording with the screen locked and measured battery cost.
+React Native via Expo, using `@robbie/sdk` and `@robbie/contracts` unchanged — see [ADR 0017](../../adr/0017-mobile-and-watch-clients.md). The watch clients are native (Kotlin for Wear OS, Swift for watchOS) and hand their recordings to this app rather than to the server.
+
+Blocked on three server endpoints that do not exist yet: `POST /v1/uploads`, `PATCH /v1/uploads/{id}` and `POST /v1/client-commands/batch` (§17.2), plus a `transcribe` job type in `services/ai-worker` (§18).
