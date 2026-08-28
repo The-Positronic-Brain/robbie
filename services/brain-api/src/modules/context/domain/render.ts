@@ -1,0 +1,190 @@
+import type { ContextIR } from '@robbie/contracts';
+
+/**
+ * Format projections (spec §13.4).
+ *
+ * The ContextIR is the source; these are views of it. §14.3 puts a `context.md` in the
+ * desktop bridge's `.brain/` directory, and §26 requires the system to be usable from Codex,
+ * Claude Code, Gemini and OpenCode "mediante MCP o Markdown" — so Markdown is not a
+ * convenience, it is the lowest-common-denominator interface that works with any agent that
+ * can read a file.
+ *
+ * Two rules shape the output:
+ *
+ *   1. Uncertainty stays visible. A claim under review keeps its warning; a contradiction is
+ *      shown as a contradiction, not silently resolved. §3.4 keeps that judgement with the
+ *      human, and a renderer that tidied it away would quietly overrule that.
+ *   2. Truncation is announced. A section dropped for budget is stated, so an agent knows the
+ *      difference between "there are no open contradictions" and "you were not shown them".
+ */
+
+const bullet = (text: string) => `- ${text}`;
+
+export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string[] = []): string {
+  const out: string[] = [];
+  const truncated = new Set(truncatedSections);
+
+  out.push(`# ${ir.current_state.title ?? 'Mission context'}`);
+  out.push('');
+  out.push(
+    `> Revision ${ir.revision}` +
+      (ir.current_state.state ? ` · state: **${ir.current_state.state}**` : ''),
+  );
+  out.push('');
+
+  if (ir.objective) {
+    out.push('## Objective', '', ir.objective, '');
+  }
+  if (ir.definition_of_done) {
+    out.push('## Definition of done', '', ir.definition_of_done, '');
+  }
+
+  if (ir.constraints.length > 0) {
+    out.push('## Constraints', '', ...ir.constraints.map(bullet), '');
+  }
+
+  // Contradictions come before claims deliberately: an agent that reads the beliefs first and
+  // the conflicts afterwards has already begun reasoning from a premise that is in dispute.
+  if (ir.contradictions.length > 0) {
+    out.push('## Open contradictions', '');
+    out.push(
+      '_These claims cannot both hold. They are recorded, not resolved — deciding which',
+      '_survives is a human judgement._',
+      '',
+    );
+    for (const c of ir.contradictions) {
+      out.push(`- **A:** ${c.claim_a.statement}`);
+      out.push(`  **B:** ${c.claim_b.statement}`);
+      if (c.note) out.push(`  _${c.note}_`);
+    }
+    out.push('');
+  } else if (truncated.has('contradictions')) {
+    out.push('## Open contradictions', '', '_Not included: token budget exceeded._', '');
+  }
+
+  if (ir.open_loops.length > 0) {
+    out.push('## Open loops', '');
+    for (const loop of ir.open_loops) {
+      const blocked = loop.blocked_on ? ` _(waiting on ${loop.blocked_on})_` : '';
+      out.push(bullet(`**${loop.loop_type}:** ${loop.question}${blocked}`));
+    }
+    out.push('');
+  }
+
+  if (ir.verified_claims.length > 0) {
+    out.push('## What is believed', '');
+    for (const claim of ir.verified_claims) {
+      const confidence =
+        claim.confidence === null ? '' : ` _(confidence ${claim.confidence.toFixed(2)})_`;
+      out.push(bullet(`${claim.statement}${confidence}`));
+      if (claim.needs_review_reason) {
+        // Never dropped. ADR 0012: the claim is still the best current answer, but an agent
+        // acting on it should know a premise beneath it moved.
+        out.push(`  > ⚠ Needs review — ${claim.needs_review_reason}`);
+      }
+      if (claim.citations.length > 0) {
+        out.push(`  _evidence: ${claim.citations.map((c) => c.evidence_id).join(', ')}_`);
+      }
+    }
+    out.push('');
+  } else if (truncated.has('verified_claims')) {
+    out.push('## What is believed', '', '_Not included: token budget exceeded._', '');
+  }
+
+  if (ir.uncertain_claims.length > 0) {
+    out.push('## Proposed, not yet accepted', '');
+    out.push('_Proposals awaiting review. Do not treat these as settled._', '');
+    for (const claim of ir.uncertain_claims) {
+      out.push(bullet(claim.statement));
+    }
+    out.push('');
+  }
+
+  if (ir.decisions.length > 0) {
+    out.push('## Decisions', '');
+    for (const decision of ir.decisions) {
+      out.push(`### ${decision.title}`);
+      out.push('');
+      out.push(decision.statement);
+      if (decision.rationale) out.push('', `_Why:_ ${decision.rationale}`);
+      if (decision.rejected_options.length > 0) {
+        // The rejected options are the part that stops the same debate being reopened.
+        out.push('', '_Rejected:_');
+        for (const option of decision.rejected_options) {
+          out.push(
+            bullet(
+              `${option.label}${option.rejected_because ? ` — ${option.rejected_because}` : ''}`,
+            ),
+          );
+        }
+      }
+      out.push('');
+    }
+  }
+
+  if (ir.relevant_procedures.length > 0) {
+    out.push('## Procedures', '', ...ir.relevant_procedures.map((p) => bullet(p.statement)), '');
+  }
+
+  if (ir.artifacts.length > 0) {
+    out.push('## Artifacts', '');
+    for (const artifact of ir.artifacts) {
+      out.push(
+        bullet(
+          `**${artifact.name}** (${artifact.artifact_type})${artifact.uri ? ` — ${artifact.uri}` : ''}`,
+        ),
+      );
+    }
+    out.push('');
+  }
+
+  if (ir.questions.length > 0) {
+    out.push('## Open questions', '', ...ir.questions.map(bullet), '');
+  }
+
+  out.push('## What you may do', '');
+  out.push(...ir.allowed_actions.map((a) => bullet(`\`${a}\``)));
+  out.push('');
+  out.push('## What you may not do', '');
+  // Stated explicitly rather than left as "anything not listed above": an agent reasons about
+  // what it was told, and an absent capability is invisible where a stated prohibition is not.
+  out.push(...ir.forbidden_actions.map((a) => bullet(`\`${a}\``)));
+  out.push('');
+
+  if (truncatedSections.length > 0) {
+    out.push('---', '');
+    out.push(
+      `_Sections omitted to fit the token budget: ${truncatedSections.join(', ')}. ` +
+        `Request a larger budget or fewer sections to see them._`,
+    );
+    out.push('');
+  }
+
+  out.push('---', '');
+  out.push(
+    `_Compiled from ${ir.source_manifest.length} objects at revision ${ir.revision}. ` +
+      `Pass this revision back as \`known_revision\` to receive only what changed._`,
+  );
+
+  return out.join('\n');
+}
+
+/** The mobile summary (§13.4) — what fits on a phone while resuming a mission. */
+export function renderMobile(ir: ContextIR): string {
+  const out: string[] = [];
+  out.push(ir.current_state.title ?? 'Mission');
+  if (ir.objective) out.push('', ir.objective);
+
+  if (ir.open_loops.length > 0) {
+    out.push('', `Open (${ir.open_loops.length}):`);
+    // Three, not all: this view exists to be glanceable. The full set is one request away.
+    for (const loop of ir.open_loops.slice(0, 3)) out.push(`• ${loop.question}`);
+  }
+  if (ir.contradictions.length > 0) {
+    out.push('', `⚠ ${ir.contradictions.length} unresolved contradiction(s)`);
+  }
+  const needsReview = ir.verified_claims.filter((c) => c.needs_review_reason).length;
+  if (needsReview > 0) out.push(`⚠ ${needsReview} claim(s) need review`);
+
+  return out.join('\n');
+}

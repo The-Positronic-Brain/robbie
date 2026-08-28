@@ -11,6 +11,8 @@ import {
   FlagContradictionBody,
   MissionSnapshot,
   ProblemDetails,
+  ContextPack,
+  ContextRequest,
   ProposeClaimBody,
   RecordDecisionBody,
   RecordOutcomeBody,
@@ -46,6 +48,7 @@ import {
   getClaimProvenance,
   listClaimsForReview,
 } from '../modules/cognition/application/queries.js';
+import { compileContext } from '../modules/context/application/compiler.js';
 import { badRequest, forbidden, notFound } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
 import type { Principal } from '../modules/identity/domain/principal.js';
@@ -759,6 +762,77 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
       const ctx = readContext(request, spaceIdsFrom(query.space_ids));
       const { id } = request.params as { id: string };
       return getClaimProvenance(pool, ctx, id);
+    },
+  );
+
+  // -------------------------------------------------------------------------
+  // Context
+  // -------------------------------------------------------------------------
+
+  app.post(
+    '/v1/context/compile',
+    {
+      schema: {
+        operationId: 'compileContext',
+        description:
+          'Compile a mission into a context pack for a specific consumer and token budget ' +
+          '(spec §13). Pass `known_revision` to receive only what changed.',
+        body: ContextRequest,
+        response: { 200: ContextPack, 400: ProblemDetails, 404: ProblemDetails },
+      },
+    },
+    async (request) => {
+      const principal = request.ctx.principal;
+      const organizationId = request.ctx.organizationId;
+      if (!principal) throw forbidden('This endpoint requires an authenticated principal.');
+      if (!organizationId) throw badRequest('No organization resolved for this request.');
+      const body = request.body as typeof ContextRequest.static;
+
+      // Agents compile context for themselves — that is the point of §26's handoff — so a
+      // service principal is a first-class caller here.
+      return compileContext(
+        pool,
+        isUser(principal)
+          ? { userId: principal.userId, organizationId }
+          : {
+              userId: null,
+              organizationId,
+              servicePrincipalId: principal.servicePrincipalId,
+            },
+        body,
+      );
+    },
+  );
+
+  app.get(
+    '/v1/context/:id',
+    {
+      schema: {
+        operationId: 'getContextCompilation',
+        description:
+          'Retrieve a previous compilation exactly as the consumer received it (spec §13.3).',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        querystring: Type.Object({ space_ids: Type.String() }),
+        response: { 400: ProblemDetails, 404: ProblemDetails },
+      },
+    },
+    async (request) => {
+      const query = request.query as { space_ids: string };
+      const ctx = readContext(request, spaceIdsFrom(query.space_ids));
+      const { id } = request.params as { id: string };
+      const { withTenantTransaction } = await import('@robbie/db');
+
+      return withTenantTransaction(pool, ctx, async (client) => {
+        const { rows } = await client.query(
+          `SELECT id AS compilation_id, mission_id, revision, manifest_hash, format, content,
+                  token_estimate, truncated_sections, is_delta, base_revision, compile_ms,
+                  created_at
+           FROM context_compilations WHERE id = $1`,
+          [id],
+        );
+        if (!rows[0]) throw notFound();
+        return rows[0];
+      });
     },
   );
 

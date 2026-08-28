@@ -31,13 +31,16 @@
     "logs": "docker compose -f infra/compose/docker-compose.yml logs -f",
     "dev:api": "tsx watch services/brain-api/src/main.ts",
     "dev:worker": "tsx watch services/brain-worker/src/main.ts",
-    "dev:token": "tsx services/brain-api/src/dev-token-cli.ts"
+    "dev:token": "tsx services/brain-api/src/dev-token-cli.ts",
+    "mcp": "tsx packages/mcp-server/src/main.ts",
+    "brain": "tsx packages/cli/src/main.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",
     "@robbie/contracts": "workspace:*",
     "@robbie/db": "workspace:*",
     "@robbie/domain": "workspace:*",
+    "@robbie/mcp-server": "workspace:*",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.11.10",
     "eslint": "^9.20.0",

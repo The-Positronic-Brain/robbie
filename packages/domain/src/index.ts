@@ -15,6 +15,18 @@ export {
 export { backoffDelayMs, isDeadLettered, type BackoffOptions } from './backoff.js';
 export { segmentText, type Segment, type SegmentOptions } from './segmentation.js';
 export {
+  estimateTokens,
+  estimateJsonTokens,
+  planBudget,
+  manifestHash,
+  contextCacheKey,
+  diffSections,
+  type BudgetSection,
+  type BudgetPlan,
+  type ManifestEntry,
+  type CacheKeyInput,
+} from './context-budget.js';
+export {
   reciprocalRankFusion,
   recallAtK,
   ndcgAtK,

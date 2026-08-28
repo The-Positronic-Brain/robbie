@@ -1,0 +1,610 @@
+import type { Pool } from 'pg';
+import { withTenantTransaction, type TenantClient } from '@robbie/db';
+import {
+  canonicalize,
+  contextCacheKey,
+  diffSections,
+  estimateJsonTokens,
+  manifestHash,
+  planBudget,
+  type BudgetSection,
+  type ManifestEntry,
+} from '@robbie/domain';
+import {
+  CONTEXT_SECTIONS,
+  type ContextIR,
+  type ContextPack,
+  type ContextRequest,
+} from '@robbie/contracts';
+import { badRequest, notFound, scopeRequired } from '../../../platform/problem.js';
+import { renderMarkdown, renderMobile } from '../domain/render.js';
+
+/**
+ * The Context Compiler (spec §13.3).
+ *
+ * Its job, in order:
+ *   - retrieve the objects (RLS does the permission check, again)
+ *   - resolve validity — retracted and superseded claims must not appear (§28)
+ *   - surface contradictions rather than silently picking a side (§3.4)
+ *   - allocate the token budget per section, dropping by priority
+ *   - keep citations
+ *   - produce a stable manifest
+ *   - adapt the format
+ *   - record exactly what the consumer received
+ *   - return a delta when the consumer already knows a revision
+ *
+ * The last two are what make agent handoff work (§26): a second agent asks for the same
+ * mission, gets the same state, and does not re-read history to get it.
+ */
+
+export interface CompilerContext {
+  userId: string | null;
+  organizationId: string;
+  servicePrincipalId?: string | null;
+}
+
+const SECTION_PRIORITY: Record<string, number> = Object.fromEntries(
+  CONTEXT_SECTIONS.map((name, index) => [name, index]),
+);
+
+/** Losing these makes a pack useless rather than merely thinner. */
+const REQUIRED_SECTIONS = new Set(['objective', 'definition_of_done', 'current_state']);
+
+/**
+ * What this consumer may do (§13.2, §16.3).
+ *
+ * Level 0 and 1 actions only. §16.3 puts anything that changes the world outside — messages,
+ * repositories, lights — at level 2 or above, which requires a grant and an approval that no
+ * context pack can confer. Stating the prohibitions explicitly matters: an agent reasons
+ * about what it was told, and an absent capability is invisible where a stated one is not.
+ */
+function actionsFor(consumerType: string): { allowed: string[]; forbidden: string[] } {
+  const allowed = [
+    'brain_search',
+    'brain_get',
+    'brain_context',
+    'brain_timeline',
+    'brain_capture',
+    'brain_propose_claim',
+    'brain_record_decision',
+    'brain_report_outcome',
+  ];
+  const forbidden = [
+    'accept_claim_without_human_review',
+    'retract_claim',
+    'execute_action',
+    'modify_permissions',
+    'read_other_spaces',
+    'alter_audit_trail',
+  ];
+  // A human consumer reviewing in the UI can accept claims; an agent cannot (§3.4).
+  if (consumerType === 'human') {
+    allowed.push('accept_claim', 'correct_claim');
+  }
+  return { allowed, forbidden };
+}
+
+interface LoadedContext {
+  ir: ContextIR;
+  manifest: ManifestEntry[];
+  /** Per-object rows for `context_items`, so provenance survives the compilation. */
+  items: { section: string; objectType: string; objectId: string; contentHash: string | null }[];
+}
+
+async function loadMissionContext(
+  client: TenantClient,
+  missionId: string,
+  allowedSensitivity: readonly string[],
+  consumerType: string,
+): Promise<LoadedContext> {
+  const mission = await client.query<{
+    id: string;
+    title: string;
+    objective: string;
+    definition_of_done: string | null;
+    state: string;
+    updated_at: string;
+    content_hash: string | null;
+  }>(
+    `SELECT id, title, objective, definition_of_done, state, updated_at, content_hash
+     FROM missions WHERE id = $1 AND deleted_at IS NULL`,
+    [missionId],
+  );
+  const row = mission.rows[0];
+  if (!row) throw notFound();
+
+  const manifest: ManifestEntry[] = [
+    { objectType: 'mission', objectId: row.id, contentHash: row.content_hash },
+  ];
+  const items: LoadedContext['items'] = [
+    {
+      section: 'current_state',
+      objectType: 'mission',
+      objectId: row.id,
+      contentHash: row.content_hash,
+    },
+  ];
+
+  /**
+   * Believed claims. The predicate mirrors `isCurrentlyBelieved` in @robbie/domain: three
+   * separate ways a claim stops holding, and §28 requires a retracted premise to be gone from
+   * the next context pack.
+   *
+   * Claims flagged for review ARE included, carrying their reason. ADR 0012: a flag
+   * propagates doubt, not falsehood, and hiding a doubtful claim would leave the agent acting
+   * on an incomplete picture rather than a cautious one.
+   */
+  const verified = await client.query<{
+    id: string;
+    statement: string;
+    claim_type: string;
+    confidence: number | null;
+    needs_review_reason: string | null;
+    content_hash: string | null;
+  }>(
+    `SELECT id, statement, claim_type, confidence, needs_review_reason, content_hash
+     FROM claims
+     WHERE mission_id = $1
+       AND deleted_at IS NULL
+       AND retracted_at IS NULL
+       AND superseded_by IS NULL
+       AND review_state = 'accepted'
+       AND sensitivity = ANY($2::text[])
+       AND (valid_from IS NULL OR valid_from <= now())
+       AND (valid_to IS NULL OR valid_to > now())
+     ORDER BY confidence DESC NULLS LAST, created_at`,
+    [missionId, allowedSensitivity],
+  );
+
+  const uncertain = await client.query<{
+    id: string;
+    statement: string;
+    claim_type: string;
+    confidence: number | null;
+    needs_review_reason: string | null;
+    content_hash: string | null;
+  }>(
+    `SELECT id, statement, claim_type, confidence, needs_review_reason, content_hash
+     FROM claims
+     WHERE mission_id = $1
+       AND deleted_at IS NULL
+       AND retracted_at IS NULL
+       AND superseded_by IS NULL
+       AND review_state IN ('proposed', 'tentative')
+       AND sensitivity = ANY($2::text[])
+     ORDER BY created_at`,
+    [missionId, allowedSensitivity],
+  );
+
+  const claimIds = [...verified.rows, ...uncertain.rows].map((c) => c.id);
+  const support = await client.query<{
+    claim_id: string;
+    evidence_id: string | null;
+    segment_id: string | null;
+  }>(
+    `SELECT claim_id, evidence_id, segment_id FROM claim_support
+     WHERE claim_id = ANY($1::uuid[]) AND deleted_at IS NULL AND support_type = 'supports'`,
+    [claimIds.length > 0 ? claimIds : [null]],
+  );
+  const citationsByClaim = new Map<string, { evidence_id: string; segment_id: string | null }[]>();
+  for (const s of support.rows) {
+    if (!s.evidence_id) continue;
+    const list = citationsByClaim.get(s.claim_id) ?? [];
+    list.push({ evidence_id: s.evidence_id, segment_id: s.segment_id });
+    citationsByClaim.set(s.claim_id, list);
+  }
+
+  const toContextClaim = (c: (typeof verified.rows)[number], section: string) => {
+    manifest.push({ objectType: 'claim', objectId: c.id, contentHash: c.content_hash });
+    items.push({ section, objectType: 'claim', objectId: c.id, contentHash: c.content_hash });
+    return {
+      id: c.id,
+      statement: c.statement,
+      claim_type: c.claim_type,
+      confidence: c.confidence,
+      needs_review_reason: c.needs_review_reason,
+      citations: citationsByClaim.get(c.id) ?? [],
+    };
+  };
+
+  const contradictions = await client.query<{
+    id: string;
+    a_id: string;
+    a_statement: string;
+    b_id: string;
+    b_statement: string;
+    note: string | null;
+  }>(
+    `SELECT c.id, a.id AS a_id, a.statement AS a_statement,
+            b.id AS b_id, b.statement AS b_statement, c.note
+     FROM claim_contradictions c
+     JOIN claims a ON a.id = c.claim_a_id
+     JOIN claims b ON b.id = c.claim_b_id
+     WHERE c.status = 'open' AND (a.mission_id = $1 OR b.mission_id = $1)
+     ORDER BY c.created_at`,
+    [missionId],
+  );
+
+  const decisions = await client.query<{
+    id: string;
+    title: string;
+    statement: string;
+    rationale: string | null;
+    decided_at: string;
+  }>(
+    `SELECT id, title, statement, rationale, decided_at FROM decisions
+     WHERE mission_id = $1 AND status = 'decided' AND deleted_at IS NULL
+       AND sensitivity = ANY($2::text[])
+     ORDER BY decided_at DESC LIMIT 25`,
+    [missionId, allowedSensitivity],
+  );
+  const decisionIds = decisions.rows.map((d) => d.id);
+  const options = await client.query<{
+    decision_id: string;
+    label: string;
+    rejected_because: string | null;
+  }>(
+    `SELECT decision_id, label, rejected_because FROM decision_options
+     WHERE decision_id = ANY($1::uuid[]) AND chosen = false ORDER BY ordinal`,
+    [decisionIds.length > 0 ? decisionIds : [null]],
+  );
+  const optionsByDecision = new Map<string, { label: string; rejected_because: string | null }[]>();
+  for (const o of options.rows) {
+    const list = optionsByDecision.get(o.decision_id) ?? [];
+    list.push({ label: o.label, rejected_because: o.rejected_because });
+    optionsByDecision.set(o.decision_id, list);
+  }
+
+  const openLoops = await client.query<{
+    id: string;
+    question: string;
+    loop_type: string;
+    blocked_on: string | null;
+  }>(
+    `SELECT id, question, loop_type, blocked_on FROM open_loops
+     WHERE mission_id = $1 AND status = 'open' AND deleted_at IS NULL
+     ORDER BY COALESCE(due_at, 'infinity'::timestamptz), created_at`,
+    [missionId],
+  );
+
+  const artifacts = await client.query<{
+    id: string;
+    name: string;
+    artifact_type: string;
+    uri: string | null;
+  }>(
+    `SELECT id, name, artifact_type, uri FROM artifacts
+     WHERE mission_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 25`,
+    [missionId],
+  );
+
+  // Constraints are claims of type `constraint` — they are beliefs like any other, and
+  // modelling them separately would mean a constraint could not be corrected or retracted.
+  const constraints = await client.query<{ statement: string }>(
+    `SELECT statement FROM claims
+     WHERE mission_id = $1 AND claim_type = 'constraint' AND review_state = 'accepted'
+       AND retracted_at IS NULL AND superseded_by IS NULL AND deleted_at IS NULL
+     ORDER BY created_at`,
+    [missionId],
+  );
+
+  const procedures = await client.query<{ id: string; statement: string }>(
+    `SELECT id, statement FROM claims
+     WHERE mission_id = $1 AND claim_type = 'procedure' AND review_state = 'accepted'
+       AND retracted_at IS NULL AND superseded_by IS NULL AND deleted_at IS NULL
+     ORDER BY created_at LIMIT 20`,
+    [missionId],
+  );
+
+  for (const d of decisions.rows) {
+    manifest.push({ objectType: 'decision', objectId: d.id, contentHash: null });
+    items.push({ section: 'decisions', objectType: 'decision', objectId: d.id, contentHash: null });
+  }
+  for (const l of openLoops.rows) {
+    manifest.push({ objectType: 'open_loop', objectId: l.id, contentHash: null });
+    items.push({
+      section: 'open_loops',
+      objectType: 'open_loop',
+      objectId: l.id,
+      contentHash: null,
+    });
+  }
+  for (const c of contradictions.rows) {
+    manifest.push({ objectType: 'contradiction', objectId: c.id, contentHash: null });
+    items.push({
+      section: 'contradictions',
+      objectType: 'contradiction',
+      objectId: c.id,
+      contentHash: null,
+    });
+  }
+  for (const a of artifacts.rows) {
+    manifest.push({ objectType: 'artifact', objectId: a.id, contentHash: null });
+    items.push({ section: 'artifacts', objectType: 'artifact', objectId: a.id, contentHash: null });
+  }
+
+  const actions = actionsFor(consumerType);
+
+  const ir: ContextIR = {
+    objective: row.objective,
+    definition_of_done: row.definition_of_done,
+    constraints: constraints.rows.map((c) => c.statement),
+    current_state: {
+      mission_id: row.id,
+      title: row.title,
+      state: row.state,
+      updated_at: row.updated_at,
+    },
+    verified_claims: verified.rows.map((c) => toContextClaim(c, 'verified_claims')),
+    uncertain_claims: uncertain.rows.map((c) => toContextClaim(c, 'uncertain_claims')),
+    contradictions: contradictions.rows.map((c) => ({
+      id: c.id,
+      claim_a: { id: c.a_id, statement: c.a_statement },
+      claim_b: { id: c.b_id, statement: c.b_statement },
+      note: c.note,
+    })),
+    decisions: decisions.rows.map((d) => ({
+      id: d.id,
+      title: d.title,
+      statement: d.statement,
+      rationale: d.rationale,
+      decided_at: d.decided_at,
+      rejected_options: optionsByDecision.get(d.id) ?? [],
+    })),
+    open_loops: openLoops.rows,
+    relevant_procedures: procedures.rows,
+    artifacts: artifacts.rows,
+    allowed_actions: actions.allowed,
+    forbidden_actions: actions.forbidden,
+    // Open questions are surfaced as questions, so the agent knows what is unresolved rather
+    // than inventing an answer.
+    questions: openLoops.rows.filter((l) => l.loop_type === 'question').map((l) => l.question),
+    source_manifest: manifest.map((m) => ({
+      object_type: m.objectType,
+      object_id: m.objectId,
+    })),
+    revision: 0,
+  };
+
+  return { ir, manifest, items };
+}
+
+export async function compileContext(
+  pool: Pool,
+  ctx: CompilerContext,
+  request: ContextRequest,
+): Promise<ContextPack> {
+  if (request.space_ids.length === 0) {
+    throw scopeRequired('`space_ids` must list at least one space. There is no implicit scope.');
+  }
+  if (!request.mission_id) {
+    // Mission-free packs (a whole space, a set of claims) are a later phase. Refusing is
+    // better than returning something plausible but unspecified.
+    throw badRequest('`mission_id` is required. Compiling a space-wide pack is not yet supported.');
+  }
+
+  const started = Date.now();
+  const maxTokens = request.budgets?.max_tokens ?? 12_000;
+  const format = request.format ?? 'json';
+  const allowedSensitivity = request.allowed_sensitivity ?? ['public', 'internal'];
+
+  return withTenantTransaction(
+    pool,
+    {
+      userId: ctx.userId,
+      organizationId: ctx.organizationId,
+      spaceIds: request.space_ids,
+      ...(ctx.servicePrincipalId ? { servicePrincipalId: ctx.servicePrincipalId } : {}),
+    },
+    async (client) => {
+      /**
+       * The mission's revision is the journal position it was last touched at — the highest
+       * event sequence carrying this mission_id.
+       *
+       * NOT `aggregate_versions.version`, which counts commands against the mission row
+       * itself. Recording a decision, proposing a claim or answering an open loop bumps
+       * *that* object's aggregate, leaving the mission's version untouched. Keying the cache
+       * on it would serve a stale pack after every one of those, and deltas would never fire
+       * because the revision never moved.
+       *
+       * Derived rather than maintained: every mission-related event already carries
+       * `mission_id` (migration 0010), so there is no counter to keep in sync and no way for
+       * the revision to drift from the history it describes.
+       */
+      const versionRow = await client.query<{ revision: string | null }>(
+        `SELECT max(sequence)::text AS revision FROM events WHERE mission_id = $1`,
+        [request.mission_id],
+      );
+      const revision = Number(versionRow.rows[0]?.revision ?? 0);
+
+      /**
+       * The policy revision component of the cache key (§13.5).
+       *
+       * Derived from the caller's effective permissions, so a permission change produces a
+       * different key and dependent packs stop being served — §13.5 requires exactly that,
+       * and deriving it is more reliable than remembering to bump a counter.
+       */
+      const policyRow = await client.query<{ policy_revision: string }>(
+        `SELECT md5(
+                  coalesce(string_agg(sm.space_id::text || ':' || sm.role, ',' ORDER BY sm.space_id), '')
+                  || coalesce((SELECT string_agg(g.id::text, ',' ORDER BY g.id) FROM grants g
+                               WHERE g.subject_id = $1 AND g.revoked_at IS NULL), '')
+                ) AS policy_revision
+         FROM space_memberships sm WHERE sm.user_id = $1`,
+        [ctx.userId ?? ctx.servicePrincipalId],
+      );
+      const policyRevision = policyRow.rows[0]?.policy_revision ?? 'none';
+
+      const cacheKey = contextCacheKey({
+        missionRevision: revision,
+        consumerType: request.consumer.type,
+        consumerModel: request.consumer.model ?? null,
+        task: request.task ?? null,
+        spaceIds: request.space_ids,
+        policyRevision,
+        maxTokens,
+        format,
+        allowedSensitivity,
+      });
+
+      const loaded = await loadMissionContext(
+        client,
+        request.mission_id!,
+        allowedSensitivity,
+        request.consumer.type,
+      );
+      loaded.ir.revision = revision;
+
+      // Budget by section, dropping strictly by priority (§13.3).
+      const sections: BudgetSection[] = CONTEXT_SECTIONS.map((name) => ({
+        name,
+        priority: SECTION_PRIORITY[name] ?? 99,
+        tokens: estimateJsonTokens((loaded.ir as unknown as Record<string, unknown>)[name]),
+        required: REQUIRED_SECTIONS.has(name),
+      }));
+      const plan = planBudget(sections, maxTokens);
+
+      const included = new Set(plan.included);
+      const trimmed = { ...loaded.ir } as unknown as Record<string, unknown>;
+      for (const dropped of plan.dropped) {
+        // Emptied rather than deleted: a consumer reading `contradictions: []` alongside
+        // `truncated_sections: ["contradictions"]` can tell "none" from "not shown".
+        trimmed[dropped] = Array.isArray(trimmed[dropped]) ? [] : null;
+      }
+      const ir = trimmed as unknown as ContextIR;
+
+      /**
+       * Delta (§13.3). Recompiling the previous revision would be expensive and, worse,
+       * wrong: intervening corrections mean past state cannot be reconstructed from current
+       * rows. So the previous compilation's stored content is the base — which is exactly
+       * why §13.3 requires it to be recorded.
+       */
+      let isDelta = false;
+      let changedSections: string[] | undefined;
+      let baseRevision: number | null = null;
+
+      if (request.known_revision !== undefined && request.known_revision < revision) {
+        const previous = await client.query<{ content: Record<string, unknown>; revision: number }>(
+          `SELECT content, revision FROM context_compilations
+           WHERE mission_id = $1 AND revision <= $2 AND is_delta = false
+           ORDER BY revision DESC, created_at DESC LIMIT 1`,
+          [request.mission_id, request.known_revision],
+        );
+        const base = previous.rows[0];
+        if (base) {
+          isDelta = true;
+          baseRevision = base.revision;
+          changedSections = diffSections(
+            base.content,
+            ir as unknown as Record<string, unknown>,
+          ).filter((name) => (CONTEXT_SECTIONS as readonly string[]).includes(name));
+        }
+      }
+
+      const digest = manifestHash(loaded.manifest);
+      const tokenEstimate = estimateJsonTokens(ir);
+
+      // Record the request and the compilation. §13.3: "registra exactamente qué recibió el
+      // consumidor" — reconstructing this later from current state is impossible once a
+      // correction has landed.
+      const requestRow = await client.query<{ id: string }>(
+        `INSERT INTO context_requests (organization_id, space_id, mission_id,
+                                       requested_space_ids, consumer_type, consumer_model,
+                                       consumer_capabilities, task, known_revision, max_tokens,
+                                       max_latency_ms, allowed_sensitivity, requested_sections,
+                                       requested_by, requested_by_sp)
+         VALUES ($1,$2,$3,$4::uuid[],$5,$6,$7::jsonb,$8,$9,$10,$11,$12::text[],$13::text[],$14,$15)
+         RETURNING id`,
+        [
+          ctx.organizationId,
+          request.space_ids[0],
+          request.mission_id,
+          request.space_ids,
+          request.consumer.type,
+          request.consumer.model ?? null,
+          JSON.stringify(request.consumer.capabilities ?? []),
+          request.task ?? null,
+          request.known_revision ?? null,
+          maxTokens,
+          request.budgets?.max_latency_ms ?? null,
+          allowedSensitivity,
+          request.requested_sections ?? [],
+          ctx.userId,
+          ctx.servicePrincipalId ?? null,
+        ],
+      );
+
+      const rendered =
+        format === 'markdown'
+          ? renderMarkdown(ir, plan.dropped)
+          : format === 'mobile'
+            ? renderMobile(ir)
+            : null;
+
+      const compileMs = Date.now() - started;
+      const compilation = await client.query<{ id: string }>(
+        `INSERT INTO context_compilations (request_id, organization_id, space_id, mission_id,
+                                           revision, cache_key, manifest_hash, format, content,
+                                           token_estimate, truncated_sections, compile_ms,
+                                           is_delta, base_revision, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11::text[],$12,$13,$14,
+                 now() + interval '1 hour')
+         RETURNING id`,
+        [
+          requestRow.rows[0]!.id,
+          ctx.organizationId,
+          request.space_ids[0],
+          request.mission_id,
+          revision,
+          cacheKey,
+          digest,
+          format,
+          canonicalize(ir),
+          tokenEstimate,
+          plan.dropped,
+          compileMs,
+          isDelta,
+          baseRevision,
+        ],
+      );
+      const compilationId = compilation.rows[0]!.id;
+
+      for (const [index, item] of loaded.items.entries()) {
+        await client.query(
+          `INSERT INTO context_items (compilation_id, organization_id, space_id, section,
+                                      object_type, object_id, content_hash, ordinal, included,
+                                      excluded_reason)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            compilationId,
+            ctx.organizationId,
+            request.space_ids[0],
+            item.section,
+            item.objectType,
+            item.objectId,
+            item.contentHash,
+            index,
+            included.has(item.section),
+            included.has(item.section) ? null : 'token_budget',
+          ],
+        );
+      }
+
+      return {
+        compilation_id: compilationId,
+        mission_id: request.mission_id!,
+        revision,
+        manifest_hash: digest,
+        format,
+        ...(rendered === null ? { context: ir } : { rendered }),
+        token_estimate: tokenEstimate,
+        truncated_sections: plan.dropped,
+        is_delta: isDelta,
+        base_revision: baseRevision,
+        ...(changedSections ? { changed_sections: changedSections } : {}),
+        compile_ms: compileMs,
+        cache_hit: false,
+      };
+    },
+  );
+}

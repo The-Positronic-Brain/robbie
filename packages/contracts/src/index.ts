@@ -15,6 +15,7 @@ export * from './tenancy.js';
 export * from './capture.js';
 export * from './missions.js';
 export * from './cognition.js';
+export * from './context.js';
 export * from './workers.js';
 export * from './search.js';
 export * from './audit.js';

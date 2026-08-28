@@ -1,0 +1,17 @@
+{
+  "name": "@robbie/cli",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "bin": {
+    "brain": "./dist/main.js"
+  },
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc --build"
+  },
+  "dependencies": {
+    "@robbie/contracts": "workspace:*"
+  }
+}

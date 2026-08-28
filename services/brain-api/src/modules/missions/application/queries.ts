@@ -41,9 +41,13 @@ export async function getMissionSnapshot(
     const row = mission.rows[0];
     if (!row) throw notFound();
 
-    const revision = await client.query<{ version: number }>(
-      `SELECT version FROM aggregate_versions
-       WHERE aggregate_type = 'mission' AND aggregate_id = $1`,
+    /**
+     * The same definition the context compiler uses: the journal position this mission was
+     * last touched at. Two notions of "revision" would be worse than one imperfect one — a
+     * client passing a snapshot revision back as `known_revision` must get a correct delta.
+     */
+    const revision = await client.query<{ revision: string | null }>(
+      'SELECT max(sequence)::text AS revision FROM events WHERE mission_id = $1',
       [missionId],
     );
 
@@ -122,7 +126,7 @@ export async function getMissionSnapshot(
 
     return {
       mission: row,
-      revision: revision.rows[0]?.version ?? 0,
+      revision: Number(revision.rows[0]?.revision ?? 0),
       open_loops: openLoops.rows,
       recent_decisions: decisions.rows,
       verified_claims: verified.rows,

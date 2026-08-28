@@ -19,7 +19,7 @@ without allowing models to become the authority.
 
 ## Status
 
-**Fase 3 — ingest and retrieval.** Early. Not usable as a second brain yet.
+**Fase 4 — context compiler and agents.** Early, but now usable from an AI coding agent.
 
 What runs today is one complete path through the architecture, so that the load-bearing parts
 are proven by executing code rather than by a diagram:
@@ -147,6 +147,44 @@ pnpm test:integration  # real PostgreSQL via Testcontainers, incl. the retrieval
 pnpm test:rls          # the multi-tenant non-interference matrix
 ```
 
+### Handing a mission between two agents
+
+The point of the whole design (spec §26). One agent compiles a mission, works, and a second
+picks it up from a revision rather than re-reading the history:
+
+```bash
+export ROBBIE_TOKEN=$(pnpm -s dev:token alice) \
+       ROBBIE_ORGANIZATION_ID=$ORG ROBBIE_API_URL=http://localhost:8080
+
+brain mission open $MISSION --space $SPACE   # writes .brain/{context.md,revision,…}
+brain context compile --mission $MISSION --space $SPACE --known-revision $(cat .brain/revision)
+```
+
+Both agents get the same `manifest_hash` for the same state; the second gets
+`is_delta: true` and only the sections that moved.
+
+To wire it into an agent, add the MCP server to its config:
+
+```jsonc
+{
+  "mcpServers": {
+    "robbie": {
+      "command": "node",
+      "args": ["/path/to/robbie/packages/mcp-server/dist/main.js"],
+      "env": {
+        "ROBBIE_API_URL": "http://localhost:8080",
+        "ROBBIE_MCP_TOKEN": "<device credential>",
+        "ROBBIE_ORGANIZATION_ID": "<org uuid>",
+      },
+    },
+  },
+}
+```
+
+It exposes eight tools. It deliberately exposes no `brain_execute`, and no way to accept or
+retract a claim — an agent proposes, a person accepts
+([ADR 0014](adr/0014-context-compiler-and-mcp-adapter.md)).
+
 ### The retrieval benchmark
 
 `pnpm test:integration` runs `tests/integration/retrieval-benchmark.test.ts`, which asserts
@@ -193,6 +231,7 @@ docs/                   Spec, generated OpenAPI, threat model
 
 - [Technical plan v0.2](docs/plan-tecnico-v0.2.md) — the full specification (Spanish)
 - [Architecture decisions](adr/) — including
+  [how context is compiled and why MCP is a thin adapter](adr/0014-context-compiler-and-mcp-adapter.md),
   [how retrieval is fused and why two embedding providers](adr/0013-hybrid-retrieval-and-embedding-provider.md),
   [why a retraction flags rather than cascades](adr/0012-retraction-flags-dependents.md),
   [why AGPL](adr/0011-license-agpl.md) and [why RLS](adr/0002-postgres-tenancy-and-rls.md)

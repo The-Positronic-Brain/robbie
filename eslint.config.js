@@ -60,8 +60,17 @@ export default tseslint.config(
     },
   },
   {
-    // Tooling, tests and migration scripts may talk to anything.
-    files: ['**/*.test.ts', 'tests/**/*.ts', '**/cli.ts', '**/*.config.ts', 'eslint.config.js'],
+    // Tooling, tests, CLIs and migration scripts may write to stdout — for a CLI that IS the
+    // output, and the rule exists to keep stray logging out of long-running services.
+    files: [
+      '**/*.test.ts',
+      'tests/**/*.ts',
+      '**/cli.ts',
+      'packages/cli/**/*.ts',
+      'evals/**/*.ts',
+      '**/*.config.ts',
+      'eslint.config.js',
+    ],
     rules: { 'no-console': 'off' },
   },
 );

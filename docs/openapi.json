@@ -1635,6 +1635,963 @@
         }
       }
     },
+    "/v1/context/compile": {
+      "post": {
+        "operationId": "compileContext",
+        "summary": "Compile a mission into a context pack for a specific consumer and token budget (spec §13). Pass `known_revision` to receive only what changed.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "space_ids",
+                  "consumer"
+                ],
+                "properties": {
+                  "mission_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  },
+                  "space_ids": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  },
+                  "consumer": {
+                    "type": "object",
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "capabilities": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "task": {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  "known_revision": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "budgets": {
+                    "type": "object",
+                    "properties": {
+                      "max_tokens": {
+                        "minimum": 500,
+                        "maximum": 500000,
+                        "default": 12000,
+                        "type": "integer"
+                      },
+                      "max_latency_ms": {
+                        "minimum": 100,
+                        "maximum": 60000,
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "allowed_sensitivity": {
+                    "type": "array",
+                    "items": {
+                      "description": "Ceiling that a compute target must satisfy before it may see this object.",
+                      "anyOf": [
+                        {
+                          "const": "public",
+                          "type": "string"
+                        },
+                        {
+                          "const": "internal",
+                          "type": "string"
+                        },
+                        {
+                          "const": "confidential",
+                          "type": "string"
+                        },
+                        {
+                          "const": "secret",
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "requested_sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "format": {
+                    "anyOf": [
+                      {
+                        "const": "json",
+                        "type": "string"
+                      },
+                      {
+                        "const": "markdown",
+                        "type": "string"
+                      },
+                      {
+                        "const": "mcp",
+                        "type": "string"
+                      },
+                      {
+                        "const": "view_model",
+                        "type": "string"
+                      },
+                      {
+                        "const": "mobile",
+                        "type": "string"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "compilation_id",
+                    "mission_id",
+                    "revision",
+                    "manifest_hash",
+                    "format",
+                    "token_estimate",
+                    "truncated_sections",
+                    "is_delta",
+                    "base_revision",
+                    "compile_ms",
+                    "cache_hit"
+                  ],
+                  "properties": {
+                    "compilation_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "mission_id": {
+                      "anyOf": [
+                        {
+                          "format": "uuid",
+                          "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "manifest_hash": {
+                      "type": "string"
+                    },
+                    "format": {
+                      "type": "string"
+                    },
+                    "context": {
+                      "type": "object",
+                      "required": [
+                        "objective",
+                        "definition_of_done",
+                        "constraints",
+                        "current_state",
+                        "verified_claims",
+                        "uncertain_claims",
+                        "contradictions",
+                        "decisions",
+                        "open_loops",
+                        "relevant_procedures",
+                        "artifacts",
+                        "allowed_actions",
+                        "forbidden_actions",
+                        "questions",
+                        "source_manifest",
+                        "revision"
+                      ],
+                      "properties": {
+                        "objective": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "definition_of_done": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "constraints": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "current_state": {
+                          "type": "object",
+                          "required": [
+                            "mission_id",
+                            "title",
+                            "state",
+                            "updated_at"
+                          ],
+                          "properties": {
+                            "mission_id": {
+                              "anyOf": [
+                                {
+                                  "format": "uuid",
+                                  "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "title": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "state": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "updated_at": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "description": "ISO-8601 instant in UTC.",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "verified_claims": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "statement",
+                              "claim_type",
+                              "confidence",
+                              "needs_review_reason",
+                              "citations"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "statement": {
+                                "type": "string"
+                              },
+                              "claim_type": {
+                                "type": "string"
+                              },
+                              "confidence": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "needs_review_reason": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "citations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "required": [
+                                    "evidence_id",
+                                    "segment_id"
+                                  ],
+                                  "properties": {
+                                    "evidence_id": {
+                                      "format": "uuid",
+                                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                      "type": "string"
+                                    },
+                                    "segment_id": {
+                                      "anyOf": [
+                                        {
+                                          "format": "uuid",
+                                          "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "uncertain_claims": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "statement",
+                              "claim_type",
+                              "confidence",
+                              "needs_review_reason",
+                              "citations"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "statement": {
+                                "type": "string"
+                              },
+                              "claim_type": {
+                                "type": "string"
+                              },
+                              "confidence": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "needs_review_reason": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "citations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "required": [
+                                    "evidence_id",
+                                    "segment_id"
+                                  ],
+                                  "properties": {
+                                    "evidence_id": {
+                                      "format": "uuid",
+                                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                      "type": "string"
+                                    },
+                                    "segment_id": {
+                                      "anyOf": [
+                                        {
+                                          "format": "uuid",
+                                          "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "contradictions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "claim_a",
+                              "claim_b",
+                              "note"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "claim_a": {
+                                "type": "object",
+                                "required": [
+                                  "id",
+                                  "statement"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "format": "uuid",
+                                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                    "type": "string"
+                                  },
+                                  "statement": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "claim_b": {
+                                "type": "object",
+                                "required": [
+                                  "id",
+                                  "statement"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "format": "uuid",
+                                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                    "type": "string"
+                                  },
+                                  "statement": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "note": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "decisions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "title",
+                              "statement",
+                              "rationale",
+                              "decided_at",
+                              "rejected_options"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "statement": {
+                                "type": "string"
+                              },
+                              "rationale": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "decided_at": {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              "rejected_options": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "required": [
+                                    "label",
+                                    "rejected_because"
+                                  ],
+                                  "properties": {
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "rejected_because": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "open_loops": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "question",
+                              "loop_type",
+                              "blocked_on"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "question": {
+                                "type": "string"
+                              },
+                              "loop_type": {
+                                "type": "string"
+                              },
+                              "blocked_on": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "relevant_procedures": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "statement"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "statement": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "artifacts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "name",
+                              "artifact_type",
+                              "uri"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "artifact_type": {
+                                "type": "string"
+                              },
+                              "uri": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "allowed_actions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "forbidden_actions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "questions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "source_manifest": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "object_type",
+                              "object_id"
+                            ],
+                            "properties": {
+                              "object_type": {
+                                "type": "string"
+                              },
+                              "object_id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "citations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "required": [
+                                    "evidence_id"
+                                  ],
+                                  "properties": {
+                                    "evidence_id": {
+                                      "format": "uuid",
+                                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                      "type": "string"
+                                    },
+                                    "segment_id": {
+                                      "format": "uuid",
+                                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "revision": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "rendered": {
+                      "type": "string"
+                    },
+                    "token_estimate": {
+                      "type": "integer"
+                    },
+                    "truncated_sections": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "is_delta": {
+                      "type": "boolean"
+                    },
+                    "base_revision": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "changed_sections": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "compile_ms": {
+                      "type": "integer"
+                    },
+                    "cache_hit": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/context/{id}": {
+      "get": {
+        "operationId": "getContextCompilation",
+        "summary": "Retrieve a previous compilation exactly as the consumer received it (spec §13.3).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          },
+          {
+            "name": "space_ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/contradictions": {
       "post": {
         "operationId": "flagContradiction",

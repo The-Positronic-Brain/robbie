@@ -49,6 +49,8 @@ Verified properties include:
   tenants — a stolen vector leaks meaning even when no text column was selected;
 - a tenant cannot insert or alter a model endpoint, which would let it point inference at a
   host it controls;
+- a context pack never contains a space the caller did not name, and every compilation
+  records exactly which objects it delivered;
 - unset or empty scope returns zero rows rather than everything;
 - naming a space you cannot read does not widen results;
 - rows cannot be inserted into, or moved into, another tenant's space;

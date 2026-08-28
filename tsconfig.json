@@ -1,10 +1,26 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/contracts" },
-    { "path": "./packages/domain" },
-    { "path": "./packages/db" },
-    { "path": "./services/brain-api" },
-    { "path": "./services/brain-worker" }
+    {
+      "path": "./packages/contracts"
+    },
+    {
+      "path": "./packages/domain"
+    },
+    {
+      "path": "./packages/db"
+    },
+    {
+      "path": "./services/brain-api"
+    },
+    {
+      "path": "./services/brain-worker"
+    },
+    {
+      "path": "./packages/mcp-server"
+    },
+    {
+      "path": "./packages/cli"
+    }
   ]
 }
