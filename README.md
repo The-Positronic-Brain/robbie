@@ -19,7 +19,7 @@ without allowing models to become the authority.
 
 ## Status
 
-**Fase 4 — context compiler and agents.** Early, but now usable from an AI coding agent.
+**Fase 5 (web) — the browser workspace.** Early, and now usable by a person as well as an agent.
 
 What runs today is one complete path through the architecture, so that the load-bearing parts
 are proven by executing code rather than by a diagram:
@@ -33,21 +33,23 @@ authenticated user → explicit space scope → POST /v1/captures
   → and a user in another organization cannot see any of it
 ```
 
-| Area                                                       | State                                                   |
-| ---------------------------------------------------------- | ------------------------------------------------------- |
-| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                 |
-| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS, 26 tests**                |
-| Journal: commands, events, idempotency, outbox, audit      | Working                                                 |
-| Evidence: text capture, versions, segments                 | Working (text only)                                     |
-| Retrieval                                                  | Lexical full-text with citations                        |
-| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer |
-| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`            |
-| Compute worker protocol                                    | Python client; server endpoints are Fase 3              |
-| Missions, claims, contradictions                           | Not yet — Fase 2                                        |
-| Embeddings, hybrid retrieval                               | Not yet — Fase 3                                        |
-| Context compiler, MCP server                               | Not yet — Fase 4                                        |
-| Web, desktop, mobile apps                                  | Not yet — Fase 5                                        |
-| Actions and connectors                                     | Not yet — Fase 6                                        |
+| Area                                                       | State                                                      |
+| ---------------------------------------------------------- | ---------------------------------------------------------- |
+| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                    |
+| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS, 26 tests**                   |
+| Journal: commands, events, idempotency, outbox, audit      | Working                                                    |
+| Evidence: text capture, versions, segments                 | Working (text only)                                        |
+| Retrieval                                                  | Lexical full-text with citations                           |
+| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer    |
+| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`               |
+| Compute worker protocol                                    | Python client; server endpoints are Fase 3                 |
+| Missions, claims, contradictions                           | Not yet — Fase 2                                           |
+| Embeddings, hybrid retrieval                               | Not yet — Fase 3                                           |
+| Context compiler, MCP server                               | Not yet — Fase 4                                           |
+| Web workspace                                              | Missions, review, search, audit                            |
+| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git |
+| Mobile app                                                 | Not yet — Fase 5, after the ADR 0010 spike                 |
+| Actions and connectors                                     | Not yet — Fase 6                                           |
 
 Roadmap: [`docs/plan-tecnico-v0.2.md`](docs/plan-tecnico-v0.2.md) §27.
 
@@ -72,7 +74,7 @@ Requires Node 24+, pnpm 11+, and Docker.
 
 ```bash
 pnpm install
-cp .env.example .env          # then change the passwords
+cp .env.example .env          # then change the passwords; every pnpm script reads it
 
 docker compose -f infra/compose/docker-compose.yml up -d postgres
 pnpm db:migrate && pnpm db:seed
@@ -147,6 +149,46 @@ pnpm test:integration  # real PostgreSQL via Testcontainers, incl. the retrieval
 pnpm test:rls          # the multi-tenant non-interference matrix
 ```
 
+### The web workspace
+
+```bash
+docker compose -f infra/compose/docker-compose.yml up -d   # includes the web container
+open http://localhost:8081
+```
+
+Sign in with a token from `pnpm dev:token alice` and the organization id. Robbie has no login
+provider yet — §7.5 specifies OIDC with Authorization Code + PKCE, and the screen says so
+rather than pretending otherwise.
+
+For development with hot reload, `pnpm --filter @robbie/web dev` serves on :5173 and proxies
+`/v1` to the Brain Server.
+
+Every statement in the interface carries a **standing rail** down its left edge, because in
+this system a claim can be believed _and_ in doubt at the same time and a binary badge would
+misrepresent that: solid cyan for held, cyan-and-gold for held-but-in-doubt, hollow for
+proposed, split for contradicted. See
+[ADR 0015](adr/0015-web-workspace-design.md).
+
+### The desktop app
+
+```bash
+pnpm --filter @robbie/desktop dev      # a Tauri window against your Brain Server
+```
+
+Same workspace, plus the part a browser cannot have: a bridge to this computer. Robbie can
+reach the folders you authorise and nothing else — no filesystem plugin exists in the
+capability manifest, and every command takes a folder id and a path relative to it. Each folder
+carries its own grants for reading, capture and Git, and starts with reading only.
+
+Scanning digests files locally and sends nothing; content leaves only when you select files and
+press Capture, and the bar you press names the space and server it is going to. Files wear the
+same standing rail as claims, because it is the same question — in the brain and current, in
+the brain and out of date, never taken in, or gone.
+
+The token is verified before it is stored, kept with owner-only permissions, and never handed
+to the WebView. See [ADR 0016](adr/0016-desktop-local-bridge.md) and
+[`apps/desktop`](apps/desktop/README.md).
+
 ### Handing a mission between two agents
 
 The point of the whole design (spec §26). One agent compiles a mission, works, and a second
@@ -216,12 +258,18 @@ through a grant naming it. See [`docs/threat-model.md`](docs/threat-model.md).
 ## Layout
 
 ```
+apps/web                React workspace: missions, review queue, search, audit
+apps/desktop            Tauri 2 app: the same workspace, plus the bridge to this computer
 services/brain-api      HTTP, WebSocket, auth, commands, queries
 services/brain-worker   Deterministic jobs: ingestion, parsing, indexing
 services/ai-worker      Compute worker — no database access, by design
 packages/contracts      TypeBox schemas: wire types, validation, OpenAPI
 packages/domain         Pure domain logic; imports no framework or driver
 packages/db             Pool, tenant transactions, migrations
+packages/sdk-ts         Typed client shared by every interface
+packages/ui             The shared workspace surface: standing, the rail, the views
+packages/mcp-server     MCP adapter over the same API
+packages/cli            `brain` — the command-line client
 infra/migrations        Versioned SQL — 0005 is the RLS boundary
 adr/                    Architecture decisions and why the alternatives lost
 docs/                   Spec, generated OpenAPI, threat model
@@ -231,6 +279,8 @@ docs/                   Spec, generated OpenAPI, threat model
 
 - [Technical plan v0.2](docs/plan-tecnico-v0.2.md) — the full specification (Spanish)
 - [Architecture decisions](adr/) — including
+  [how the desktop gets a filesystem without getting the filesystem](adr/0016-desktop-local-bridge.md),
+  [how the interface encodes belief and doubt](adr/0015-web-workspace-design.md),
   [how context is compiled and why MCP is a thin adapter](adr/0014-context-compiler-and-mcp-adapter.md),
   [how retrieval is fused and why two embedding providers](adr/0013-hybrid-retrieval-and-embedding-provider.md),
   [why a retraction flags rather than cascades](adr/0012-retraction-flags-dependents.md),

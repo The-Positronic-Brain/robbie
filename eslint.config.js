@@ -29,6 +29,9 @@ export default tseslint.config(
       '**/*.tsbuildinfo',
       'docs/openapi.json',
       'services/ai-worker/**',
+      // The Rust side of the desktop app and everything cargo and tauri generate from it.
+      '**/src-tauri/target/**',
+      '**/src-tauri/gen/**',
     ],
   },
   js.configs.recommended,

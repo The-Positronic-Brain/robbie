@@ -32,6 +32,25 @@ Stated plainly, because an unstated gap reads as an oversight.
 - **Denial of service.** Rate limits are listed in §19.2 but not implemented; a personal
   installation is not internet-facing (§21.1).
 
+## The desktop bridge
+
+Robbie Desktop (ADR 0016) is the one client that runs outside the server's trust boundary and
+reads local files, so it carries its own small threat model.
+
+| Threat                                                       | Control                                                                                                                                                      | Status                                 |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| A compromised WebView exfiltrates the token                  | The token never enters the WebView. It is held by the Tauri process, which attaches it to outgoing requests; no command returns it                           | ✅ Tested (`session.rs`)               |
+| A compromised WebView aims the credentialed client elsewhere | Request paths must be paths, and the joined URL's origin must match the signed-in server — which also catches the protocol-relative form                     | ✅ Tested                              |
+| Path traversal out of an authorised folder                   | Every relative path must consist only of `Component::Normal`; the resolved path is canonicalised and re-checked against the canonical root                   | ✅ Tested (`guard.rs`)                 |
+| Symlink escape from an authorised folder                     | Scans do not follow links, and canonicalisation catches a link named as a normal component                                                                   | ✅ Tested, incl. shared-prefix sibling |
+| Ambient filesystem access                                    | No filesystem, shell or HTTP plugin in the capability manifest. No command accepts an absolute path                                                          | ✅ Manifest is the boundary            |
+| A repository executes code when it is read                   | Git runs a fixed argv, never caller-supplied, with `core.fsmonitor` and `core.hooksPath` overridden on the command line where repository config cannot win   | ✅ Tested (`git.rs`)                   |
+| Silent disclosure of file contents                           | Scanning sends nothing; the interface shows digests and metadata; content leaves only on an explicit selection, and the disclosure bar names the destination | ✅ Tested (`desktop.spec.ts`)          |
+| Credentials readable by other users of the machine           | Session, folder registry and capture index written 0600                                                                                                      | ✅ On Unix                             |
+
+Not defended against: **a compromised desktop OS account.** It can read the config directory
+and the authorised folders directly, without going through this app.
+
 ## The load-bearing test
 
 `pnpm test:rls` is the suite that must never go red. It asserts every clause of §8.4 against a

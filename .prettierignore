@@ -4,4 +4,7 @@ LICENSE
 docs/openapi.json
 docs/plan-tecnico-v0.2.md
 brand/*.svg
+apps/desktop/public/*.svg
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
 pnpm-lock.yaml

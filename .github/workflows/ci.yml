@@ -123,6 +123,71 @@ jobs:
           # is tested here rather than only through the TypeScript side.
           pytest -q
 
+  web:
+    name: Web build and smoke tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @robbie/web build
+      # The Playwright suite skips itself without a live Brain Server, so the build is the
+      # gate here. Wiring the full stack into CI is a follow-up: it needs a seeded database
+      # and a token, which is a compose job rather than a step.
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: apps/web
+      - run: pnpm --filter @robbie/web test:e2e
+
+  desktop:
+    name: Desktop (Tauri bridge and interface)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      # webkit2gtk and its dependencies. Tauri links against the system WebView rather than
+      # shipping one, which is why this job needs them and the Node jobs do not.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+            libsoup-3.0-dev patchelf
+      - run: pnpm install --frozen-lockfile
+
+      # The bridge is the security boundary: path containment, per-folder grants, and the
+      # refusal to aim a credentialed client at another host. It is checked before anything
+      # that depends on it.
+      - run: cargo fmt --all --check
+        working-directory: apps/desktop/src-tauri
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: apps/desktop/src-tauri
+      - run: cargo test
+        working-directory: apps/desktop/src-tauri
+
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: apps/desktop
+      - run: pnpm --filter @robbie/desktop test:e2e
+
+      # The binary itself. tauri-build validates the capability manifest at compile time, so a
+      # permission added without being declared fails here rather than at runtime.
+      - run: pnpm --filter @robbie/desktop exec tauri build --no-bundle
+
   build:
     name: Container images build
     runs-on: ubuntu-latest
@@ -147,6 +212,8 @@ jobs:
 #   worker/connector contract tests ..... Fase 3 (workers) and Fase 6 (connectors)
 #   prompt injection / memory poisoning . Fase 3+, when a generative model path exists
 #   context golden tests ................ Fase 4, with the context compiler
-#   Playwright web and desktop .......... Fase 5, with the apps
+#   Playwright against a live stack ..... needs a seeded database and a token in CI
+#   packaged-binary e2e (tauri-driver) .. needs WebKitWebDriver on the runner; the interface
+#                                         tests cover the bundle, `cargo test` the bridge
 #   mobile smoke test ................... Fase 5, after the framework spike (ADR 0010)
 #   container scan and SBOM ............. before the first published image

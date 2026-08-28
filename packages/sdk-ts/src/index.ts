@@ -1,0 +1,330 @@
+import type {
+  AuditEntry,
+  ContextPack,
+  ContextRequest,
+  MeResponse,
+  MissionSnapshot,
+  ProblemDetails,
+  SearchRequest,
+  SearchResponse,
+  TimelineEntry,
+} from '@robbie/contracts';
+
+/**
+ * @robbie/sdk — the typed client every interface shares (spec §6.4).
+ *
+ * Types come from `@robbie/contracts`, the same TypeBox schemas the server validates with and
+ * generates OpenAPI from. That is deliberate: a client generated separately drifts from the
+ * server between regenerations, and the drift shows up as a runtime shape error in the
+ * browser rather than a type error at build time.
+ *
+ * Two rules are enforced here rather than left to each caller:
+ *
+ *   - Every request carries `X-Robbie-Organization`. There is no "current" organization on
+ *     the server (§7.1), because a server-chosen default is how work lands in the wrong tenant.
+ *   - Every write mints a `client_command_id`. §10.4 makes it the idempotency key, and a
+ *     caller that forgets one turns a retried request into a duplicate capture.
+ */
+
+export class RobbieError extends Error {
+  readonly problem: ProblemDetails;
+  readonly status: number;
+
+  constructor(problem: ProblemDetails) {
+    super(problem.detail ?? problem.title);
+    this.name = 'RobbieError';
+    this.problem = problem;
+    this.status = problem.status;
+  }
+}
+
+export interface RobbieClientOptions {
+  baseUrl: string;
+  /**
+   * Bearer token, when the caller holds one.
+   *
+   * The desktop app deliberately does not: its token stays in the Tauri process and never
+   * enters the WebView, and its `fetchImpl` attaches credentials on the way out (§17.4). So
+   * this is optional, and a client without a token simply sends no Authorization header
+   * rather than sending an empty one.
+   */
+  token?: string;
+  organizationId: string;
+  fetchImpl?: typeof fetch;
+}
+
+const uuid = () =>
+  typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : // Older Safari lacks randomUUID; a v4 from getRandomValues is equivalent for an
+      // idempotency key, whose only requirement is that it not collide.
+      ([1e7] as unknown as string)
+        .toString()
+        .replace(/[018]/g, (c) =>
+          (
+            Number(c) ^
+            (crypto.getRandomValues(new Uint8Array(1))[0]! & (15 >> (Number(c) / 4)))
+          ).toString(16),
+        );
+
+export class RobbieClient {
+  readonly #options: RobbieClientOptions;
+  readonly #fetch: typeof fetch;
+
+  constructor(options: RobbieClientOptions) {
+    this.#options = options;
+    this.#fetch = options.fetchImpl ?? fetch.bind(globalThis);
+  }
+
+  get organizationId(): string {
+    return this.#options.organizationId;
+  }
+
+  get baseUrl(): string {
+    return this.#options.baseUrl;
+  }
+
+  get token(): string | undefined {
+    return this.#options.token;
+  }
+
+  async #request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+    const response = await this.#fetch(new URL(path, this.#options.baseUrl).toString(), {
+      method,
+      headers: {
+        ...(this.#options.token ? { authorization: `Bearer ${this.#options.token}` } : {}),
+        'x-robbie-organization': this.#options.organizationId,
+        'content-type': 'application/json',
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+    const text = await response.text();
+    const parsed: unknown = text.length > 0 ? JSON.parse(text) : null;
+
+    if (!response.ok) {
+      // Problem Details are surfaced intact: their `detail` is written to be actionable, and
+      // flattening it to "request failed" would strip the only useful part.
+      throw new RobbieError(
+        (parsed as ProblemDetails | null) ?? {
+          type: 'about:blank',
+          title: 'Request failed',
+          status: response.status,
+        },
+      );
+    }
+    return parsed as T;
+  }
+
+  // -- identity -------------------------------------------------------------
+
+  me(): Promise<MeResponse> {
+    return this.#request('GET', '/v1/me');
+  }
+
+  // -- missions -------------------------------------------------------------
+
+  listMissions(spaceIds: readonly string[], states?: readonly string[]) {
+    const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
+    if (states?.length) query.set('states', states.join(','));
+    return this.#request<{ items: MissionListItem[] }>('GET', `/v1/missions?${query}`);
+  }
+
+  missionSnapshot(missionId: string, spaceIds: readonly string[]): Promise<MissionSnapshot> {
+    return this.#request('GET', `/v1/missions/${missionId}?space_ids=${spaceIds.join(',')}`);
+  }
+
+  missionTimeline(missionId: string, spaceIds: readonly string[]) {
+    return this.#request<{ items: TimelineEntry[] }>(
+      'GET',
+      `/v1/missions/${missionId}/timeline?space_ids=${spaceIds.join(',')}&limit=200`,
+    );
+  }
+
+  createMission(input: {
+    space_id: string;
+    title: string;
+    objective: string;
+    definition_of_done?: string;
+  }) {
+    return this.#request<{ mission_id: string }>('POST', '/v1/missions', {
+      client_command_id: uuid(),
+      ...input,
+    });
+  }
+
+  transitionMission(missionId: string, toState: string, reason?: string) {
+    return this.#request<{ to: string; revision: number }>(
+      'POST',
+      `/v1/missions/${missionId}/transitions`,
+      { client_command_id: uuid(), to_state: toState, ...(reason ? { reason } : {}) },
+    );
+  }
+
+  // -- claims ---------------------------------------------------------------
+
+  reviewQueue(spaceIds: readonly string[], missionId?: string) {
+    const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
+    if (missionId) query.set('mission_id', missionId);
+    return this.#request<{ items: ReviewQueueClaim[] }>('GET', `/v1/claims/review-queue?${query}`);
+  }
+
+  claimProvenance(claimId: string, spaceIds: readonly string[]) {
+    return this.#request<ClaimProvenanceView>(
+      'GET',
+      `/v1/claims/${claimId}/provenance?space_ids=${spaceIds.join(',')}`,
+    );
+  }
+
+  acceptClaim(claimId: string, userAssertion: boolean) {
+    return this.#request<{ review_state: string }>('POST', `/v1/claims/${claimId}/accept`, {
+      client_command_id: uuid(),
+      user_assertion: userAssertion,
+    });
+  }
+
+  correctClaim(claimId: string, statement: string, reason: string) {
+    return this.#request<RetractionResultView>('POST', `/v1/claims/${claimId}/correct`, {
+      client_command_id: uuid(),
+      statement,
+      reason,
+    });
+  }
+
+  retractClaim(claimId: string, reason: string) {
+    return this.#request<RetractionResultView>('POST', `/v1/claims/${claimId}/retract`, {
+      client_command_id: uuid(),
+      reason,
+    });
+  }
+
+  resolveContradiction(id: string, resolution: string, resolvedClaimId?: string) {
+    return this.#request<{ status: string }>('POST', `/v1/contradictions/${id}/resolve`, {
+      client_command_id: uuid(),
+      resolution,
+      ...(resolvedClaimId ? { resolved_claim_id: resolvedClaimId } : {}),
+    });
+  }
+
+  answerOpenLoop(id: string, answer: string) {
+    return this.#request<{ status: string }>('POST', `/v1/open-loops/${id}/answer`, {
+      client_command_id: uuid(),
+      answer,
+    });
+  }
+
+  // -- capture, search, context, audit ---------------------------------------
+
+  capture(input: {
+    space_id: string;
+    text: string;
+    title?: string;
+    /**
+     * Provenance the server stores but does not interpret (§9.7 `source_*`). The desktop
+     * bridge puts the vault, the relative path and the file digest here, so a capture can be
+     * traced back to the bytes on disk it came from.
+     */
+    metadata?: Record<string, unknown>;
+    occurred_at?: string;
+  }) {
+    return this.#request<{ evidence_id: string; status: string }>('POST', '/v1/captures', {
+      client_command_id: uuid(),
+      device_id: uuid(),
+      kind: 'text',
+      ...input,
+    });
+  }
+
+  search(request: SearchRequest): Promise<SearchResponse> {
+    return this.#request('POST', '/v1/search', request);
+  }
+
+  compileContext(request: ContextRequest): Promise<ContextPack> {
+    return this.#request('POST', '/v1/context/compile', request);
+  }
+
+  audit(limit = 100) {
+    return this.#request<{ items: AuditEntry[] }>('GET', `/v1/audit?limit=${limit}`);
+  }
+
+  /**
+   * The change stream (§17.2).
+   *
+   * A browser cannot set an Authorization header on a WebSocket, so credentials go in the
+   * query string and the server verifies them before the socket joins the broadcast set. The
+   * subscription is pinned at connect time and never widened by a later message.
+   *
+   * Delivery is best-effort by design: `GET /v1/changes` with a cursor is authoritative, so a
+   * dropped frame costs a refresh rather than correctness.
+   */
+  realtimeUrl(spaceIds: readonly string[]): string {
+    if (!this.#options.token) {
+      // A caller whose credentials live elsewhere cannot build this URL, and silently
+      // producing one without `access_token` would fail at the handshake with a message that
+      // points at the server rather than at the missing token.
+      throw new Error('realtimeUrl requires a token; this client does not hold one.');
+    }
+    const url = new URL('/v1/realtime', this.#options.baseUrl);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('access_token', this.#options.token);
+    url.searchParams.set('organization_id', this.#options.organizationId);
+    url.searchParams.set('space_ids', spaceIds.join(','));
+    return url.toString();
+  }
+}
+
+// Response shapes the server returns that have no dedicated contract schema yet.
+export interface MissionListItem {
+  id: string;
+  space_id: string;
+  title: string;
+  objective: string;
+  state: string;
+  priority: number;
+  due_at: string | null;
+  updated_at: string;
+  open_loop_count: string;
+  claims_needing_review: string;
+}
+
+export interface ReviewQueueClaim {
+  id: string;
+  space_id: string;
+  mission_id: string | null;
+  statement: string;
+  claim_type: string;
+  review_state: string;
+  confidence: number | null;
+  source_type: string;
+  model_id: string | null;
+  needs_review_reason: string | null;
+  needs_review_since: string | null;
+  created_at: string;
+  support_count: string;
+}
+
+export interface ClaimProvenanceView {
+  claim: {
+    id: string;
+    statement: string;
+    review_state: string;
+    needs_review_reason: string | null;
+    retracted_at: string | null;
+    source_type: string;
+    model_id: string | null;
+  };
+  support: { evidence_id: string | null; segment_id: string | null; excerpt: string | null }[];
+  depends_on: { claim_id: string; statement: string }[];
+  dependents: { claim_id: string; statement: string }[];
+  contradictions: { id: string; other_claim_id: string; status: string }[];
+  history: { sequence: number; event_type: string; occurred_at: string }[];
+}
+
+export interface RetractionResultView {
+  claim_id: string;
+  superseded_by: string | null;
+  flagged_dependents: { claim_id: string; statement: string; depth: number }[];
+  truncated: boolean;
+}
+
+export type { MeResponse, MissionSnapshot, SearchResponse, TimelineEntry, AuditEntry };

@@ -108,6 +108,19 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile.web
+    ports:
+      # Loopback only, like everything else in the personal profile (§19.4). Remote access
+      # goes over a VPN or a reverse proxy in front of this, never by widening the binding.
+      - '127.0.0.1:${ROBBIE_WEB_PORT:-8081}:8081'
+    depends_on:
+      brain-api:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   postgres-data:
   object-store:

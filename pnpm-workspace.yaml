@@ -2,6 +2,8 @@ packages:
   - 'packages/*'
   - 'services/brain-api'
   - 'services/brain-worker'
+  - 'apps/web'
+  - 'apps/desktop'
 
 # Dependencies permitted to run install scripts. esbuild fetches its platform binary that way
 # and tsx/vitest are unusable without it; the rest are native deps of testcontainers.

@@ -1,5 +1,86 @@
 # apps/desktop
 
-**Not implemented — Fase 5.**
+Robbie Desktop — the deep-work surface, and the bridge between the Brain Server and this
+computer (spec §2.2, §17.4). Tauri 2 + React 19.
 
-The deep-work surface and the bridge to the computer: mission canvas, timeline, artifact diffs, filesystem and Git capture, action approval, and hosting a local compute worker (spec §2.2). Tauri 2 + React.
+Missions, review, search and audit come from [`@robbie/ui`](../../packages/ui), the same
+package the web app uses. What is here is what only a desktop app can do.
+
+## The bridge
+
+Robbie can reach the folders you authorise and nothing else on this computer. There is no
+filesystem plugin in the capability manifest; every command takes a folder id and a path
+relative to that folder, and `src-tauri/src/guard.rs` is the only thing that turns the pair
+into a location on disk — rejecting `..`, absolute paths, and symlinks that leave the folder.
+
+Each folder carries its own grants:
+
+| Grant       | What it allows                                                    |
+| ----------- | ----------------------------------------------------------------- |
+| **Read**    | List, hash, preview and open. Everything stays on this machine.   |
+| **Capture** | Send file contents to the Brain Server as evidence. Implies Read. |
+| **Git**     | The five fixed, read-only Git commands in `src-tauri/src/git.rs`. |
+
+A folder is authorised for reading only. The rest are escalations you turn on deliberately.
+
+Scanning computes SHA-256 digests and metadata locally and sends nothing — §17.4's "hashes and
+metadata before bytes". Content leaves only when you select files and press Capture, and even
+then it is read and sent by the Tauri process rather than routed through the interface.
+
+Each file's standing uses the same rail as a claim's, because it is the same question: in the
+brain and current, in the brain and out of date, never taken in, or gone.
+
+## Credentials
+
+The token is verified before it is stored, kept in the app's config directory with owner-only
+permissions, and never handed to the WebView. Requests go out through one Rust command that
+attaches the credentials — so `@robbie/sdk` runs unchanged, and nothing that goes wrong inside
+the WebView can walk away with the token.
+
+Sign-in is the same development stopgap as everywhere else: §7.5 specifies OIDC with PKCE, and
+that provider is not wired up. Get a token with `pnpm dev:token alice`.
+
+## Working on it
+
+```bash
+pnpm --filter @robbie/desktop dev        # Tauri dev window (Vite on :5174)
+pnpm --filter @robbie/desktop build      # packaged binary
+pnpm --filter @robbie/desktop test:rust  # the bridge: containment, grants, URL handling
+pnpm --filter @robbie/desktop test:e2e   # the interface, with the IPC boundary stubbed
+```
+
+Linux needs the WebKitGTK development packages Tauri links against:
+
+```bash
+sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libsoup-3.0-dev
+```
+
+**On WSL2/WSLg**, launch it through its own message bus. GTK registers the application over
+D-Bus before the window is created, and against WSLg's shared session bus that registration
+does not return — the process starts, opens a 10×10 placeholder, and never reaches its own
+setup:
+
+```bash
+dbus-run-session -- env WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+  apps/desktop/src-tauri/target/release/robbie-desktop
+```
+
+## Reviewing it
+
+Four files decide what this app can do — the rest cannot widen it:
+
+- `src-tauri/src/lib.rs` — every command the WebView can call
+- `src-tauri/src/guard.rs` — path containment
+- `src-tauri/src/vault.rs` — the folder registry and its grants
+- `src-tauri/capabilities/default.json` — the Tauri permission manifest
+
+See [ADR 0016](../../adr/0016-desktop-local-bridge.md).
+
+## Not built yet
+
+- **Artefact diffs** (§2.2) — needs an endpoint to read a stored evidence version back.
+- **Action approval and local connectors** (§2.2) — Fase 6; the action pipeline does not exist.
+- **Hosting a compute worker** (§17.4) — `services/ai-worker` runs standalone today; supervising
+  it from here is process management this app does not need in order to be useful.
+- **STDIO MCP forwarding** (§17.4) — `packages/mcp-server` is launched directly by MCP clients,
+  so proxying it through the desktop would add a hop and no capability.
