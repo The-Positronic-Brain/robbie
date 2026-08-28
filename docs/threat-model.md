@@ -43,13 +43,21 @@ reads local files, so it carries its own small threat model.
 | A compromised WebView aims the credentialed client elsewhere | Request paths must be paths, and the joined URL's origin must match the signed-in server — which also catches the protocol-relative form                     | ✅ Tested                              |
 | Path traversal out of an authorised folder                   | Every relative path must consist only of `Component::Normal`; the resolved path is canonicalised and re-checked against the canonical root                   | ✅ Tested (`guard.rs`)                 |
 | Symlink escape from an authorised folder                     | Scans do not follow links, and canonicalisation catches a link named as a normal component                                                                   | ✅ Tested, incl. shared-prefix sibling |
-| Ambient filesystem access                                    | No filesystem, shell or HTTP plugin in the capability manifest. No command accepts an absolute path                                                          | ✅ Manifest is the boundary            |
+| Ambient filesystem access                                    | `core:default` is the whole capability manifest — no filesystem, shell, HTTP or dialog plugin. No command accepts an absolute path                           | ✅ Manifest is the boundary            |
+| The interface authorises a folder the person never chose     | The native picker runs in Rust; `vault_authorize` takes no arguments and returns an opaque id. Widening a folder's grants raises a native confirmation       | ✅ Tested (`desktop.spec.ts`)          |
+| A lost response duplicates evidence                          | The capture idempotency key is a v5 UUID derived from the request body, so a retry replays rather than writing a second command (§10.4)                      | ✅ Tested (`lib.rs`)                   |
 | A repository executes code when it is read                   | Git runs a fixed argv, never caller-supplied, with `core.fsmonitor` and `core.hooksPath` overridden on the command line where repository config cannot win   | ✅ Tested (`git.rs`)                   |
 | Silent disclosure of file contents                           | Scanning sends nothing; the interface shows digests and metadata; content leaves only on an explicit selection, and the disclosure bar names the destination | ✅ Tested (`desktop.spec.ts`)          |
 | Credentials readable by other users of the machine           | Session, folder registry and capture index written 0600                                                                                                      | ✅ On Unix                             |
 
-Not defended against: **a compromised desktop OS account.** It can read the config directory
-and the authorised folders directly, without going through this app.
+Not defended against:
+
+- **A compromised desktop OS account.** It can read the config directory and the authorised
+  folders directly, without going through this app.
+- **A compromised WebView using a grant it already has.** Inside a folder authorised for
+  capture, the interface is trusted to reflect the person's selection. The enforced boundary is
+  which folders are reachable, not which files inside them are chosen; confirming every capture
+  natively is the only complete answer and it would put a modal in front of ordinary work.
 
 ## The load-bearing test
 

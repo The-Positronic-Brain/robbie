@@ -86,6 +86,9 @@ export interface BridgeFacts {
   device_id: string;
 }
 
+/** Rust returns this when a person dismisses a native dialog. Not an error to report. */
+export const CANCELLED = 'cancelled';
+
 export const bridge = {
   facts: () => invoke<BridgeFacts>('bridge_facts'),
 
@@ -101,8 +104,12 @@ export const bridge = {
   realtimeStop: () => invoke<void>('realtime_stop'),
 
   folders: () => invoke<Folder[]>('vault_list'),
-  addFolder: (path: string, label: string, grants: Grants) =>
-    invoke<Folder>('vault_add', { path, label, grants }),
+  /**
+   * Opens the native folder picker — in the Rust process, not here. Nothing about which folder
+   * gets authorised is decided on this side of the boundary, and there is no argument through
+   * which it could be.
+   */
+  authorizeFolder: () => invoke<Folder>('vault_authorize'),
   forgetFolder: (id: string) => invoke<void>('vault_forget', { id }),
   setGrants: (id: string, grants: Grants) => invoke<Folder>('vault_set_grants', { id, grants }),
   setSpace: (id: string, spaceId: string | null) =>

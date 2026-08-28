@@ -8,10 +8,14 @@ package the web app uses. What is here is what only a desktop app can do.
 
 ## The bridge
 
-Robbie can reach the folders you authorise and nothing else on this computer. There is no
-filesystem plugin in the capability manifest; every command takes a folder id and a path
-relative to that folder, and `src-tauri/src/guard.rs` is the only thing that turns the pair
+Robbie can reach the folders you authorise and nothing else on this computer. The picker runs
+in the Rust process, so no path ever crosses into it from the interface: `vault_authorize`
+takes no arguments and returns an opaque folder id. Every other command takes that id plus a
+path relative to the folder, and `src-tauri/src/guard.rs` is the only thing that turns the pair
 into a location on disk — rejecting `..`, absolute paths, and symlinks that leave the folder.
+
+Widening a folder's grants raises a native confirmation naming the folder and the grant.
+Narrowing them does not: taking authority away is always safe.
 
 Each folder carries its own grants:
 
@@ -21,7 +25,11 @@ Each folder carries its own grants:
 | **Capture** | Send file contents to the Brain Server as evidence. Implies Read. |
 | **Git**     | The five fixed, read-only Git commands in `src-tauri/src/git.rs`. |
 
-A folder is authorised for reading only. The rest are escalations you turn on deliberately.
+A folder is authorised for reading only. The rest are escalations you turn on deliberately, and
+confirm natively.
+
+Within a folder that has Capture, the interface is trusted to reflect what you selected — the
+boundary Robbie enforces is _which folders_, not _which files inside them_.
 
 Scanning computes SHA-256 digests and metadata locally and sends nothing — §17.4's "hashes and
 metadata before bytes". Content leaves only when you select files and press Capture, and even

@@ -1,15 +1,17 @@
 import Fastify, { type FastifyError, type FastifyInstance, type RouteOptions } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie/db';
+import { withTenantTransaction } from '@robbie/db';
+import { RealtimeTicketRequest, RealtimeTicketResponse } from '@robbie/contracts';
 import type { ApiConfig } from './platform/config.js';
-import { ProblemError } from './platform/problem.js';
+import { ProblemError, forbidden } from './platform/problem.js';
 import { initRequestContext } from './platform/request-context.js';
 import { createAuthHook } from './platform/auth-hook.js';
 import { DevIssuerProvider } from './modules/identity/infrastructure/dev-issuer.js';
 import { SqlPrincipalResolver } from './modules/identity/infrastructure/principal-resolver.js';
 import type { IdentityProvider } from './modules/identity/application/identity-provider.js';
 import { Broadcaster } from './modules/journal/infrastructure/broadcaster.js';
+import { RealtimeTickets } from './modules/journal/application/realtime-tickets.js';
 import { registerRoutes } from './routes/index.js';
 import { registerMissionRoutes } from './routes/missions.js';
 import { registerWorkerRoutes } from './routes/workers.js';
@@ -31,6 +33,7 @@ export interface BuiltApp {
   app: FastifyInstance;
   broadcaster: Broadcaster;
   identityProvider: IdentityProvider;
+  realtimeTickets: RealtimeTickets;
 }
 
 export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
@@ -80,6 +83,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   await app.register(websocket);
 
   const broadcaster = new Broadcaster();
+  const realtimeTickets = new RealtimeTickets();
   const principalResolver = new SqlPrincipalResolver(pool);
   const authenticate = createAuthHook({ identityProvider, principalResolver, pool });
 
@@ -139,6 +143,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       scoped.addHook('preHandler', authenticate);
       await registerRoutes(scoped, { pool, broadcaster });
       await registerMissionRoutes(scoped, { pool, broadcaster });
+      await registerRealtimeTickets(scoped, { pool, realtimeTickets });
     },
     { prefix: '' },
   );
@@ -147,73 +152,112 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   // credentials and must never accept a human session (§7.5).
   await registerWorkerRoutes(app, { pool, config });
 
-  await registerRealtime(app, { pool, broadcaster, identityProvider, principalResolver });
+  await registerRealtime(app, { broadcaster, realtimeTickets });
 
-  return { app, broadcaster, identityProvider };
+  return { app, broadcaster, identityProvider, realtimeTickets };
+}
+
+/**
+ * POST /v1/realtime/tickets (spec §17.2).
+ *
+ * Runs inside the authenticated scope, so by the time it is reached the caller's token,
+ * organization and membership have all been checked by the same hook every other route uses.
+ * It exchanges that proof for a ticket that opens exactly one socket.
+ *
+ * The requested spaces are verified here rather than at redemption: this is the request that
+ * has a principal to check them against, and pinning the scope into the ticket is what stops
+ * the socket naming its own spaces later.
+ */
+async function registerRealtimeTickets(
+  app: FastifyInstance,
+  deps: { pool: Pool; realtimeTickets: RealtimeTickets },
+): Promise<void> {
+  app.post(
+    '/v1/realtime/tickets',
+    { schema: { body: RealtimeTicketRequest, response: { 201: RealtimeTicketResponse } } },
+    async (request, reply) => {
+      const { space_ids: spaceIds } = request.body as RealtimeTicketRequest;
+      const principal = request.ctx.principal;
+      const organizationId = request.ctx.organizationId;
+
+      if (!principal || principal.kind !== 'user' || !organizationId) {
+        throw forbidden('Only a signed-in person can open a change stream.');
+      }
+
+      const permitted = await withTenantTransaction(
+        deps.pool,
+        { userId: principal.userId, organizationId, spaceIds },
+        async (client) => {
+          const { rows } = await client.query<{ id: string }>(
+            'SELECT id FROM spaces WHERE id = ANY($1::uuid[])',
+            [spaceIds],
+          );
+          return rows.map((row) => row.id);
+        },
+      );
+
+      // RLS answers the membership question: a space the caller cannot reach simply is not in
+      // the result. Refusing rather than silently narrowing keeps §3.6's rule — no implicit
+      // scope — true for the change stream too.
+      if (permitted.length !== spaceIds.length) {
+        throw forbidden('One or more requested spaces are not accessible.');
+      }
+
+      const issued = deps.realtimeTickets.issue({
+        userId: principal.userId,
+        organizationId,
+        spaceIds: permitted,
+      });
+
+      reply.code(201);
+      return { ticket: issued.ticket, expires_in: issued.expiresIn };
+    },
+  );
 }
 
 /**
  * WS /v1/realtime (spec §17.2).
  *
- * A WebSocket cannot carry an Authorization header from a browser, so the token and scope
- * arrive as query parameters and are verified before the socket joins the broadcast set. The
- * subscription is pinned to the spaces proven at connect time — it is never widened by a
- * later client message, because a socket that can re-scope itself is a socket that can be
- * talked into another tenant's stream.
+ * A WebSocket cannot carry an Authorization header from a browser, so something must travel in
+ * the URL. It is a single-use ticket rather than the bearer token: a ticket opens one stream
+ * for a few seconds, where a token in a URL is replayable against the whole REST API and is
+ * copied into every access log and proxy trace on the way.
+ *
+ * The subscription is pinned to the scope minted into the ticket — it is never taken from the
+ * query string and never widened by a later client message, because a socket that can re-scope
+ * itself is a socket that can be talked into another tenant's stream.
  */
 async function registerRealtime(
   app: FastifyInstance,
-  deps: {
-    pool: Pool;
-    broadcaster: Broadcaster;
-    identityProvider: IdentityProvider;
-    principalResolver: SqlPrincipalResolver;
-  },
+  deps: { broadcaster: Broadcaster; realtimeTickets: RealtimeTickets },
 ): Promise<void> {
   app.get('/v1/realtime', { websocket: true }, async (socket, request) => {
     const url = new URL(request.url, 'http://localhost');
-    const token = url.searchParams.get('access_token');
-    const organizationId = url.searchParams.get('organization_id');
-    const spaceIds = (url.searchParams.get('space_ids') ?? '').split(',').filter(Boolean);
+    const ticket = url.searchParams.get('ticket');
 
     const close = (code: number, reason: string) => {
       socket.send(JSON.stringify({ type: 'error', reason }));
       socket.close(code, reason);
     };
 
-    if (!token || !organizationId || spaceIds.length === 0) {
-      close(4400, 'access_token, organization_id and space_ids are required');
+    if (!ticket) {
+      close(4400, 'a ticket from POST /v1/realtime/tickets is required');
       return;
     }
 
-    let principal;
-    try {
-      const verified = await deps.identityProvider.verify(token);
-      principal = await deps.principalResolver.resolve(verified);
-    } catch {
-      close(4401, 'invalid token');
+    // One redemption, and the scope comes back with it. Nothing here reads the query string
+    // for an organization or a space: those were fixed when the ticket was minted, by a
+    // request that had a principal to check them against.
+    const scope = deps.realtimeTickets.redeem(ticket);
+    if (!scope) {
+      // Unknown, expired and already-used are one answer on purpose. Distinguishing them tells
+      // a caller which half of a guess was right.
+      close(4401, 'ticket is not valid');
       return;
     }
-    if (!principal || principal.kind !== 'user') {
-      close(4401, 'invalid token');
-      return;
-    }
-    const userId = principal.userId;
 
-    // Confirm every requested space against the same resolver the REST routes use, so the
-    // socket cannot subscribe to a space the caller could not GET.
-    const permitted = await withSystemTransaction(deps.pool, async (client) => {
-      const { rows } = await client.query<{ id: string }>(
-        'SELECT id FROM list_user_spaces($1, $2) WHERE id = ANY($3::uuid[])',
-        [userId, organizationId, spaceIds],
-      );
-      return new Set(rows.map((r) => r.id));
-    });
-
-    if (permitted.size !== spaceIds.length) {
-      close(4403, 'one or more requested spaces are not accessible');
-      return;
-    }
+    const permitted = new Set(scope.spaceIds);
+    const organizationId = scope.organizationId;
 
     const unsubscribe = deps.broadcaster.subscribe(crypto.randomUUID(), {
       organizationId,

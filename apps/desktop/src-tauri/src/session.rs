@@ -96,20 +96,19 @@ pub fn resolve(base_url: &str, path: &str) -> Result<url::Url, GuardError> {
 }
 
 /// The `ws://` or `wss://` form of the change stream (§17.2), on the signed-in origin.
-pub fn realtime_url(
-    base_url: &str,
-    token: &str,
-    organization_id: &str,
-    space_ids: &[String],
-) -> Result<url::Url, GuardError> {
+///
+/// The URL carries a single-use ticket, never the bearer token. The desktop holds its token in
+/// this process precisely so it never reaches somewhere it can be copied from, and a query
+/// string — recorded by every proxy in the path — is exactly such a place.
+///
+/// No scope travels here either: the ticket was minted against spaces the server confirmed, so
+/// a socket cannot name its own.
+pub fn realtime_url(base_url: &str, ticket: &str) -> Result<url::Url, GuardError> {
     let mut url = resolve(base_url, "/v1/realtime")?;
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
     url.set_scheme(scheme)
         .map_err(|_| GuardError::Io("Could not build the change-stream URL.".into()))?;
-    url.query_pairs_mut()
-        .append_pair("access_token", token)
-        .append_pair("organization_id", organization_id)
-        .append_pair("space_ids", &space_ids.join(","));
+    url.query_pairs_mut().append_pair("ticket", ticket);
     Ok(url)
 }
 
@@ -148,26 +147,28 @@ mod tests {
     }
 
     #[test]
-    fn realtime_upgrades_the_scheme_and_carries_the_scope() {
-        let url = realtime_url(
-            "https://brain.example",
-            "tok",
-            "org",
-            &["s1".to_string(), "s2".to_string()],
-        )
-        .expect("resolves");
+    fn realtime_upgrades_the_scheme_and_carries_only_the_ticket() {
+        let url = realtime_url("https://brain.example", "tk-123").expect("resolves");
         assert_eq!(url.scheme(), "wss");
+
         let pairs: Vec<_> = url
             .query_pairs()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        assert!(pairs.contains(&("space_ids".into(), "s1,s2".into())));
-        assert!(pairs.contains(&("access_token".into(), "tok".into())));
+        assert_eq!(pairs, vec![("ticket".to_string(), "tk-123".to_string())]);
+    }
+
+    /// The property this exists for: nothing resembling the bearer token reaches the URL.
+    #[test]
+    fn realtime_never_carries_the_token() {
+        let url = realtime_url("https://brain.example", "tk-123").expect("resolves");
+        assert!(!url.as_str().contains("access_token"));
+        assert!(!url.as_str().contains("organization_id"));
     }
 
     #[test]
     fn realtime_stays_plaintext_for_a_loopback_server() {
-        let url = realtime_url("http://127.0.0.1:8080", "tok", "org", &[]).expect("resolves");
+        let url = realtime_url("http://127.0.0.1:8080", "tk-123").expect("resolves");
         assert_eq!(url.scheme(), "ws");
     }
 }

@@ -78,3 +78,26 @@ export const ChangeItem = Type.Object({
   payload: Type.Unknown(),
 });
 export type ChangeItem = Static<typeof ChangeItem>;
+
+/**
+ * Spec §17.2 — a ticket for one change-stream socket.
+ *
+ * A browser cannot set an Authorization header on a WebSocket, so something has to travel in
+ * the URL. This is that something, and it is deliberately not the bearer token: a ticket opens
+ * one stream for a few seconds and is redeemable once, where a token in a query string is
+ * replayable against the whole API and is copied into every log and proxy trace on the way.
+ *
+ * The scope is fixed when the ticket is minted, from a request that had a principal to check
+ * it against. The socket never names its own spaces.
+ */
+export const RealtimeTicketRequest = Type.Object({
+  space_ids: Type.Array(Uuid, { minItems: 1 }),
+});
+export type RealtimeTicketRequest = Static<typeof RealtimeTicketRequest>;
+
+export const RealtimeTicketResponse = Type.Object({
+  ticket: Type.String(),
+  /** Seconds. Short by design — long enough to open a socket, not to be worth stealing. */
+  expires_in: Type.Integer(),
+});
+export type RealtimeTicketResponse = Static<typeof RealtimeTicketResponse>;

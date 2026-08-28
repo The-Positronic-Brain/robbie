@@ -244,10 +244,10 @@ export function stubScript(fixtures: { folders: typeof FOLDERS; changeset: typeo
             };
           }),
         vault_open: () => null,
-        vault_set_grants: () => folders[0],
+        vault_set_grants: (args) => ({ ...folders[0], grants: args.grants }),
         vault_set_space: () => folders[0],
         vault_forget: () => null,
-        vault_add: () => folders[0],
+        vault_authorize: () => folders[0],
         'plugin:event|listen': () => 1,
         'plugin:event|unlisten': () => null,
       };

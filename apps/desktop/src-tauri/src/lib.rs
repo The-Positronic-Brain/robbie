@@ -26,6 +26,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 use guard::GuardError;
 use index::{CaptureIndex, Captured, Changeset};
@@ -210,16 +211,35 @@ fn realtime_start(app: tauri::AppHandle, bridge: State<'_, Bridge>, space_ids: V
     let Ok(credentials) = bridge.credentials() else {
         return;
     };
-    let Ok(url) = session::realtime_url(
-        &credentials.base_url,
-        &credentials.token,
-        &credentials.organization_id,
-        &space_ids,
-    ) else {
+    let Ok(tickets_url) = session::resolve(&credentials.base_url, "/v1/realtime/tickets") else {
         return;
     };
+    let http = bridge.http.clone();
 
     let handle = tauri::async_runtime::spawn(async move {
+        // The token authenticates the ticket request and stops there. What reaches the socket
+        // URL — and therefore any proxy log along the way — is a value good for one stream for
+        // a few seconds.
+        let Ok(response) = http
+            .post(tickets_url)
+            .bearer_auth(&credentials.token)
+            .header("x-robbie-organization", &credentials.organization_id)
+            .json(&serde_json::json!({ "space_ids": space_ids }))
+            .send()
+            .await
+        else {
+            return;
+        };
+        if !response.status().is_success() {
+            return;
+        }
+        let Ok(issued) = response.json::<RealtimeTicket>().await else {
+            return;
+        };
+        let Ok(url) = session::realtime_url(&credentials.base_url, &issued.ticket) else {
+            return;
+        };
+
         let Ok((stream, _)) = tokio_tungstenite::connect_async(url.as_str()).await else {
             return;
         };
@@ -282,25 +302,52 @@ fn vault_list(bridge: State<'_, Bridge>) -> Vec<VaultView> {
         .collect()
 }
 
-/// Authorise a folder the person chose in the native dialog.
+/// Authorise a folder.
 ///
-/// The path arrives from the WebView, which is why it is canonicalised and checked to be a
-/// directory here rather than trusted: the dialog is the intended way in, not the only
-/// possible one.
+/// The picker runs *here*, not in the interface. This is the difference between a boundary and
+/// a convention: a command that accepted a path would let anything able to call it name a
+/// folder of its choosing — `~/.ssh` is readable text under the size limit — and the native
+/// dialog would be reduced to a habit the interface happens to follow. No path crosses the IPC
+/// boundary inward, so the set of reachable folders is exactly the set a person has pointed at
+/// in a window the WebView cannot draw, dismiss or pre-fill.
+///
+/// Async because `blocking_pick_folder` must not run on the main thread, where a synchronous
+/// command would deadlock the event loop it is waiting on.
+///
+/// Grants are read-only. Capture and Git are escalations, and they go through
+/// `vault_set_grants`, which asks natively.
 #[tauri::command]
-fn vault_add(
-    bridge: State<'_, Bridge>,
-    path: String,
-    label: String,
-    grants: Grants,
-) -> Reply<VaultView> {
+async fn vault_authorize(app: tauri::AppHandle, bridge: State<'_, Bridge>) -> Reply<VaultView> {
+    let Some(picked) = app.dialog().file().blocking_pick_folder() else {
+        return Err(CANCELLED.to_string());
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| "That folder could not be read.".to_string())?;
+
+    let label = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+
     let mut registry = bridge.registry.lock().expect("registry lock");
     let vault = registry
-        .add(std::path::Path::new(&path), label, grants)
+        .add(
+            &path,
+            label,
+            Grants {
+                read: true,
+                capture: false,
+                git: false,
+            },
+        )
         .map_err(fail)?;
     registry.save(&bridge.registry_file()).map_err(fail)?;
     Ok(view(&vault))
 }
+
+/// A cancelled dialog is not an error; the interface drops it rather than showing a message.
+const CANCELLED: &str = "cancelled";
 
 #[tauri::command]
 fn vault_forget(bridge: State<'_, Bridge>, id: String) -> Reply<()> {
@@ -313,8 +360,54 @@ fn vault_forget(bridge: State<'_, Bridge>, id: String) -> Reply<()> {
     Ok(())
 }
 
+/// Change what a folder is authorised for.
+///
+/// Escalation — turning Capture or Git on — is confirmed in a native dialog naming the folder
+/// and what is being granted. Without that, the interface could grant itself the authority to
+/// publish a folder's contents, and "the person authorised this" would again be a claim about
+/// the interface rather than about the person.
+///
+/// Reducing authority is not confirmed. A prompt in front of every revocation teaches people
+/// to dismiss prompts, and there is nothing to protect: taking a grant away is always safe.
 #[tauri::command]
-fn vault_set_grants(bridge: State<'_, Bridge>, id: String, grants: Grants) -> Reply<VaultView> {
+async fn vault_set_grants(
+    app: tauri::AppHandle,
+    bridge: State<'_, Bridge>,
+    id: String,
+    grants: Grants,
+) -> Reply<VaultView> {
+    let (label, path, escalations) = {
+        let registry = bridge.registry.lock().expect("registry lock");
+        let vault = registry.get(&id).map_err(fail)?;
+        let mut escalations = Vec::new();
+        if grants.capture && !vault.grants.capture {
+            escalations.push("send the contents of its files to the Brain Server");
+        }
+        if grants.git && !vault.grants.git {
+            escalations.push("run read-only Git commands in it");
+        }
+        (vault.label.clone(), vault.path.clone(), escalations)
+    };
+
+    if !escalations.is_empty() {
+        let confirmed = app
+            .dialog()
+            .message(format!(
+                "Allow Robbie to {} ?\n\n{}",
+                escalations.join(", and "),
+                path.display()
+            ))
+            .title(format!("Change what Robbie may do with {label}"))
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Allow".into(),
+                "Cancel".into(),
+            ))
+            .blocking_show();
+        if !confirmed {
+            return Err(CANCELLED.to_string());
+        }
+    }
+
     let mut registry = bridge.registry.lock().expect("registry lock");
     let vault = registry.vaults.get_mut(&id).ok_or("No such folder.")?;
     vault.grants = grants;
@@ -390,6 +483,11 @@ pub struct CaptureOutcome {
 }
 
 #[derive(Deserialize)]
+struct RealtimeTicket {
+    ticket: String,
+}
+
+#[derive(Deserialize)]
 struct CaptureAccepted {
     evidence_id: String,
     status: String,
@@ -450,8 +548,7 @@ async fn vault_capture(
             }
         };
 
-        let body = serde_json::json!({
-            "client_command_id": uuid::Uuid::now_v7().to_string(),
+        let mut body = serde_json::json!({
             "device_id": bridge.device_id,
             "space_id": space_id,
             "kind": "text",
@@ -465,6 +562,8 @@ async fn vault_capture(
                 "file_size": size,
             }
         });
+        body["client_command_id"] =
+            serde_json::Value::String(capture_command_id(&bridge.device_id, &space_id, &body));
 
         let response = bridge
             .http
@@ -539,6 +638,34 @@ async fn vault_capture(
     // already-captured file is a replay rather than a duplicate (§10.4).
     stored.save(&index_file).map_err(fail)?;
     Ok(outcomes)
+}
+
+/// The idempotency key for one capture (§10.4).
+///
+/// Derived from the request rather than generated, because a generated key is only idempotent
+/// while the process that generated it is alive. If the server commits and the response is
+/// lost — a dropped connection, a body that will not decode, a crash before the index is
+/// written — a fresh key on the retry produces a *second* command, and the person ends up with
+/// two pieces of evidence for one file and no way to tell which is which.
+///
+/// A v5 UUID over the request body makes the retry carry the key the first attempt used, so
+/// the server replays its stored result (`status: "replayed"`) instead of doing the work
+/// twice. No local state is involved, which is the point: a pending-command file would itself
+/// be lost by the same crash it exists to survive.
+///
+/// The hash covers the whole body, not just the file digest. Keying on the digest alone would
+/// mean renaming a folder changes the payload but not the key — and the server answers a
+/// key-with-different-payload with 409 (§19.1, "acción repetida"), turning a cosmetic rename
+/// into a failed capture.
+///
+/// The consequence to know about: identical bytes, same path, same space always replay, and
+/// `idempotency_keys` has no expiry. Re-capturing a file that has not changed is therefore a
+/// no-op forever, which matches how the rest of the system treats content-addressed evidence.
+fn capture_command_id(device_id: &str, space_id: &str, body: &serde_json::Value) -> String {
+    // The name is prefixed so these keys cannot collide with a v5 UUID minted from a bare URL
+    // for some other purpose in the standard URL namespace.
+    let name = format!("robbie.capture:{device_id}:{space_id}:{body}");
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, name.as_bytes()).to_string()
 }
 
 #[tauri::command]
@@ -616,7 +743,7 @@ pub fn run() {
             realtime_start,
             realtime_stop,
             vault_list,
-            vault_add,
+            vault_authorize,
             vault_forget,
             vault_set_grants,
             vault_set_space,
@@ -629,4 +756,70 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("Robbie Desktop could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::capture_command_id;
+
+    fn body(title: &str, folder: &str, text: &str) -> serde_json::Value {
+        serde_json::json!({
+            "device_id": "dev-1",
+            "space_id": "space-1",
+            "kind": "text",
+            "title": title,
+            "text": text,
+            "metadata": { "source": "desktop-bridge", "folder": folder, "path": "notes/a.md" }
+        })
+    }
+
+    /// The property the whole scheme rests on: a retry of the same capture carries the same
+    /// key, so the server replays instead of writing a second piece of evidence.
+    #[test]
+    fn the_same_capture_always_produces_the_same_key() {
+        let first = capture_command_id("dev-1", "space-1", &body("a.md", "notes", "alpha"));
+        let second = capture_command_id("dev-1", "space-1", &body("a.md", "notes", "alpha"));
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn it_is_a_valid_uuid() {
+        let key = capture_command_id("dev-1", "space-1", &body("a.md", "notes", "alpha"));
+        assert!(uuid::Uuid::parse_str(&key).is_ok());
+    }
+
+    /// Edited content is a new capture, not a replay of the old one.
+    #[test]
+    fn changed_content_produces_a_new_key() {
+        let before = capture_command_id("dev-1", "space-1", &body("a.md", "notes", "alpha"));
+        let after =
+            capture_command_id("dev-1", "space-1", &body("a.md", "notes", "alpha, revised"));
+        assert_ne!(before, after);
+    }
+
+    /// The reason the hash covers the whole body rather than the file digest alone. Renaming a
+    /// folder changes the payload; if the key did not move with it the server would answer the
+    /// next capture with 409 idempotency-mismatch, and a cosmetic rename would break capture.
+    #[test]
+    fn a_renamed_folder_moves_the_key_rather_than_causing_a_mismatch() {
+        let before = capture_command_id("dev-1", "space-1", &body("a.md", "notes", "alpha"));
+        let after = capture_command_id("dev-1", "space-1", &body("a.md", "field-notes", "alpha"));
+        assert_ne!(before, after);
+    }
+
+    /// Two machines capturing the same file are two captures, not one.
+    #[test]
+    fn a_different_device_produces_a_different_key() {
+        let here = capture_command_id("dev-1", "space-1", &body("a.md", "notes", "alpha"));
+        let there = capture_command_id("dev-2", "space-1", &body("a.md", "notes", "alpha"));
+        assert_ne!(here, there);
+    }
+
+    /// The same bytes sent to two spaces are two separate disclosures (§3.5).
+    #[test]
+    fn a_different_space_produces_a_different_key() {
+        let one = capture_command_id("dev-1", "space-1", &body("a.md", "notes", "alpha"));
+        let two = capture_command_id("dev-1", "space-2", &body("a.md", "notes", "alpha"));
+        assert_ne!(one, two);
+    }
 }

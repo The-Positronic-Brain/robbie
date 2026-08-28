@@ -47,11 +47,60 @@ test('authorised folders state what can be reached and what cannot', async ({ pa
   );
 });
 
+/**
+ * The boundary, asserted from the interface's side: authorising a folder passes no path, and
+ * the whole surface the WebView can reach carries none. If a `path` argument ever comes back,
+ * this fails — which is the point, because the Rust test suite cannot see what the interface
+ * chooses to send.
+ */
+test('the interface cannot name a folder', async ({ page }) => {
+  await page.goto('/#/bridge');
+  await page.getByRole('button', { name: /authorise a folder/i }).click();
+
+  const calls = await page.evaluate(
+    () =>
+      (window as unknown as { __BRIDGE_CALLS__: { command: string; args: unknown }[] })
+        .__BRIDGE_CALLS__,
+  );
+
+  const authorise = calls.filter((call) => call.command === 'vault_authorize');
+  expect(authorise.length).toBe(1);
+  expect(authorise[0]?.args).toEqual({});
+
+  const serialised = JSON.stringify(calls);
+  expect(serialised).not.toContain('/home/');
+  expect(serialised).not.toContain('vault_add');
+});
+
 test('a folder that has moved says so instead of failing later', async ({ page }) => {
   await page.goto('/#/bridge');
   const missing = page.locator('.folder', { hasText: 'external-drive' });
   await expect(missing).toHaveClass(/folder--absent/);
   await expect(missing.getByText(/no longer where it was authorised/i)).toBeVisible();
+});
+
+/** Escalation is a request to Rust, which confirms it natively. Dismissing it changes nothing. */
+test('a dismissed escalation leaves the grant untouched and shows no error', async ({ page }) => {
+  await page.addInitScript(`
+    const original = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command === 'vault_set_grants') return Promise.reject('cancelled');
+      return original(command, args);
+    };
+  `);
+  await page.goto('/#/bridge');
+
+  const archive = page.locator('.folder', { hasText: 'archive' });
+  await archive.getByRole('button', { name: 'Capture' }).click();
+
+  await expect(archive.getByRole('button', { name: 'Capture' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  // A dismissal is not a failure. The sentinel Rust returns must never surface as an error
+  // note — the page's only `.error` here belongs to the folder that has moved.
+  await expect(page.getByText(/cancelled/i)).toHaveCount(0);
+  await expect(archive.locator('.error')).toHaveCount(0);
 });
 
 test('every file standing is carried by the same rail as a claim', async ({ page }) => {

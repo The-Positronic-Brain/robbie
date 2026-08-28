@@ -19,7 +19,9 @@ without allowing models to become the authority.
 
 ## Status
 
-**Fase 5 (web) — the browser workspace.** Early, and now usable by a person as well as an agent.
+**Fase 5, partial.** Fases 0–4 are complete and their gates met. Fase 5 has delivered the web
+workspace, the Tauri desktop app and the filesystem bridge; its gate is **not** met, and what
+is still missing is listed below the table.
 
 What runs today is one complete path through the architecture, so that the load-bearing parts
 are proven by executing code rather than by a diagram:
@@ -33,23 +35,28 @@ authenticated user → explicit space scope → POST /v1/captures
   → and a user in another organization cannot see any of it
 ```
 
-| Area                                                       | State                                                      |
-| ---------------------------------------------------------- | ---------------------------------------------------------- |
-| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                    |
-| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS, 26 tests**                   |
-| Journal: commands, events, idempotency, outbox, audit      | Working                                                    |
-| Evidence: text capture, versions, segments                 | Working (text only)                                        |
-| Retrieval                                                  | Lexical full-text with citations                           |
-| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer    |
-| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`               |
-| Compute worker protocol                                    | Python client; server endpoints are Fase 3                 |
-| Missions, claims, contradictions                           | Not yet — Fase 2                                           |
-| Embeddings, hybrid retrieval                               | Not yet — Fase 3                                           |
-| Context compiler, MCP server                               | Not yet — Fase 4                                           |
-| Web workspace                                              | Missions, review, search, audit                            |
-| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git |
-| Mobile app                                                 | Not yet — Fase 5, after the ADR 0010 spike                 |
-| Actions and connectors                                     | Not yet — Fase 6                                           |
+| Area                                                       | State                                                      | Proven by                                       |
+| ---------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------- |
+| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                    | `infra/migrations/0005_rls`                     |
+| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS**                             | `pnpm test:rls` — 57 tests                      |
+| Journal: commands, events, idempotency, outbox, audit      | Working                                                    | `tests/integration/journal.test.ts`             |
+| Evidence: text capture, versions, segments                 | Working (text only; §11.2 upload session is not built)     | `tests/integration/`                            |
+| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer    | ADR: §7.5 provider deferred                     |
+| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`               | `tests/integration/`                            |
+| Missions, claims, contradictions, truth maintenance        | Working                                                    | `tests/integration/cognition.test.ts`           |
+| Compute worker protocol                                    | Client and server endpoints                                | `tests/integration/worker-protocol.test.ts`     |
+| Embeddings and hybrid retrieval                            | Lexical + vector, fused by RRF (k=60), with citations      | `tests/integration/retrieval-benchmark.test.ts` |
+| Context compiler                                           | ContextIR, budgeting, manifest hash, deltas                | `packages/domain/src/context-budget`            |
+| MCP server and CLI                                         | 8 tools over stdio; `brain` CLI                            | `packages/mcp-server/src/server.test.ts`        |
+| Web workspace                                              | Missions, review, search, audit                            | `apps/web/e2e` — 9 tests                        |
+| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git | `cargo test` — 26; `apps/desktop/e2e` — 12      |
+| Mobile app, device auth, offline outbox, voice             | **Not yet — the rest of Fase 5**                           | ADR 0010 spike first                            |
+| Actions and connectors                                     | Not yet — Fase 6                                           | —                                               |
+
+Fase 5's gate is _"a voice capture made offline syncs, becomes reviewable evidence, and appears
+in a context pack"_ (§27). Meeting it needs the mobile app, device registration, the offline
+outbox, push-to-talk and notifications — none of which exist. The desktop and web halves of the
+phase are done; the phase is not.
 
 Roadmap: [`docs/plan-tecnico-v0.2.md`](docs/plan-tecnico-v0.2.md) §27.
 

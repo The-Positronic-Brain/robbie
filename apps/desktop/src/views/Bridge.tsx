@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { open } from '@tauri-apps/plugin-dialog';
 import { Empty, ErrorNote, Loading, useSession } from '@robbie/ui';
-import { bridge, type BridgeFacts, type Folder, type Grants } from '../lib/bridge';
+import { bridge, CANCELLED, type BridgeFacts, type Folder, type Grants } from '../lib/bridge';
 
 /**
  * Authorised folders (spec §17.4).
@@ -38,14 +37,12 @@ export function BridgeView() {
   const authorise = async () => {
     setError(null);
     try {
-      const picked = await open({ directory: true, multiple: false, title: 'Authorise a folder' });
-      if (typeof picked !== 'string') return;
-
-      const label = picked.split(/[/\\]/).filter(Boolean).pop() ?? picked;
-      await bridge.addFolder(picked, label, { read: true, capture: false, git: false });
+      // Rust opens the picker and decides what comes back. This side learns which folder was
+      // authorised only after the fact.
+      await bridge.authorizeFolder();
       refresh();
     } catch (cause) {
-      setError(cause);
+      if (cause !== CANCELLED) setError(cause);
     }
   };
 
@@ -113,10 +110,11 @@ function FolderCard({
     if (grants.capture) grants.read = true;
     if (!grants.read) grants.capture = false;
     try {
+      // Turning Capture or Git on raises a native confirmation; dismissing it lands here.
       await bridge.setGrants(folder.id, grants);
       onChange();
     } catch (cause) {
-      onError(cause);
+      if (cause !== CANCELLED) onError(cause);
     }
   };
 

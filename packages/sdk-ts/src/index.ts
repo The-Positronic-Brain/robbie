@@ -248,27 +248,33 @@ export class RobbieClient {
   }
 
   /**
-   * The change stream (§17.2).
+   * Mint a ticket for one change-stream socket (§17.2).
    *
-   * A browser cannot set an Authorization header on a WebSocket, so credentials go in the
-   * query string and the server verifies them before the socket joins the broadcast set. The
-   * subscription is pinned at connect time and never widened by a later message.
+   * A browser cannot set an Authorization header on a WebSocket, so something must travel in
+   * the URL. This is that something — valid for seconds, redeemable once, useless anywhere
+   * else. The bearer token stays out of URLs, where it would be replayable against the whole
+   * API and copied into every access log and proxy trace on the way.
+   */
+  realtimeTicket(spaceIds: readonly string[]) {
+    return this.#request<{ ticket: string; expires_in: number }>('POST', '/v1/realtime/tickets', {
+      space_ids: spaceIds,
+    });
+  }
+
+  /**
+   * The change stream URL for a ticket from `realtimeTicket`.
+   *
+   * The scope is not passed here: it was fixed into the ticket by the request that could prove
+   * it. A socket that named its own spaces would be a socket that could be talked into another
+   * tenant's stream.
    *
    * Delivery is best-effort by design: `GET /v1/changes` with a cursor is authoritative, so a
    * dropped frame costs a refresh rather than correctness.
    */
-  realtimeUrl(spaceIds: readonly string[]): string {
-    if (!this.#options.token) {
-      // A caller whose credentials live elsewhere cannot build this URL, and silently
-      // producing one without `access_token` would fail at the handshake with a message that
-      // points at the server rather than at the missing token.
-      throw new Error('realtimeUrl requires a token; this client does not hold one.');
-    }
+  realtimeUrl(ticket: string): string {
     const url = new URL('/v1/realtime', this.#options.baseUrl);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.searchParams.set('access_token', this.#options.token);
-    url.searchParams.set('organization_id', this.#options.organizationId);
-    url.searchParams.set('space_ids', spaceIds.join(','));
+    url.searchParams.set('ticket', ticket);
     return url.toString();
   }
 }

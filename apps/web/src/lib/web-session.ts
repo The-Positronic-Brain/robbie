@@ -62,15 +62,27 @@ export const webSessionAdapter: SessionAdapter = {
 
   subscribe(client, spaceIds, onChange) {
     let socket: WebSocket | null = null;
-    try {
-      socket = new WebSocket(client.realtimeUrl(spaceIds));
-      socket.onmessage = (event) => {
-        const message = JSON.parse(String(event.data)) as ChangeNotification & { type?: string };
-        if (message.type === 'change') onChange(message);
-      };
-    } catch {
-      // No realtime: counts are still correct on navigation.
-    }
-    return () => socket?.close();
+    let cancelled = false;
+
+    // The ticket is minted over the authenticated REST call, then spent on the socket. Two
+    // round trips instead of one, which is the price of keeping the token out of the URL.
+    void client
+      .realtimeTicket(spaceIds)
+      .then(({ ticket }) => {
+        if (cancelled) return;
+        socket = new WebSocket(client.realtimeUrl(ticket));
+        socket.onmessage = (event) => {
+          const message = JSON.parse(String(event.data)) as ChangeNotification & { type?: string };
+          if (message.type === 'change') onChange(message);
+        };
+      })
+      .catch(() => {
+        // No realtime: counts are still correct on navigation.
+      });
+
+    return () => {
+      cancelled = true;
+      socket?.close();
+    };
   },
 };

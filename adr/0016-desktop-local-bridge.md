@@ -47,9 +47,22 @@ check reads as innocent.
 
 ### 2. Folders are authorised individually, for individual operations
 
-There is no filesystem plugin in the capability manifest, no shell plugin, and no HTTP plugin.
-The only permission beyond Tauri's core is `dialog:allow-open`, which is how a person grants
-access in the first place.
+There is no filesystem plugin in the capability manifest, no shell plugin, no HTTP plugin and
+no dialog plugin. `core:default` is the entire list.
+
+**The picker runs in Rust.** This is the difference between a boundary and a convention, and
+the first version of this app got it wrong: `vault_add` accepted an absolute path from the
+WebView, so the native dialog was a habit the interface happened to follow rather than
+something it could not go around. Anything able to reach that command could name a folder of
+its own choosing — `~/.ssh` is readable text under the size limit — grant itself capture, and
+publish the contents. The ADR claimed a guarantee the code did not provide.
+
+Now no path crosses the IPC boundary inward. `vault_authorize` takes no arguments, opens the
+dialog itself, and returns an opaque folder id. The set of reachable folders is exactly the set
+a person has pointed at in a window the WebView cannot draw, dismiss or pre-fill. Escalating a
+folder to Capture or Git raises a second native dialog naming the folder and the grant;
+_reducing_ authority does not, because a prompt in front of every revocation teaches people to
+dismiss prompts and there is nothing to protect.
 
 Every command that touches a file takes a folder id and a path **relative** to that folder. No
 command accepts an absolute path. `guard::resolve_within` is the only thing that turns the
@@ -79,6 +92,15 @@ re-running the rest is a replay rather than a duplicate (§10.4).
 
 The consequence is that the decision to disclose a file is made against a description of the
 file, by a person, every time.
+
+**Each capture's idempotency key is derived, not generated.** A generated key is only
+idempotent while the process holding it is alive: if the server commits and the response is
+lost, a retry with a fresh key writes a _second_ piece of evidence for one file. The key is a
+v5 UUID over the request body, so the retry carries the key the first attempt used and the
+server replays its stored result. No local state is involved — a pending-command file would be
+lost by the same crash it exists to survive. The hash covers the whole body rather than the
+file digest alone, because keying on the digest would let a folder rename change the payload
+without changing the key, and the server answers that with 409.
 
 ### 4. Git is a fixed set of read-only commands, never a caller-supplied argv
 
@@ -124,7 +146,17 @@ person should never have to work out which side of it a screen is on.
 **The security review of this app is four files**: `lib.rs` (the command surface),
 `guard.rs` (containment), `vault.rs` (grants) and `capabilities/default.json`. Nothing else
 widens what it can do. `cargo test` covers containment against traversal, absolute paths,
-symlink escape and the shared-prefix sibling case; grant isolation; and the URL checks.
+symlink escape and the shared-prefix sibling case; grant isolation; the URL checks; and the
+derivation of capture keys.
+
+**What this does not defend against, stated so the boundary is not overclaimed a second
+time.** Inside a folder that already carries the Capture grant, the interface is trusted to
+reflect what the person selected: a compromised WebView could call `vault_capture` for files
+they did not choose. Confirming every capture natively is the only complete answer and it
+would put a modal in front of ordinary work. The line drawn instead is that **escalation is
+native and use within an existing grant is not** — adding a folder, or widening what may be
+done with one, cannot happen without a person acting in a window the interface does not
+control.
 
 **The design language cannot fork.** Two clients that each decided independently what
 "accepted but flagged" looks like would disagree within a release, and the disagreement would
