@@ -42,6 +42,9 @@ unless `FORCE ROW LEVEL SECURITY` is set.
 Verified properties include:
 
 - a user with another tenant's exact UUID still gets nothing;
+- an agent acts only through a grant naming it, never by inheriting its owner's permissions,
+  and goes inert the moment that grant is revoked;
+- a retraction cascade cannot flag a claim in another tenant's space;
 - unset or empty scope returns zero rows rather than everything;
 - naming a space you cannot read does not widen results;
 - rows cannot be inserted into, or moved into, another tenant's space;

@@ -9,6 +9,18 @@ export { canonicalize, hashPayload, hashContent } from './hashing.js';
 export { backoffDelayMs, isDeadLettered, type BackoffOptions } from './backoff.js';
 export { segmentText, type Segment, type SegmentOptions } from './segmentation.js';
 export {
+  collectDependents,
+  claimIsAcceptable,
+  orderContradictionPair,
+  isCurrentlyBelieved,
+  type ClaimNode,
+  type CascadeResult,
+  type CascadeOptions,
+  type AcceptabilityInput,
+  type Acceptability,
+  type BeliefState,
+} from './truth-maintenance.js';
+export {
   permissionLevel,
   spaceRoleLevel,
   spaceRoleSatisfies,

@@ -12,7 +12,7 @@ client exposes no method that would let a handler reach further.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Self
 
 import httpx
 
@@ -118,8 +118,8 @@ class BrainClient:
     def close(self) -> None:
         self._http.close()
 
-    def __enter__(self) -> BrainClient:
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_: Any) -> None:
+    def __exit__(self, *_: object) -> None:
         self.close()

@@ -1,0 +1,682 @@
+import type { TenantClient } from '@robbie/db';
+import { claimIsAcceptable, collectDependents, orderContradictionPair } from '@robbie/domain';
+import type { ClaimNode } from '@robbie/domain';
+import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import { badRequest, notFound } from '../../../platform/problem.js';
+
+/**
+ * Claim commands and truth maintenance (spec §9.4, §11.3, Epic E).
+ *
+ * The rule running through all of it (§3.4): a model may propose, a person accepts. Nothing
+ * here lets a proposal become believed state without either evidence or a human signature.
+ */
+
+interface SupportInput {
+  evidenceId?: string;
+  segmentId?: string;
+  excerpt?: string;
+  supportType?: 'supports' | 'refutes';
+}
+
+async function insertSupport(
+  client: TenantClient,
+  input: { organizationId: string; spaceId: string; actorId: string | null },
+  claimId: string,
+  support: readonly SupportInput[],
+): Promise<void> {
+  // claim_support.created_by references users; an agent-attached support row records no
+  // human author rather than pretending to have one.
+  for (const item of support) {
+    await client.query(
+      `INSERT INTO claim_support (organization_id, space_id, claim_id, evidence_id, segment_id,
+                                  support_type, excerpt, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        input.organizationId,
+        input.spaceId,
+        claimId,
+        item.evidenceId ?? null,
+        item.segmentId ?? null,
+        item.supportType ?? 'supports',
+        item.excerpt ?? null,
+        input.actorId,
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// claim.propose
+// ---------------------------------------------------------------------------
+
+export interface ProposeClaimPayload {
+  statement: string;
+  claimType?: string;
+  missionId?: string;
+  confidence?: number;
+  sensitivity?: string;
+  modelId?: string;
+  promptVersion?: string;
+  jobId?: string;
+  support?: SupportInput[];
+  dependsOn?: string[];
+}
+
+export async function proposeClaimHandler(
+  client: TenantClient,
+  input: CommandInput<ProposeClaimPayload>,
+): Promise<HandlerOutcome<{ claimId: string; reviewState: string; supportCount: number }>> {
+  const { payload } = input;
+
+  // Spec §3.4 — a proposal lands in 'proposed' no matter how confident its source was, and
+  // no matter who is asking. There is no parameter here that creates an accepted claim.
+  const isAgent = input.actor.type === 'service_principal';
+  const sourceType = isAgent ? 'model' : 'user';
+
+  const { rows } = await client.query<{ id: string }>(
+    `INSERT INTO claims (organization_id, space_id, mission_id, statement, claim_type,
+                         confidence, sensitivity, created_by, created_by_sp, source_type,
+                         source_id, model_id, prompt_version, job_id, review_state)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'proposed')
+     RETURNING id`,
+    [
+      input.organizationId,
+      input.spaceId,
+      payload.missionId ?? null,
+      payload.statement,
+      payload.claimType ?? 'fact',
+      payload.confidence ?? null,
+      payload.sensitivity ?? 'internal',
+      // Exactly one author column is set, so "person or agent" stays answerable (§0.5).
+      isAgent ? null : input.actor.id,
+      isAgent ? input.actor.id : null,
+      sourceType,
+      input.actor.id,
+      payload.modelId ?? null,
+      payload.promptVersion ?? null,
+      payload.jobId ?? null,
+    ],
+  );
+  const claim = rows[0];
+  if (!claim) throw new Error('Failed to propose claim');
+
+  const support = payload.support ?? [];
+  await insertSupport(
+    client,
+    {
+      organizationId: input.organizationId,
+      spaceId: input.spaceId,
+      actorId: input.actor.type === 'user' ? input.actor.id : null,
+    },
+    claim.id,
+    support,
+  );
+
+  // Dependency edges. These are what a later retraction walks, so recording them at proposal
+  // time is what makes the cascade possible at all.
+  for (const dependsOn of payload.dependsOn ?? []) {
+    const exists = await client.query<{ id: string }>('SELECT id FROM claims WHERE id = $1', [
+      dependsOn,
+    ]);
+    // Silently skipping an unreadable claim would let a caller probe for existence by
+    // watching which edges appear (§8.4).
+    if (!exists.rows[0]) throw notFound();
+
+    await client.query(
+      `INSERT INTO claim_dependencies (organization_id, space_id, dependent_claim_id,
+                                       depends_on_claim_id, created_by)
+       VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (dependent_claim_id, depends_on_claim_id) DO NOTHING`,
+      [
+        input.organizationId,
+        input.spaceId,
+        claim.id,
+        dependsOn,
+        input.actor.type === 'user' ? input.actor.id : null,
+      ],
+    );
+  }
+
+  return {
+    aggregateType: 'claim',
+    aggregateId: claim.id,
+    events: [
+      {
+        type: 'claim.proposed',
+        payload: {
+          claim_id: claim.id,
+          mission_id: payload.missionId ?? null,
+          claim_type: payload.claimType ?? 'fact',
+          source_type: sourceType,
+          model_id: payload.modelId ?? null,
+          support_count: support.length,
+        },
+      },
+    ],
+    audit: {
+      action: 'claim.propose',
+      resourceType: 'claim',
+      resourceId: claim.id,
+      // No statement text: audit records that it happened, not what was said (§24).
+      detail: { source_type: sourceType, support_count: support.length },
+    },
+    result: { claimId: claim.id, reviewState: 'proposed', supportCount: support.length },
+    ...(payload.missionId ? { missionId: payload.missionId } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// claim.accept
+// ---------------------------------------------------------------------------
+
+export interface AcceptClaimPayload {
+  claimId: string;
+  userAssertion?: boolean;
+  note?: string;
+}
+
+export async function acceptClaimHandler(
+  client: TenantClient,
+  input: CommandInput<AcceptClaimPayload>,
+): Promise<HandlerOutcome<{ claimId: string; reviewState: string }>> {
+  const { payload } = input;
+
+  const { rows } = await client.query<{
+    review_state: string;
+    source_type: string;
+    mission_id: string | null;
+  }>(
+    `SELECT review_state, source_type, mission_id FROM claims
+     WHERE id = $1 AND deleted_at IS NULL`,
+    [payload.claimId],
+  );
+  const claim = rows[0];
+  if (!claim) throw notFound();
+  if (claim.review_state === 'accepted') {
+    throw badRequest('This claim is already accepted.');
+  }
+  if (['retracted', 'superseded'].includes(claim.review_state)) {
+    throw badRequest(
+      `A '${claim.review_state}' claim cannot be accepted. Propose a new claim instead — ` +
+        `history is preserved rather than rewritten.`,
+    );
+  }
+
+  const support = await client.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM claim_support
+     WHERE claim_id = $1 AND support_type = 'supports' AND deleted_at IS NULL`,
+    [payload.claimId],
+  );
+  const supportCount = Number(support.rows[0]?.n ?? '0');
+
+  /**
+   * Spec §11.3 — evidence, or an explicit human assertion. A service principal cannot assert:
+   * honouring `user_assertion` from a model would turn the rule into a flag any model output
+   * could set, which is precisely the bypass it exists to prevent.
+   */
+  const userAsserted = payload.userAssertion === true && input.actor.type === 'user';
+  const acceptability = claimIsAcceptable({
+    supportCount,
+    sourceType: claim.source_type,
+    userAsserted,
+  });
+  if (!acceptability.acceptable) throw badRequest(acceptability.reason);
+
+  await client.query(
+    `UPDATE claims
+     SET review_state = 'accepted',
+         source_type = CASE WHEN $2 THEN 'user' ELSE source_type END,
+         valid_from = COALESCE(valid_from, now()),
+         updated_at = now()
+     WHERE id = $1`,
+    [payload.claimId, userAsserted],
+  );
+
+  return {
+    aggregateType: 'claim',
+    aggregateId: payload.claimId,
+    events: [
+      {
+        type: 'claim.accepted',
+        payload: {
+          claim_id: payload.claimId,
+          support_count: supportCount,
+          user_assertion: userAsserted,
+        },
+      },
+    ],
+    audit: {
+      action: 'claim.accept',
+      resourceType: 'claim',
+      resourceId: payload.claimId,
+      detail: { support_count: supportCount, user_assertion: userAsserted },
+    },
+    result: { claimId: payload.claimId, reviewState: 'accepted' },
+    ...(claim.mission_id ? { missionId: claim.mission_id } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The cascade shared by retraction and correction
+// ---------------------------------------------------------------------------
+
+interface FlaggedDependent {
+  claim_id: string;
+  statement: string;
+  depth: number;
+}
+
+/**
+ * Walk everything that leans on a claim and FLAG it — never retract it.
+ *
+ * This is the Fase 2 gate (§27): "marca las claims dependientes". A retraction propagates
+ * doubt, not falsehood. Auto-retracting would mean one correction to a widely-used premise
+ * silently empties the knowledge base, and would destroy claims that happen to also be true
+ * for independent reasons. See ADR 0012.
+ */
+async function flagDependents(
+  client: TenantClient,
+  claimId: string,
+  reason: string,
+): Promise<{ flagged: FlaggedDependent[]; truncated: boolean }> {
+  // Load the dependency edges for this space. RLS confines the result to what the caller can
+  // read, so the cascade can never reach into another tenant's beliefs.
+  const { rows: edges } = await client.query<{
+    dependent_claim_id: string;
+    depends_on_claim_id: string;
+  }>('SELECT dependent_claim_id, depends_on_claim_id FROM claim_dependencies');
+
+  const graph = new Map<string, ClaimNode>();
+  for (const edge of edges) {
+    const node = graph.get(edge.dependent_claim_id) ?? {
+      id: edge.dependent_claim_id,
+      dependsOn: [] as string[],
+    };
+    (node.dependsOn as string[]).push(edge.depends_on_claim_id);
+    graph.set(edge.dependent_claim_id, node);
+    if (!graph.has(edge.depends_on_claim_id)) {
+      graph.set(edge.depends_on_claim_id, { id: edge.depends_on_claim_id, dependsOn: [] });
+    }
+  }
+
+  const cascade = collectDependents(claimId, graph);
+  if (cascade.flagged.length === 0) return { flagged: [], truncated: cascade.truncated };
+
+  const { rows: flagged } = await client.query<{ id: string; statement: string }>(
+    `UPDATE claims
+     SET needs_review_reason = $2, needs_review_since = now(), updated_at = now()
+     WHERE id = ANY($1::uuid[])
+       AND retracted_at IS NULL
+       AND review_state NOT IN ('retracted', 'rejected', 'superseded')
+     RETURNING id, statement`,
+    [cascade.flagged, reason],
+  );
+
+  return {
+    flagged: flagged.map((row) => ({
+      claim_id: row.id,
+      statement: row.statement,
+      depth: cascade.depth.get(row.id) ?? 1,
+    })),
+    truncated: cascade.truncated,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// claim.retract
+// ---------------------------------------------------------------------------
+
+export interface RetractClaimPayload {
+  claimId: string;
+  reason: string;
+}
+
+export async function retractClaimHandler(
+  client: TenantClient,
+  input: CommandInput<RetractClaimPayload>,
+): Promise<
+  HandlerOutcome<{
+    claimId: string;
+    supersededBy: null;
+    flaggedDependents: FlaggedDependent[];
+    truncated: boolean;
+  }>
+> {
+  const { payload } = input;
+
+  const { rows } = await client.query<{ retracted_at: string | null; mission_id: string | null }>(
+    'SELECT retracted_at, mission_id FROM claims WHERE id = $1 AND deleted_at IS NULL',
+    [payload.claimId],
+  );
+  const claim = rows[0];
+  if (!claim) throw notFound();
+  if (claim.retracted_at) throw badRequest('This claim is already retracted.');
+
+  // The row is kept and marked, never deleted: §19.5 separates withdrawing a belief from
+  // erasing the record that it was once held.
+  await client.query(
+    `UPDATE claims
+     SET review_state = 'retracted', retracted_at = now(), retracted_by = $2,
+         retraction_reason = $3, valid_to = now(), updated_at = now()
+     WHERE id = $1`,
+    [payload.claimId, input.actor.type === 'user' ? input.actor.id : null, payload.reason],
+  );
+
+  const { flagged, truncated } = await flagDependents(
+    client,
+    payload.claimId,
+    `A claim this one depends on was retracted: ${payload.reason}`,
+  );
+
+  return {
+    aggregateType: 'claim',
+    aggregateId: payload.claimId,
+    events: [
+      {
+        type: 'claim.retracted',
+        payload: {
+          claim_id: payload.claimId,
+          reason: payload.reason,
+          flagged_dependent_ids: flagged.map((f) => f.claim_id),
+          truncated,
+        },
+      },
+    ],
+    audit: {
+      action: 'claim.retract',
+      resourceType: 'claim',
+      resourceId: payload.claimId,
+      detail: { flagged_dependents: flagged.length, truncated },
+    },
+    result: {
+      claimId: payload.claimId,
+      supersededBy: null,
+      flaggedDependents: flagged,
+      truncated,
+    },
+    ...(claim.mission_id ? { missionId: claim.mission_id } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// claim.correct
+// ---------------------------------------------------------------------------
+
+export interface CorrectClaimPayload {
+  claimId: string;
+  statement: string;
+  reason: string;
+  confidence?: number;
+  support?: SupportInput[];
+}
+
+/**
+ * Correction = supersede, not edit.
+ *
+ * The original claim stays, marked superseded and pointing at its replacement. Editing the
+ * row in place would rewrite what the system believed at the time past decisions were made,
+ * which is exactly the history §1 requires to survive.
+ */
+export async function correctClaimHandler(
+  client: TenantClient,
+  input: CommandInput<CorrectClaimPayload>,
+): Promise<
+  HandlerOutcome<{
+    claimId: string;
+    supersededBy: string;
+    flaggedDependents: FlaggedDependent[];
+    truncated: boolean;
+  }>
+> {
+  const { payload } = input;
+
+  const { rows } = await client.query<{
+    id: string;
+    claim_type: string;
+    mission_id: string | null;
+    sensitivity: string;
+    review_state: string;
+    retracted_at: string | null;
+  }>(
+    `SELECT id, claim_type, mission_id, sensitivity, review_state, retracted_at
+     FROM claims WHERE id = $1 AND deleted_at IS NULL`,
+    [payload.claimId],
+  );
+  const original = rows[0];
+  if (!original) throw notFound();
+  if (original.retracted_at) {
+    throw badRequest('A retracted claim cannot be corrected. Propose a new claim instead.');
+  }
+
+  const replacement = await client.query<{ id: string }>(
+    `INSERT INTO claims (organization_id, space_id, mission_id, statement, claim_type,
+                         confidence, sensitivity, created_by, created_by_sp, source_type,
+                         source_id, supersedes, review_state, valid_from)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
+             -- A correction by a person is believed immediately; one proposed by an agent is
+             -- still a proposal (§3.4).
+             CASE WHEN $13 = 'user' THEN 'accepted' ELSE 'proposed' END,
+             now())
+     RETURNING id`,
+    [
+      input.organizationId,
+      input.spaceId,
+      original.mission_id,
+      payload.statement,
+      original.claim_type,
+      payload.confidence ?? null,
+      original.sensitivity,
+      input.actor.type === 'service_principal' ? null : input.actor.id,
+      input.actor.type === 'service_principal' ? input.actor.id : null,
+      input.actor.type === 'service_principal' ? 'model' : 'user',
+      input.actor.id,
+      payload.claimId,
+      input.actor.type,
+    ],
+  );
+  const newClaim = replacement.rows[0];
+  if (!newClaim) throw new Error('Failed to create corrected claim');
+
+  await insertSupport(
+    client,
+    {
+      organizationId: input.organizationId,
+      spaceId: input.spaceId,
+      actorId: input.actor.type === 'user' ? input.actor.id : null,
+    },
+    newClaim.id,
+    payload.support ?? [],
+  );
+
+  await client.query(
+    `UPDATE claims
+     SET review_state = 'superseded', superseded_by = $2, valid_to = now(),
+         retraction_reason = $3, updated_at = now()
+     WHERE id = $1`,
+    [payload.claimId, newClaim.id, payload.reason],
+  );
+
+  // Dependents of the OLD claim need re-examination against the new statement. They are not
+  // moved onto the replacement automatically: whether the new wording still supports them is
+  // a judgement, not a rewrite.
+  const { flagged, truncated } = await flagDependents(
+    client,
+    payload.claimId,
+    `A claim this one depends on was corrected: ${payload.reason}`,
+  );
+
+  return {
+    aggregateType: 'claim',
+    aggregateId: payload.claimId,
+    events: [
+      {
+        type: 'claim.corrected',
+        payload: {
+          claim_id: payload.claimId,
+          superseded_by: newClaim.id,
+          reason: payload.reason,
+          flagged_dependent_ids: flagged.map((f) => f.claim_id),
+          truncated,
+        },
+      },
+    ],
+    audit: {
+      action: 'claim.correct',
+      resourceType: 'claim',
+      resourceId: payload.claimId,
+      detail: { superseded_by: newClaim.id, flagged_dependents: flagged.length },
+    },
+    result: {
+      claimId: payload.claimId,
+      supersededBy: newClaim.id,
+      flaggedDependents: flagged,
+      truncated,
+    },
+    ...(original.mission_id ? { missionId: original.mission_id } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// contradiction.flag / contradiction.resolve
+// ---------------------------------------------------------------------------
+
+export interface FlagContradictionPayload {
+  claimAId: string;
+  claimBId: string;
+  note?: string;
+}
+
+export async function flagContradictionHandler(
+  client: TenantClient,
+  input: CommandInput<FlagContradictionPayload>,
+): Promise<HandlerOutcome<{ contradictionId: string; status: string }>> {
+  const { payload } = input;
+
+  if (payload.claimAId === payload.claimBId) {
+    throw badRequest('A claim cannot contradict itself.');
+  }
+  const [a, b] = orderContradictionPair(payload.claimAId, payload.claimBId);
+
+  const { rows: found } = await client.query<{ id: string; mission_id: string | null }>(
+    'SELECT id, mission_id FROM claims WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+    [[a, b]],
+  );
+  // Both must be readable in this scope. Reporting which one was missing would leak
+  // existence across the tenancy boundary (§8.4).
+  if (found.length !== 2) throw notFound();
+
+  const { rows } = await client.query<{ id: string; status: string }>(
+    `INSERT INTO claim_contradictions (organization_id, space_id, claim_a_id, claim_b_id,
+                                       detected_by, note, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (claim_a_id, claim_b_id) DO UPDATE SET note = COALESCE(EXCLUDED.note,
+                                                                       claim_contradictions.note)
+     RETURNING id, status`,
+    [
+      input.organizationId,
+      input.spaceId,
+      a,
+      b,
+      input.actor.type === 'service_principal' ? 'model' : 'user',
+      payload.note ?? null,
+      input.actor.type === 'user' ? input.actor.id : null,
+    ],
+  );
+  const contradiction = rows[0];
+  if (!contradiction) throw new Error('Failed to flag contradiction');
+
+  const missionId = found.find((row) => row.mission_id)?.mission_id ?? null;
+
+  return {
+    aggregateType: 'contradiction',
+    aggregateId: contradiction.id,
+    events: [
+      {
+        type: 'contradiction.flagged',
+        payload: { contradiction_id: contradiction.id, claim_a_id: a, claim_b_id: b },
+      },
+    ],
+    audit: {
+      action: 'contradiction.flag',
+      resourceType: 'claim_contradiction',
+      resourceId: contradiction.id,
+      detail: { claim_a_id: a, claim_b_id: b },
+    },
+    result: { contradictionId: contradiction.id, status: contradiction.status },
+    ...(missionId ? { missionId } : {}),
+  };
+}
+
+export interface ResolveContradictionPayload {
+  contradictionId: string;
+  resolution: string;
+  resolvedClaimId?: string;
+}
+
+/**
+ * Resolving records the judgement; it does not retract the losing claim on the caller's
+ * behalf. Retraction is its own command with its own reason and its own cascade — collapsing
+ * the two would hide a knowledge-base-wide change inside what looks like a bookkeeping call.
+ */
+export async function resolveContradictionHandler(
+  client: TenantClient,
+  input: CommandInput<ResolveContradictionPayload>,
+): Promise<HandlerOutcome<{ contradictionId: string; status: string }>> {
+  const { payload } = input;
+
+  const { rows } = await client.query<{
+    status: string;
+    claim_a_id: string;
+    claim_b_id: string;
+  }>('SELECT status, claim_a_id, claim_b_id FROM claim_contradictions WHERE id = $1', [
+    payload.contradictionId,
+  ]);
+  const contradiction = rows[0];
+  if (!contradiction) throw notFound();
+  if (contradiction.status !== 'open') {
+    throw badRequest(`This contradiction is already '${contradiction.status}'.`);
+  }
+  if (
+    payload.resolvedClaimId &&
+    ![contradiction.claim_a_id, contradiction.claim_b_id].includes(payload.resolvedClaimId)
+  ) {
+    throw badRequest('resolved_claim_id must be one of the two claims in this contradiction.');
+  }
+
+  const status = payload.resolvedClaimId ? 'resolved' : 'dismissed';
+  await client.query(
+    `UPDATE claim_contradictions
+     SET status = $2, resolution = $3, resolved_claim_id = $4, resolved_by = $5,
+         resolved_at = now()
+     WHERE id = $1`,
+    [
+      payload.contradictionId,
+      status,
+      payload.resolution,
+      payload.resolvedClaimId ?? null,
+      input.actor.type === 'user' ? input.actor.id : null,
+    ],
+  );
+
+  return {
+    aggregateType: 'contradiction',
+    aggregateId: payload.contradictionId,
+    events: [
+      {
+        type: 'contradiction.resolved',
+        payload: {
+          contradiction_id: payload.contradictionId,
+          status,
+          resolved_claim_id: payload.resolvedClaimId ?? null,
+        },
+      },
+    ],
+    audit: {
+      action: 'contradiction.resolve',
+      resourceType: 'claim_contradiction',
+      resourceId: payload.contradictionId,
+      detail: { status },
+    },
+    result: { contradictionId: payload.contradictionId, status },
+  };
+}

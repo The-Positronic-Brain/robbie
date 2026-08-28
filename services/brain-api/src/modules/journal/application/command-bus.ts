@@ -53,6 +53,13 @@ export interface HandlerOutcome<R = unknown> {
   jobs?: { type: string; payload: unknown }[];
   audit: { action: string; resourceType: string; resourceId: string | null; detail?: unknown };
   result: R;
+  /**
+   * The mission this change belongs to, when there is one. Stamped onto every event the
+   * command produced so the timeline (§9.5 F08) is one indexed scan of the journal rather
+   * than a union across eight tables. A decision, an open loop and a retraction all land on
+   * the same timeline precisely because they carry the same mission_id.
+   */
+  missionId?: string;
 }
 
 export interface CommandHandler<P = unknown, R = unknown> {
@@ -164,8 +171,9 @@ export async function executeCommand<P, R>(
       for (const event of aggregateHint.events) {
         const row = await client.query<{ id: string; sequence: string }>(
           `INSERT INTO events (organization_id, space_id, event_type, aggregate_type,
-                               aggregate_id, aggregate_version, command_id, actor_id, payload)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                               aggregate_id, aggregate_version, command_id, actor_id, payload,
+                               mission_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
            RETURNING id, sequence`,
           [
             input.organizationId,
@@ -177,6 +185,7 @@ export async function executeCommand<P, R>(
             commandId,
             input.actor.id,
             JSON.stringify(event.payload),
+            aggregateHint.missionId ?? null,
           ],
         );
         const inserted = row.rows[0];

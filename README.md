@@ -19,7 +19,7 @@ without allowing models to become the authority.
 
 ## Status
 
-**Fase 0 — foundation and walking skeleton.** Early. Not usable as a second brain yet.
+**Fase 2 — missions and the cognitive kernel.** Early. Not usable as a second brain yet.
 
 What runs today is one complete path through the architecture, so that the load-bearing parts
 are proven by executing code rather than by a diagram:
@@ -108,6 +108,33 @@ The seed creates **two** organizations that must never see each other. Try Alice
 Bob's organization id — you should get a 403, and Bob searching Alice's space should return
 nothing at all.
 
+### The cognitive loop
+
+Create a mission, assert a premise, derive a claim from it, then correct the premise:
+
+```bash
+MISSION=$(curl -s -X POST localhost:8080/v1/missions \
+  -H "Authorization: Bearer $TOKEN" -H "X-Robbie-Organization: $ORG" \
+  -H 'Content-Type: application/json' \
+  -d "{\"client_command_id\":\"$(uuidgen)\",\"space_id\":\"$SPACE\",
+       \"title\":\"Atlas plan\",\"objective\":\"Deliver the technical plan\",
+       \"definition_of_done\":\"Plan approved\"}" | jq -r .mission_id)
+
+# … propose a premise, accept it, propose a dependent claim with `depends_on`, then:
+curl -s -X POST localhost:8080/v1/claims/$PREMISE/correct \
+  -H "Authorization: Bearer $TOKEN" -H "X-Robbie-Organization: $ORG" \
+  -H 'Content-Type: application/json' \
+  -d "{\"client_command_id\":\"$(uuidgen)\",
+       \"statement\":\"The budget was raised to 90k.\",
+       \"reason\":\"Client confirmed in kickoff.\"}"
+```
+
+The correction supersedes the original — which stays readable, with its history — and returns
+the dependent claims it **flagged for review**. It does not retract them: a retraction
+propagates doubt, not falsehood ([ADR 0012](adr/0012-retraction-flags-dependents.md)). The
+mission snapshot then shows the new premise under `verified_claims` and the dependent under
+both `verified_claims` and `claims_needing_review`.
+
 > The dev issuer signs real JWTs with a shared secret and exists only so the identity _port_
 > can be exercised before an OIDC provider is wired up. `brain-api` refuses to start if it is
 > enabled with `NODE_ENV=production`.
@@ -122,7 +149,8 @@ pnpm test:rls          # the multi-tenant non-interference matrix
 
 `pnpm test:rls` is the suite that must never go red. It asserts every clause of §8.4 as the
 same non-owner role the API uses, including that knowing another tenant's exact UUID gets you
-nothing. See [`docs/threat-model.md`](docs/threat-model.md).
+nothing, that a retraction cascade cannot reach across tenants, and that an agent acts only
+through a grant naming it. See [`docs/threat-model.md`](docs/threat-model.md).
 
 ## Layout
 
@@ -141,8 +169,9 @@ docs/                   Spec, generated OpenAPI, threat model
 ## Documentation
 
 - [Technical plan v0.2](docs/plan-tecnico-v0.2.md) — the full specification (Spanish)
-- [Architecture decisions](adr/) — including [why AGPL](adr/0011-license-agpl.md) and
-  [why RLS](adr/0002-postgres-tenancy-and-rls.md)
+- [Architecture decisions](adr/) — including
+  [why a retraction flags rather than cascades](adr/0012-retraction-flags-dependents.md),
+  [why AGPL](adr/0011-license-agpl.md) and [why RLS](adr/0002-postgres-tenancy-and-rls.md)
 - [Threat model](docs/threat-model.md) — what is defended, and what is not
 - [Brand](brand/README.md) — identity, palette, voice
 - [Contributing](CONTRIBUTING.md)

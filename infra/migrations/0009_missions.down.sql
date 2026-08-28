@@ -1,0 +1,13 @@
+ALTER TABLE claims DROP CONSTRAINT IF EXISTS claims_mission_fk;
+ALTER TABLE intents DROP CONSTRAINT IF EXISTS intents_promoted_to_mission;
+DROP TABLE IF EXISTS outcomes;
+DROP TABLE IF EXISTS artifacts;
+DROP TABLE IF EXISTS open_loops;
+DROP TABLE IF EXISTS plan_edges;
+DROP TABLE IF EXISTS plan_nodes;
+DROP TABLE IF EXISTS decision_options;
+DROP TABLE IF EXISTS decisions;
+DROP TABLE IF EXISTS mission_links;
+DROP TABLE IF EXISTS mission_members;
+DROP TABLE IF EXISTS missions;
+DROP TABLE IF EXISTS intents;

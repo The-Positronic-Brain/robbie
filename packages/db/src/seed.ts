@@ -21,6 +21,11 @@ export const SEED = {
     spaceSlug: 'acme-project',
     deviceId: '01930000-0000-7000-8000-0000000000ad',
     subject: 'alice',
+    /**
+     * An agent working in Alice's space, with a grant (spec §7.4). Agents get access from
+     * grants alone — never by borrowing the permissions of whoever configured them (§7.5).
+     */
+    servicePrincipalId: '01930000-0000-7000-8000-0000000000a5',
   },
   bob: {
     userId: '01930000-0000-7000-8000-00000000000b',
@@ -31,6 +36,7 @@ export const SEED = {
     spaceSlug: 'globex-project',
     deviceId: '01930000-0000-7000-8000-0000000000bd',
     subject: 'bob',
+    servicePrincipalId: '01930000-0000-7000-8000-0000000000b5',
   },
 } as const;
 
@@ -77,6 +83,32 @@ export async function seed(pool: Pool, issuer = DEV_ISSUER): Promise<void> {
         `INSERT INTO devices (id, user_id, name, platform)
          VALUES ($1, $2, $3, 'cli') ON CONFLICT (id) DO NOTHING`,
         [person.deviceId, person.userId, `${person.subject}-dev-device`],
+      );
+
+      // A registered agent, and the write grant that lets it act in this space. The grant is
+      // the whole of its authority: revoke the row and the agent goes inert.
+      await client.query(
+        `INSERT INTO service_principals (id, organization_id, name, kind, client_id,
+                                         secret_hash, capabilities)
+         VALUES ($1, $2, $3, 'worker', $4, 'dev-only-not-a-real-secret',
+                 '["claim.propose"]'::jsonb)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          person.servicePrincipalId,
+          person.organizationId,
+          `${person.subject}-agent`,
+          `${person.subject}-agent`,
+        ],
+      );
+      await client.query(
+        `INSERT INTO grants (organization_id, space_id, subject_type, subject_id, permission,
+                             granted_by, reason)
+         SELECT $1, $2, 'service_principal', $3, 'write', $4, 'Development seed'
+         WHERE NOT EXISTS (
+           SELECT 1 FROM grants
+           WHERE subject_type = 'service_principal' AND subject_id = $3 AND space_id = $2
+         )`,
+        [person.organizationId, person.spaceId, person.servicePrincipalId, person.userId],
       );
     }
 

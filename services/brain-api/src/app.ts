@@ -11,6 +11,7 @@ import { SqlPrincipalResolver } from './modules/identity/infrastructure/principa
 import type { IdentityProvider } from './modules/identity/application/identity-provider.js';
 import { Broadcaster } from './modules/journal/infrastructure/broadcaster.js';
 import { registerRoutes } from './routes/index.js';
+import { registerMissionRoutes } from './routes/missions.js';
 
 export interface BuildOptions {
   config: ApiConfig;
@@ -136,6 +137,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
     async (scoped) => {
       scoped.addHook('preHandler', authenticate);
       await registerRoutes(scoped, { pool, broadcaster });
+      await registerMissionRoutes(scoped, { pool, broadcaster });
     },
     { prefix: '' },
   );

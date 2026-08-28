@@ -1,0 +1,180 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { ReviewState, Sensitivity, Timestamp, Uuid } from './primitives.js';
+
+/**
+ * Claims and truth maintenance (spec §9.4, §11.3, Epic E).
+ *
+ * The vocabulary distinction that matters: an OBSERVATION records what a source said; a CLAIM
+ * is something the system holds to be true. Observations cannot be wrong — they only report
+ * that something was stated. Claims carry truth value, and truth value can be withdrawn.
+ */
+
+export const ClaimType = Type.Union([
+  Type.Literal('fact'),
+  Type.Literal('preference'),
+  Type.Literal('constraint'),
+  Type.Literal('assumption'),
+  Type.Literal('definition'),
+  Type.Literal('procedure'),
+]);
+export type ClaimType = Static<typeof ClaimType>;
+
+export const Claim = Type.Object({
+  id: Uuid,
+  organization_id: Uuid,
+  space_id: Uuid,
+  mission_id: Type.Union([Uuid, Type.Null()]),
+  statement: Type.String(),
+  claim_type: ClaimType,
+  review_state: ReviewState,
+  confidence: Type.Union([Type.Number(), Type.Null()]),
+  sensitivity: Sensitivity,
+  superseded_by: Type.Union([Uuid, Type.Null()]),
+  retracted_at: Type.Union([Timestamp, Type.Null()]),
+  retraction_reason: Type.Union([Type.String(), Type.Null()]),
+  needs_review_reason: Type.Union([Type.String(), Type.Null()]),
+  needs_review_since: Type.Union([Timestamp, Type.Null()]),
+  source_type: Type.String(),
+  model_id: Type.Union([Type.String(), Type.Null()]),
+  created_at: Timestamp,
+  updated_at: Timestamp,
+});
+export type Claim = Static<typeof Claim>;
+
+/**
+ * A proposal, never an acceptance (spec §3.4). This is the only way a model puts a claim into
+ * the system, and what it produces lands in `proposed` regardless of how confident it was.
+ */
+export const ProposeClaimBody = Type.Object({
+  client_command_id: Uuid,
+  space_id: Uuid,
+  mission_id: Type.Optional(Uuid),
+  statement: Type.String({ minLength: 1 }),
+  claim_type: Type.Optional(ClaimType),
+  confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+  sensitivity: Type.Optional(Sensitivity),
+  /** Provenance of the model run, required when a model proposed this (§11.3). */
+  model_id: Type.Optional(Type.String()),
+  prompt_version: Type.Optional(Type.String()),
+  job_id: Type.Optional(Uuid),
+  /** Evidence backing the claim. Without it, §11.3 blocks acceptance later. */
+  support: Type.Optional(
+    Type.Array(
+      Type.Object({
+        evidence_id: Type.Optional(Uuid),
+        segment_id: Type.Optional(Uuid),
+        excerpt: Type.Optional(Type.String()),
+        support_type: Type.Optional(
+          Type.Union([Type.Literal('supports'), Type.Literal('refutes')]),
+        ),
+      }),
+    ),
+  ),
+  /** Claims this one rests on. These edges are what a later retraction walks. */
+  depends_on: Type.Optional(Type.Array(Uuid)),
+});
+export type ProposeClaimBody = Static<typeof ProposeClaimBody>;
+
+export const AcceptClaimBody = Type.Object({
+  client_command_id: Uuid,
+  /**
+   * The caller taking personal responsibility for a claim with no evidence (§11.3). Honoured
+   * only for a human actor — a model setting this would be exactly the bypass the rule exists
+   * to prevent, and the handler ignores it for non-user principals.
+   */
+  user_assertion: Type.Optional(Type.Boolean()),
+  note: Type.Optional(Type.String()),
+});
+export type AcceptClaimBody = Static<typeof AcceptClaimBody>;
+
+/**
+ * Correction: supersede a claim with a new statement.
+ *
+ * The original is kept and marked superseded rather than edited — §1 requires history to
+ * survive correction, and an edited row silently rewrites what the system believed when past
+ * decisions were made.
+ */
+export const CorrectClaimBody = Type.Object({
+  client_command_id: Uuid,
+  statement: Type.String({ minLength: 1 }),
+  reason: Type.String({ minLength: 1 }),
+  confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+  support: Type.Optional(
+    Type.Array(
+      Type.Object({
+        evidence_id: Type.Optional(Uuid),
+        segment_id: Type.Optional(Uuid),
+        excerpt: Type.Optional(Type.String()),
+      }),
+    ),
+  ),
+});
+export type CorrectClaimBody = Static<typeof CorrectClaimBody>;
+
+export const RetractClaimBody = Type.Object({
+  client_command_id: Uuid,
+  /** Required by a CHECK constraint: a retraction with no reason is unauditable. */
+  reason: Type.String({ minLength: 1 }),
+});
+export type RetractClaimBody = Static<typeof RetractClaimBody>;
+
+/**
+ * What a retraction or correction did.
+ *
+ * `flagged_dependents` is the Fase 2 gate made observable: dependents are MARKED for review,
+ * never auto-retracted. A retraction propagates doubt, not falsehood — see ADR 0012.
+ */
+export const RetractionResult = Type.Object({
+  claim_id: Uuid,
+  /** Present for a correction: the replacement claim. */
+  superseded_by: Type.Union([Uuid, Type.Null()]),
+  flagged_dependents: Type.Array(
+    Type.Object({
+      claim_id: Uuid,
+      statement: Type.String(),
+      depth: Type.Integer({ description: '1 is a direct dependent, 2 depends on one, …' }),
+    }),
+  ),
+  /** True when traversal hit its depth limit with dependents still unvisited (§12.3). */
+  truncated: Type.Boolean(),
+});
+export type RetractionResult = Static<typeof RetractionResult>;
+
+/** Recorded, not auto-resolved: choosing which claim survives is a human judgement (§3.4). */
+export const FlagContradictionBody = Type.Object({
+  client_command_id: Uuid,
+  claim_a_id: Uuid,
+  claim_b_id: Uuid,
+  note: Type.Optional(Type.String()),
+});
+export type FlagContradictionBody = Static<typeof FlagContradictionBody>;
+
+export const ResolveContradictionBody = Type.Object({
+  client_command_id: Uuid,
+  resolution: Type.String({ minLength: 1 }),
+  /** Which claim survives. Omit to dismiss the contradiction without retracting either. */
+  resolved_claim_id: Type.Optional(Uuid),
+});
+export type ResolveContradictionBody = Static<typeof ResolveContradictionBody>;
+
+/** Provenance for one claim (§20.2 `/v1/objects/{id}/provenance`). */
+export const ClaimProvenance = Type.Object({
+  claim: Claim,
+  support: Type.Array(
+    Type.Object({
+      evidence_id: Type.Union([Uuid, Type.Null()]),
+      segment_id: Type.Union([Uuid, Type.Null()]),
+      support_type: Type.String(),
+      excerpt: Type.Union([Type.String(), Type.Null()]),
+    }),
+  ),
+  depends_on: Type.Array(Type.Object({ claim_id: Uuid, statement: Type.String() })),
+  dependents: Type.Array(Type.Object({ claim_id: Uuid, statement: Type.String() })),
+  contradictions: Type.Array(
+    Type.Object({ id: Uuid, other_claim_id: Uuid, status: Type.String() }),
+  ),
+  history: Type.Array(
+    Type.Object({ sequence: Type.Integer(), event_type: Type.String(), occurred_at: Timestamp }),
+  ),
+});
+export type ClaimProvenance = Static<typeof ClaimProvenance>;

@@ -1,0 +1,226 @@
+import type { Pool } from 'pg';
+import { withTenantTransaction } from '@robbie/db';
+import type { MissionSnapshot, TimelineEntry } from '@robbie/contracts';
+import { notFound } from '../../../platform/problem.js';
+
+/**
+ * Mission reads (spec §9.5 F08, §17.2).
+ */
+
+export interface QueryContext {
+  userId: string;
+  organizationId: string;
+  spaceIds: readonly string[];
+}
+
+/**
+ * Everything needed to resume a mission, in one round trip.
+ *
+ * §26 measures the system partly by "tiempo de reanudación" — how long it takes to pick work
+ * back up. That is a product requirement with a direct technical consequence: resuming must
+ * not mean replaying a timeline. So this returns current state, what is believed, what is
+ * doubted, what is unresolved and what was decided, and nothing else.
+ *
+ * It is also the input the Fase 4 context compiler will project into a context pack, which is
+ * why `revision` is here: it is the cache key that a correction invalidates (§13.5).
+ */
+export async function getMissionSnapshot(
+  pool: Pool,
+  ctx: QueryContext,
+  missionId: string,
+): Promise<MissionSnapshot> {
+  return withTenantTransaction(pool, ctx, async (client) => {
+    const mission = await client.query<Record<string, unknown>>(
+      `SELECT id, organization_id, space_id, intent_id, title, objective, definition_of_done,
+              state, state_reason, priority, due_at, closed_at, created_by, created_at,
+              updated_at, sensitivity
+       FROM missions
+       WHERE id = $1 AND deleted_at IS NULL`,
+      [missionId],
+    );
+    const row = mission.rows[0];
+    if (!row) throw notFound();
+
+    const revision = await client.query<{ version: number }>(
+      `SELECT version FROM aggregate_versions
+       WHERE aggregate_type = 'mission' AND aggregate_id = $1`,
+      [missionId],
+    );
+
+    const openLoops = await client.query<Record<string, unknown>>(
+      `SELECT id, question, loop_type, blocked_on, due_at
+       FROM open_loops
+       WHERE mission_id = $1 AND status = 'open' AND deleted_at IS NULL
+       ORDER BY COALESCE(due_at, 'infinity'::timestamptz), created_at`,
+      [missionId],
+    );
+
+    const decisions = await client.query<Record<string, unknown>>(
+      `SELECT id, title, statement, decided_at
+       FROM decisions
+       WHERE mission_id = $1 AND status = 'decided' AND deleted_at IS NULL
+       ORDER BY decided_at DESC
+       LIMIT 20`,
+      [missionId],
+    );
+
+    /**
+     * Believed claims. The predicate mirrors `isCurrentlyBelieved` in @robbie/domain — three
+     * separate ways a claim can stop holding (retracted, superseded, out of its validity
+     * window), and §28 requires a retracted premise to disappear from the next context.
+     *
+     * Claims flagged for review are deliberately INCLUDED: they are still the best current
+     * answer, just no longer unexamined. Dropping them would let one correction blank out a
+     * mission's working state.
+     */
+    const verified = await client.query<Record<string, unknown>>(
+      `SELECT id, statement, confidence
+       FROM claims
+       WHERE mission_id = $1
+         AND deleted_at IS NULL
+         AND retracted_at IS NULL
+         AND superseded_by IS NULL
+         AND review_state = 'accepted'
+         AND (valid_from IS NULL OR valid_from <= now())
+         AND (valid_to IS NULL OR valid_to > now())
+       ORDER BY confidence DESC NULLS LAST, created_at
+       LIMIT 100`,
+      [missionId],
+    );
+
+    const needsReview = await client.query<Record<string, unknown>>(
+      `SELECT id, statement, needs_review_reason AS reason
+       FROM claims
+       WHERE mission_id = $1
+         AND needs_review_since IS NOT NULL
+         AND retracted_at IS NULL
+         AND deleted_at IS NULL
+       ORDER BY needs_review_since DESC`,
+      [missionId],
+    );
+
+    const contradictions = await client.query<Record<string, unknown>>(
+      `SELECT c.id, c.claim_a_id, c.claim_b_id,
+              a.statement AS claim_a_statement,
+              b.statement AS claim_b_statement
+       FROM claim_contradictions c
+       JOIN claims a ON a.id = c.claim_a_id
+       JOIN claims b ON b.id = c.claim_b_id
+       WHERE c.status = 'open'
+         AND (a.mission_id = $1 OR b.mission_id = $1)
+       ORDER BY c.created_at DESC`,
+      [missionId],
+    );
+
+    const artifacts = await client.query<Record<string, unknown>>(
+      `SELECT id, name, artifact_type, uri
+       FROM artifacts
+       WHERE mission_id = $1 AND deleted_at IS NULL
+       ORDER BY created_at DESC`,
+      [missionId],
+    );
+
+    return {
+      mission: row,
+      revision: revision.rows[0]?.version ?? 0,
+      open_loops: openLoops.rows,
+      recent_decisions: decisions.rows,
+      verified_claims: verified.rows,
+      claims_needing_review: needsReview.rows,
+      open_contradictions: contradictions.rows,
+      artifacts: artifacts.rows,
+    } as unknown as MissionSnapshot;
+  });
+}
+
+/**
+ * The mission timeline, read straight from the journal.
+ *
+ * No separate timeline table: the journal already records every state change in order, and a
+ * second store would be a copy that can disagree with it. `events.mission_id` makes that
+ * ordering addressable in one indexed scan.
+ */
+export async function getMissionTimeline(
+  pool: Pool,
+  ctx: QueryContext,
+  missionId: string,
+  options: { limit?: number; afterSequence?: string } = {},
+): Promise<{ items: TimelineEntry[]; next_cursor: string | null }> {
+  const limit = Math.min(options.limit ?? 100, 500);
+
+  return withTenantTransaction(pool, ctx, async (client) => {
+    const exists = await client.query<{ id: string }>(
+      'SELECT id FROM missions WHERE id = $1 AND deleted_at IS NULL',
+      [missionId],
+    );
+    if (!exists.rows[0]) throw notFound();
+
+    const { rows } = await client.query<{
+      sequence: string;
+      event_type: string;
+      aggregate_type: string;
+      aggregate_id: string;
+      actor_id: string | null;
+      occurred_at: string;
+      payload: unknown;
+    }>(
+      `SELECT sequence, event_type, aggregate_type, aggregate_id, actor_id, occurred_at, payload
+       FROM events
+       WHERE mission_id = $1 AND sequence > $2::bigint
+       ORDER BY sequence
+       LIMIT $3`,
+      [missionId, options.afterSequence ?? '0', limit],
+    );
+
+    const items: TimelineEntry[] = rows.map((row) => ({
+      sequence: Number(row.sequence),
+      event_type: row.event_type,
+      aggregate_type: row.aggregate_type,
+      aggregate_id: row.aggregate_id,
+      actor_id: row.actor_id,
+      occurred_at: row.occurred_at,
+      payload: row.payload,
+    }));
+
+    const last = rows.at(-1);
+    return {
+      items,
+      next_cursor:
+        last && rows.length === limit
+          ? Buffer.from(`v1:${last.sequence}`, 'utf8').toString('base64url')
+          : null,
+    };
+  });
+}
+
+export async function listMissions(
+  pool: Pool,
+  ctx: QueryContext,
+  options: { states?: readonly string[]; limit?: number } = {},
+): Promise<{ items: Record<string, unknown>[]; next_cursor: null }> {
+  return withTenantTransaction(pool, ctx, async (client) => {
+    const { rows } = await client.query<Record<string, unknown>>(
+      `SELECT m.id, m.space_id, m.title, m.objective, m.state, m.priority, m.due_at,
+              m.created_at, m.updated_at,
+              (SELECT count(*) FROM open_loops o
+                WHERE o.mission_id = m.id AND o.status = 'open') AS open_loop_count,
+              (SELECT count(*) FROM claims c
+                WHERE c.mission_id = m.id AND c.needs_review_since IS NOT NULL
+                  AND c.retracted_at IS NULL) AS claims_needing_review
+       FROM missions m
+       WHERE m.organization_id = $1
+         AND m.space_id = ANY($2::uuid[])
+         AND m.deleted_at IS NULL
+         AND ($3::text[] IS NULL OR m.state = ANY($3::text[]))
+       ORDER BY m.priority DESC, m.updated_at DESC
+       LIMIT $4`,
+      [
+        ctx.organizationId,
+        ctx.spaceIds,
+        options.states && options.states.length > 0 ? options.states : null,
+        Math.min(options.limit ?? 50, 200),
+      ],
+    );
+    return { items: rows, next_cursor: null };
+  });
+}
