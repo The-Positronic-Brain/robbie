@@ -13,16 +13,21 @@ The compute worker of spec §2.5 — **outside** the Brain Server's trust bounda
 
 ## Status
 
-**Protocol boundary only.** The `echo` handler exercises lease → execute → complete; there is
-no model inference yet.
+Three handlers, and a worker announces only the ones it can actually run:
 
-Transcription (faster-whisper), OCR, embeddings and structured extraction arrive in Fase 3
-(spec §27), each registered in `HANDLERS`. The five endpoints this client calls are not yet
-implemented on the server side either — that is Epic G (`G03 worker auth`, `G04
-lease/heartbeat`).
+| Job type     | Provider                          | Default            |
+| ------------ | --------------------------------- | ------------------ |
+| `echo`       | none                              | always on          |
+| `embed`      | hashing, or sentence-transformers | always on, hashing |
+| `transcribe` | faster-whisper (+ pyannote)       | **off**            |
 
-The boundary exists now because it is much easier to keep a process out of the database than
-to remove it later, once a convenient library example has put a connection string in it.
+`capabilities` is derived from the registered handlers, so it describes this machine rather
+than this codebase. An installation without the transcription extra never announces
+`transcribe`, and §15.2 routes audio to a machine that can do the work. That is the point: a
+worker that claims a capability and then fails every job is worse than one that never claims
+it.
+
+OCR and structured extraction join the same way.
 
 ## Why the constraints are shaped this way
 
@@ -37,5 +42,27 @@ no ability to enumerate storage.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
-ruff check . && pytest
+ruff check . && ruff format --check . && pytest
 ```
+
+### Turning transcription on
+
+```bash
+pip install -e ".[dev,transcription]"          # speech to text — no torch
+pip install -e ".[dev,transcription,diarization]"   # + who spoke when — brings torch
+```
+
+Then set `ROBBIE_TRANSCRIPTION_PROVIDER=faster-whisper` (see `.env.example` for the model and
+device options). The device is detected: `float16` on CUDA, `int8` on CPU. On a CPU-only
+machine set `ROBBIE_TRANSCRIPTION_MODEL=small` — the default `large-v3-turbo` is chosen for a
+GPU, and `distil-large-v3` is not an option here because the distilled models are English-only.
+
+Diarization additionally needs a Hugging Face token: pyannote's models are MIT but gated, so
+accept their conditions and set `ROBBIE_HF_TOKEN`. Without it the diarizer refuses to start,
+rather than failing on the first job that asks for speakers.
+
+For a CUDA build of torch, install it from PyTorch's own index before the extras — the PyPI
+wheel is CPU-only on Linux.
+
+See [ADR 0018](../../adr/0018-transcription-and-diarization.md) for why these models and not
+the others, and what the tests actually cover.

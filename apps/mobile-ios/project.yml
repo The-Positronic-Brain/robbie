@@ -1,0 +1,84 @@
+# The Xcode project, as a file a person can read.
+#
+# `Robbie.xcodeproj` is generated from this by XcodeGen and is not committed. A pbxproj is
+# thousands of lines of generated object graph that conflicts on every branch and that nobody
+# reviews; this is eighty lines that say the same thing. Run `xcodegen generate` after changing
+# it, and after pulling a change to it.
+#
+#   brew install xcodegen && xcodegen generate && open Robbie.xcodeproj
+
+name: Robbie
+
+options:
+  bundleIdPrefix: org.positronicbrain
+  deploymentTarget:
+    iOS: '17.0'
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+packages:
+  RobbieKit:
+    # A local package, so editing it in Xcode edits it in place rather than through a checkout.
+    path: RobbieKit
+
+targets:
+  Robbie:
+    type: application
+    platform: iOS
+    sources:
+      - path: Robbie/Sources
+    dependencies:
+      - package: RobbieKit
+        product: RobbieKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.positronicbrain.robbie
+        PRODUCT_NAME: Robbie
+        MARKETING_VERSION: '0.1.0'
+        CURRENT_PROJECT_VERSION: '1'
+        # iPhone only for now. The watch app is a separate target in this same project when it
+        # arrives (ADR 0017), not a second device family here.
+        TARGETED_DEVICE_FAMILY: '1'
+        SWIFT_VERSION: '5.0'
+        SWIFT_STRICT_CONCURRENCY: targeted
+        CODE_SIGN_STYLE: Automatic
+        # Left empty on purpose: whoever builds this signs it with their own team.
+        DEVELOPMENT_TEAM: ''
+    info:
+      path: Robbie/Info.plist
+      properties:
+        CFBundleDisplayName: Robbie
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        # Said in the person's terms, not the system's. iOS shows this verbatim in the prompt.
+        NSMicrophoneUsageDescription: >-
+          Robbie records voice notes and sends them to the Brain Server you host.
+        UIBackgroundModes:
+          # Keeps AVAudioRecorder running when the screen locks — someone starts talking, pockets
+          # the phone, keeps talking. This is what the Android client needs a typed foreground
+          # service for.
+          - audio
+          # Lets the outbox drain without the app being open. See SyncCoordinator for how much
+          # this is and is not worth.
+          - processing
+        BGTaskSchedulerPermittedIdentifiers:
+          - org.positronicbrain.robbie.drain
+        NSAppTransportSecurity:
+          # Not NSAllowsArbitraryLoads. This permits cleartext only to private-range addresses
+          # and .local names, which is exactly a Brain Server on your own network during
+          # development, and nothing on the public internet. The Android client draws the same
+          # line with a debug-only network security config.
+          NSAllowsLocalNetworking: true
+
+schemes:
+  Robbie:
+    build:
+      targets:
+        Robbie: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    archive:
+      config: Release

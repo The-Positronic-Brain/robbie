@@ -8,6 +8,7 @@ import {
   Review,
   Search,
   SessionProvider,
+  VoiceNotes,
   useReviewCount,
   useSession,
 } from '@robbie/ui';
@@ -51,6 +52,7 @@ function Shell() {
             <Route path="/" element={<Missions />} />
             <Route path="/missions/:missionId" element={<Mission />} />
             <Route path="/review" element={<Review />} />
+            <Route path="/voice" element={<VoiceNotes />} />
             <Route path="/search" element={<Search />} />
             <Route path="/audit" element={<Audit />} />
           </Routes>
@@ -81,6 +83,9 @@ function Sidebar() {
         <NavLink to="/review" className={link}>
           <span>Review</span>
           {pending ? <span className="nav__count">{pending}</span> : null}
+        </NavLink>
+        <NavLink to="/voice" className={link}>
+          Voice notes
         </NavLink>
         <NavLink to="/search" className={link}>
           Search

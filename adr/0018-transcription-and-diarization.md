@@ -1,0 +1,145 @@
+# ADR 0018 — faster-whisper for transcription, pyannote for speakers, assembled directly
+
+- **Status:** Accepted
+- **Date:** 2026-08-28
+- **Spec reference:** §2.5, §11.2, §11.3, §15.2, §18
+
+## Context
+
+§18's voice pipeline begins `push-to-talk → audio → resumable upload → transcription job →
+transcript tentative`. Everything downstream — the intent classifier, the capture, the claims
+extracted from it — reads the transcript, so its errors propagate into the memory and are
+expensive to find later.
+
+The constraints are unusually specific for this project:
+
+- **Both devices.** There is a GPU here, and the same code has to run on a machine without
+  one. A choice that is only good on CUDA is not a choice.
+- **Multiple speakers.** Meetings and conversations, not only dictated notes.
+- **Spanish and English.** The spec itself is Spanish. Anything English-only is disqualified,
+  which is not obvious from benchmark tables where the English-only models look best.
+- **Self-hosted and offline.** No API. A model that needs a licence server or a phone-home is
+  not self-hostable, and §15.2 exists so that `secret` audio can be routed to the owner's own
+  machine rather than to a cloud endpoint.
+
+### What was considered
+
+| Option                                                        | Verdict                                                                                                                                                                                                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **faster-whisper** — Whisper on CTranslate2                   | **Chosen for ASR.** int8 on CPU and float16 on GPU from one code path, word timestamps, bundled Silero VAD, no torch.                                                                                         |
+| **WhisperX** — faster-whisper + wav2vec2 alignment + pyannote | Rejected as a package; adopted as a design. See below.                                                                                                                                                        |
+| **whisper.cpp** / pywhispercpp                                | Best pure-CPU throughput and the smallest install, but its only diarization is `tinydiarize`: English-only and coarse. Fails the multi-speaker requirement outright.                                          |
+| **NVIDIA NeMo** (Parakeet, Sortformer)                        | Parakeet is the fastest accurate ASR on a GPU, and `parakeet-tdt-0.6b-v2` is English-only. NeMo is a very large dependency built around CUDA; CPU inference is not what it is for. Fails the CPU requirement. |
+| **OpenAI `whisper`** (the reference implementation)           | Same models, several times slower, no int8 path. Superseded by faster-whisper for every case here.                                                                                                            |
+| **sherpa-onnx**                                               | Genuinely attractive: ONNX Runtime, no torch, ungated diarization models. Kept as the fallback if pyannote's gating becomes intolerable — its ASR model zoo is fiddlier and the Whisper ports lag.            |
+| **pyannote.audio 3.1**                                        | **Chosen for diarization.** The accuracy reference for speaker diarization, and the model everything else is measured against.                                                                                |
+
+### Why not WhisperX, given it already works elsewhere
+
+WhisperX is the obvious answer — it is exactly this pipeline in one package, and it is in use
+on another project here, so it is known to work. Three things decided against taking the
+package while taking its design:
+
+1. **Diarization has to be optional per job.** Most captures from a phone or a watch are one
+   person talking for ten seconds, and diarizing those is pure waste — it roughly doubles the
+   work for a question with one possible answer. WhisperX's value is the integrated pipeline;
+   making half of it conditional means reaching past its interface anyway.
+2. **The alignment step buys little here.** WhisperX's distinguishing feature is wav2vec2
+   forced alignment for precise word timings. That matters for subtitles. What this pipeline
+   needs word timings for is deciding where a speaker changes, and Whisper's own
+   cross-attention timestamps — which faster-whisper exposes directly — are accurate enough
+   for that at a fraction of the cost. Forced alignment also needs a _per-language_ model, so
+   Spanish audio means another download and another version to track.
+3. **Dependency surface.** This worker's defaults are deliberately torch-free so the pipeline
+   is runnable and testable with no model download. WhisperX pins torch, torchaudio,
+   transformers and ctranslate2 together, and those pins have a history of colliding with
+   whatever else is in the environment.
+
+So: faster-whisper and pyannote as separate, separately-optional pieces, with roughly fifty
+lines of glue in `transcription.py` doing what `assign_word_speakers` does. If that glue ever
+grows past what it is worth, adopting WhisperX is a small change and this ADR should be
+revisited rather than defended.
+
+## Decision
+
+**ASR: `faster-whisper`, model `large-v3-turbo` by default.**
+
+Turbo is multilingual, which `distil-large-v3` is not — the distilled models are English-only,
+and that single fact removes the option that every English benchmark recommends. Device and
+precision are detected rather than configured: `float16` on CUDA, `int8` on CPU. int8 is what
+makes CPU-only viable at all, and the accuracy it costs does not survive contact with a voice
+note recorded in a car.
+
+Recommended by machine, all through `ROBBIE_TRANSCRIPTION_MODEL`:
+
+| Machine               | Model                                | Notes                                                              |
+| --------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| GPU, ≥6 GB VRAM       | `large-v3-turbo`                     | The default. Use `large-v3` if accuracy matters more than latency. |
+| GPU, ~4 GB VRAM       | `large-v3-turbo` with `int8_float16` | Set `ROBBIE_TRANSCRIPTION_COMPUTE_TYPE`.                           |
+| Modern multi-core CPU | `small`                              | The practical ceiling for anything resembling responsiveness.      |
+| Weak CPU, or a Pi     | `base`                               | Usable for dictation, poor on conversation.                        |
+
+**Diarization: `pyannote/speaker-diarization-3.1`, off by default, requested per job.**
+
+A job sets `diarize: true`, optionally with `min_speakers` / `max_speakers`. A worker with no
+diarizer fails such a job **permanently** with `diarization_unavailable` rather than silently
+returning a transcript with no speakers — the server can then route the retry to a worker that
+has one, or decide it does not need speakers after all. Silently dropping a requested
+capability is the failure mode that gets discovered three weeks later in the data.
+
+pyannote's models are MIT-licensed but **gated**: using them means accepting their conditions
+on Hugging Face and supplying a read token as `ROBBIE_HF_TOKEN`. That is real friction for a
+project whose promise is that you can clone it and run it, and it is the main reason
+`sherpa-onnx` stays on the list — its diarization models are not gated. The diarizer refuses
+to construct without a token, so the friction lands at startup with an explanation rather than
+on the first job with a stack trace.
+
+**Both are off by default.** A handler is registered only when its provider is configured, and
+`capabilities` is derived from the registered handlers, so a worker announces `transcribe`
+only when it can genuinely do it. This is what makes §15.2's routing meaningful: an
+installation is a Pi that embeds and a GPU box that transcribes, described accurately to the
+server, rather than every worker claiming everything and failing selectively.
+
+### Three decisions inside the implementation
+
+**Decode once, to 16 kHz mono WAV.** faster-whisper decodes through PyAV and handles the
+m4a/AAC and Opus that phones and watches actually produce. pyannote reads through torchaudio,
+whose format support depends on which backend is installed. Handing both a plain WAV removes a
+class of "works on my machine", and it is cheaper than decoding twice.
+
+**Split segments at speaker changes, do not label them wholesale.** Whisper picks segment
+boundaries by its own decoder and has no notion of who is speaking, so a segment routinely
+runs across a change of voice. Attributing it to whichever voice overlaps most puts half of it
+in the wrong person's mouth, and nothing downstream can see the error. So each word is
+attributed on its own and consecutive same-voice words are regrouped. This is the part of the
+pipeline written here, and it is the part with tests.
+
+**Speakers are anonymous and stay that way.** Labels are `speaker_1`, `speaker_2`, numbered by
+first appearance. Diarization establishes that two voices are _different_; it does not
+establish whose they are. Binding a voice to a person is a claim, and claims go through review
+(§3.4, §11.3) — voice identification would additionally be biometric data, with everything
+that implies for §19 and for anyone else recorded in the room.
+
+## Consequences
+
+Easier: transcription runs on whatever hardware is present, with one code path and one
+configuration switch. The provider seam matches the embeddings one, so a future NeMo or
+sherpa-onnx provider is a new class, not a refactor. Nothing about the server changes when the
+model does — a transcript is a proposal either way.
+
+Harder: two more optional dependency sets to keep working, and the gated pyannote models are a
+setup step that cannot be automated away. Diarization on CPU is slow enough that in practice
+it wants the GPU box, which makes §15.2 routing load-bearing rather than theoretical.
+
+Accepted risk: `avg_logprob` is reported as segment confidence. It is a monotone rescaling of
+what the decoder reported, not a calibrated probability that the words are right, and it will
+be tempting to threshold on it as though it were. It is recorded as the _model's_ confidence
+precisely so that nothing downstream can mistake it for the server's judgement (§11.3).
+
+## What this does not include
+
+The transcribe handler is complete and the worker announces the capability. The server side of
+§18 is not built: there is no `POST /v1/uploads`, so no audio can reach the object store, and
+nothing enqueues a `transcribe` job or applies its result. That work is listed in
+[ADR 0017](./0017-mobile-and-watch-clients.md) as what has to exist before any mobile client
+is useful, and it is the same list.

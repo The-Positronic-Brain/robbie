@@ -201,3 +201,37 @@ test('keyboard focus is always visible', async ({ page }) => {
   expect(outline?.style).not.toBe('none');
   expect(parseFloat(outline?.width ?? '0')).toBeGreaterThan(0);
 });
+
+test('a voice note is playable and its transcript names the voices and the moments', async ({
+  page,
+}) => {
+  await page.goto('/#/voice');
+
+  const transcribed = page.locator('.note').filter({ hasText: 'Plating hypothesis' });
+  await transcribed.getByRole('button', { name: /plating hypothesis/i }).click();
+
+  // The recording reaches the player as an object URL built from bytes fetched through the
+  // bridge — never as a src the WebView could only load if it held the credential itself.
+  const player = transcribed.locator('audio');
+  await expect(player).toHaveAttribute('src', /^blob:/);
+
+  await expect(transcribed.getByText('Voice 1')).toBeVisible();
+  await expect(transcribed.getByText('Voice 2')).toBeVisible();
+  // Timestamps are controls, not furniture: they seek.
+  await expect(transcribed.getByRole('button', { name: '0:04' })).toBeEnabled();
+});
+
+test('a note still being transcribed says so instead of hiding', async ({ page }) => {
+  await page.goto('/#/voice');
+
+  const waiting = page.locator('.note').filter({ hasText: 'Quick reminder' });
+  // Durable and playable before a single word exists. Hiding it until the transcript lands
+  // would make a saved note look lost.
+  await expect(waiting.getByText(/transcribing/i)).toBeVisible();
+});
+
+test('asking for speaker labels is a deliberate choice, not a default', async ({ page }) => {
+  await page.goto('/#/voice');
+  // Diarization roughly doubles the work and most notes are one voice (ADR 0018).
+  await expect(page.getByLabel(/more than one person/i)).not.toBeChecked();
+});

@@ -67,6 +67,12 @@ export const LeasedJob = Type.Object({
   id: Uuid,
   job_type: Type.String(),
   payload: Type.Unknown(),
+  /**
+   * Where to fetch the bytes this job needs, when it needs any. Assembled at lease time and
+   * never stored, because each entry is only reachable while this worker holds this lease —
+   * a URL written into the queue row would still resolve after the lease had expired.
+   */
+  input_urls: Type.Optional(Type.Record(Type.String(), Type.String())),
   lease_until: Timestamp,
   attempt: Type.Integer(),
 });
@@ -110,3 +116,31 @@ export const EmbedJobOutput = Type.Object({
   }),
 });
 export type EmbedJobOutput = Static<typeof EmbedJobOutput>;
+
+/**
+ * Spec §18 — what a `transcribe` job returns.
+ *
+ * A proposal, like every worker result (§3.4). The confidence is the decoder's own average
+ * log-probability rescaled, not a calibrated probability that the words are right, and the
+ * speaker labels are anonymous: `speaker_1`, `speaker_2`, numbered by first appearance.
+ * Establishing that two voices differ is not the same as knowing whose they are (ADR 0018).
+ */
+export const TranscribeJobOutput = Type.Object({
+  language: Type.Union([Type.String(), Type.Null()]),
+  language_confidence: Type.Union([Type.Number(), Type.Null()]),
+  duration_seconds: Type.Union([Type.Number(), Type.Null()]),
+  speaker_count: Type.Integer({ minimum: 0 }),
+  text: Type.String(),
+  segments: Type.Array(
+    Type.Object({
+      start: Type.Number({ minimum: 0 }),
+      end: Type.Number({ minimum: 0 }),
+      text: Type.String(),
+      // Omitted rather than null when the worker has nothing to say: it serialises with
+      // `exclude_none`, so absence is the normal case for an undiarized note.
+      speaker: Type.Optional(Type.String({ maxLength: 64 })),
+      confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+    }),
+  ),
+});
+export type TranscribeJobOutput = Static<typeof TranscribeJobOutput>;

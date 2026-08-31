@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug builds only. This file overrides the one in `main` for the debug build type.
+
+  A personal Brain Server lives on the local network at an address like http://192.168.1.20:8080,
+  and network security config matches domains rather than address ranges — so there is no way to
+  say "any private address" without saying "any address". For a build that only ever runs on the
+  developer's own device that is the right trade; for a release build it is not, which is why
+  this override does not exist there.
+
+  Release builds keep the restrictive config in `src/main`, so a token cannot leave the phone in
+  the clear to somewhere on the internet.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

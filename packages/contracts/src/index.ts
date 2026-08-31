@@ -13,6 +13,7 @@ export * from './errors.js';
 export * from './journal.js';
 export * from './tenancy.js';
 export * from './capture.js';
+export * from './uploads.js';
 export * from './missions.js';
 export * from './cognition.js';
 export * from './context.js';

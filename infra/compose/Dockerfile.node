@@ -42,6 +42,13 @@ COPY --from=build --chown=node:node /deploy /app
 # schema and are read at runtime, not baked in.
 COPY --chown=node:node infra/migrations /app/infra/migrations
 
+# The content-addressed object store's mount point (ADR 0009), created in the image and owned
+# by the runtime user. Docker initialises an empty named volume from whatever the image has at
+# the mount path — including its ownership — and creates the directory root-owned if the image
+# has nothing there. brain-api runs as `node`, so without this every upload fails with EACCES
+# on the first chunk, and only against a real container: the tests use a temporary directory.
+RUN mkdir -p /var/lib/robbie/objects && chown -R node:node /var/lib/robbie
+
 USER node
 
 CMD ["node", "dist/main.js"]

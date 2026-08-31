@@ -2,6 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { RobbieClient } from '@robbie/sdk';
 import type { ChangeNotification, SessionAdapter, SignInInput } from '@robbie/ui';
 import { bridge } from './bridge';
+import { desktopVoiceTransport } from './desktop-voice';
 
 /**
  * The desktop's session adapter.
@@ -51,6 +52,9 @@ function clientFor(baseUrl: string, organizationId: string): RobbieClient {
 }
 
 export const desktopSessionAdapter: SessionAdapter = {
+  // Recordings do not go through the SDK here: the credential is in Rust, so the bytes are too.
+  voice: desktopVoiceTransport,
+
   async restore() {
     const status = await bridge.sessionStatus();
     return status.connected && status.base_url && status.organization_id

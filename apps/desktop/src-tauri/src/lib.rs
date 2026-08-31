@@ -24,6 +24,7 @@ mod vault;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -167,8 +168,10 @@ async fn brain_request(
     let method = match method.to_ascii_uppercase().as_str() {
         "GET" => reqwest::Method::GET,
         "POST" => reqwest::Method::POST,
-        // The API the desktop uses is GET and POST only (§20). Anything else is a caller bug,
-        // and refusing here keeps the credentialed client narrow.
+        // PATCH is here for upload chunks (§17.2) and nothing else. The list stays an explicit
+        // allowlist rather than a passthrough: a credentialed client that will issue whatever
+        // verb it is handed is one bug away from a DELETE the interface never meant to send.
+        "PATCH" => reqwest::Method::PATCH,
         other => return Err(format!("{other} is not allowed from the interface.")),
     };
 
@@ -189,6 +192,98 @@ async fn brain_request(
     let status = response.status().as_u16();
     let body = response.text().await.unwrap_or_default();
     Ok(BrainResponse { status, body })
+}
+
+// -- voice notes (§18) -------------------------------------------------------
+
+/// Send one upload chunk as raw bytes.
+///
+/// A separate command from `brain_request` because Tauri's IPC carries JSON, and a recording
+/// is not text. The interface base64-encodes each chunk, this decodes it once and sends the
+/// bytes with the right content type — so nothing here holds a whole recording, and the
+/// resumable protocol of §17.2 works from the desktop exactly as it does from the browser.
+///
+/// The path is built here, not supplied: the interface names an upload and an offset, and
+/// cannot address anything else through this command.
+#[tauri::command]
+async fn brain_upload_chunk(
+    bridge: State<'_, Bridge>,
+    upload_id: String,
+    offset: u64,
+    chunk_base64: String,
+) -> Reply<BrainResponse> {
+    let credentials = bridge.credentials()?;
+
+    // The id goes into a URL path, so it has to be an id. Anything else is a caller bug and a
+    // way to reach a path this command was not meant to build.
+    if !upload_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err("That is not an upload id.".into());
+    }
+
+    let bytes = base64_decode(&chunk_base64)?;
+    if bytes.len() > MAX_UPLOAD_CHUNK {
+        return Err(format!("A chunk may not exceed {MAX_UPLOAD_CHUNK} bytes."));
+    }
+
+    let path = format!("/v1/uploads/{upload_id}?offset={offset}");
+    let url = session::resolve(&credentials.base_url, &path).map_err(fail)?;
+
+    let response = bridge
+        .http
+        .patch(url)
+        .bearer_auth(&credentials.token)
+        .header("x-robbie-organization", &credentials.organization_id)
+        .header("content-type", "application/octet-stream")
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|error| format!("Could not reach the Brain Server: {error}"))?;
+
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    Ok(BrainResponse { status, body })
+}
+
+/// Fetch a stored recording for playback, base64-encoded for the trip across IPC.
+///
+/// The web app hands an `<audio>` element an object URL built from bytes it fetched itself.
+/// The desktop cannot: its credential is in this process, and an `<audio src>` cannot carry an
+/// Authorization header. So the bytes come through here and the interface builds the same
+/// object URL on the other side.
+#[tauri::command]
+async fn brain_fetch_audio(bridge: State<'_, Bridge>, evidence_id: String) -> Reply<String> {
+    let credentials = bridge.credentials()?;
+    if !evidence_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err("That is not an evidence id.".into());
+    }
+
+    let path = format!("/v1/evidence/{evidence_id}/content");
+    let url = session::resolve(&credentials.base_url, &path).map_err(fail)?;
+
+    let response = bridge
+        .http
+        .get(url)
+        .bearer_auth(&credentials.token)
+        .header("x-robbie-organization", &credentials.organization_id)
+        .send()
+        .await
+        .map_err(|error| format!("Could not reach the Brain Server: {error}"))?;
+
+    if !response.status().is_success() {
+        return Err("That recording is not available.".into());
+    }
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("Could not read the recording: {error}"))?;
+    Ok(base64_encode(&bytes))
 }
 
 // -- the change stream (§17.2) -----------------------------------------------
@@ -348,6 +443,19 @@ async fn vault_authorize(app: tauri::AppHandle, bridge: State<'_, Bridge>) -> Re
 
 /// A cancelled dialog is not an error; the interface drops it rather than showing a message.
 const CANCELLED: &str = "cancelled";
+
+/// Must not exceed the server's own chunk ceiling, or every chunk is rejected on arrival.
+const MAX_UPLOAD_CHUNK: usize = 1024 * 1024;
+
+fn base64_decode(value: &str) -> Result<Vec<u8>, String> {
+    base64::engine::general_purpose::STANDARD
+        .decode(value)
+        .map_err(|_| "That chunk was not valid base64.".to_string())
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
 
 #[tauri::command]
 fn vault_forget(bridge: State<'_, Bridge>, id: String) -> Reply<()> {
@@ -740,6 +848,8 @@ pub fn run() {
             session_sign_in,
             session_sign_out,
             brain_request,
+            brain_upload_chunk,
+            brain_fetch_audio,
             realtime_start,
             realtime_stop,
             vault_list,

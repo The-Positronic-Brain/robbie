@@ -38,6 +38,19 @@ then it is read and sent by the Tauri process rather than routed through the int
 Each file's standing uses the same rail as a claim's, because it is the same question: in the
 brain and current, in the brain and out of date, never taken in, or gone.
 
+## Voice notes
+
+Record, and the note is durable and playable as soon as the upload finishes. The transcript
+follows when a compute worker has done the work — or never, on an installation with no
+transcription provider configured ([ADR 0018](../../adr/0018-transcription-and-diarization.md));
+either way the note is not hidden while it waits.
+
+Both directions cross the bridge. Chunks go out through `brain_upload_chunk` and the recording
+comes back through `brain_fetch_audio`, base64-encoded because Tauri's IPC carries JSON. That
+costs a third more bytes over a channel inside one machine, and it is what keeps the credential
+out of the WebView: an `<audio src>` cannot carry an Authorization header, so the alternative
+would have been an unauthenticated content URL.
+
 ## Credentials
 
 The token is verified before it is stored, kept in the app's config directory with owner-only

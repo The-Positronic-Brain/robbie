@@ -46,6 +46,14 @@ export const notFound = () =>
     detail: 'No such resource in the requested scope.',
   });
 
+/**
+ * The resource exists and the caller may see it, but its state forbids the operation — an
+ * upload session that already completed or expired. Distinct from `notFound()` on purpose:
+ * there is no enumeration risk once the caller has been shown the object.
+ */
+export const conflict = (detail: string) =>
+  new ProblemError({ type: ProblemType.CONFLICT, title: 'Conflict', status: 409, detail });
+
 /** Spec §3.6 — an unscoped query is refused, never silently narrowed. */
 export const scopeRequired = (detail: string) =>
   new ProblemError({

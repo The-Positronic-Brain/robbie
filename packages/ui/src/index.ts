@@ -12,8 +12,11 @@
  * unsettled in the other.
  */
 
-export { SessionProvider, useSession, useClient } from './session';
+export { SessionProvider, useSession, useClient, useVoiceTransport } from './session';
 export type { SessionAdapter, SignInInput, ChangeNotification } from './session';
+
+export { useRecorder, sdkVoiceTransport, pickMediaType, sha256Hex, formatDuration } from './voice';
+export type { VoiceTransport, RecordedAudio, UploadIntent, Recorder } from './voice';
 
 export { standingOf, STANDING_LABEL, STANDING_HELP } from './standing';
 export type { Standing, StandingInput } from './standing';
@@ -26,5 +29,6 @@ export { Mission } from './views/Mission';
 export { Review } from './views/Review';
 export { Search } from './views/Search';
 export { Audit } from './views/Audit';
+export { VoiceNotes } from './views/VoiceNotes';
 
 export { useReviewCount } from './hooks';

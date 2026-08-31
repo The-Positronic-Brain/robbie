@@ -29,6 +29,19 @@ unexamined at once — the normal state after a correction upstream.
 any client decides standing independently. See [ADR 0015](../../adr/0015-web-workspace-design.md)
 for the rail, and [ADR 0016](../../adr/0016-desktop-local-bridge.md) for its extension to files.
 
+## Voice notes
+
+`VoiceNotes` is the one view that captures rather than reads, and the one whose transport is
+not shared. Recording is identical in both windows — `useRecorder` wraps `MediaRecorder` with a
+level meter, because a note recorded against a muted microphone is silent and nothing else
+tells you until the transcript comes back empty. Sending is not identical: the web app holds a
+token and uploads with the SDK, while the desktop's token lives in its Rust process and the
+bytes go through the bridge (§17.4).
+
+So the host app may supply a `VoiceTransport` on its `SessionAdapter`. Omitted, the SDK one is
+used. It is the same seam as `restore` and `signIn`, for the same reason: where the credential
+lives is the host's decision, and only the state machine around it is shared.
+
 ## Consuming it
 
 This package ships TypeScript source, not a build artefact — both clients are Vite apps and

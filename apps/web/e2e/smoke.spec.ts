@@ -82,6 +82,25 @@ test('search refuses to run without a query and reports its scope', async ({ pag
   await expect(page.getByText(/only the spaces you can reach/i)).toBeVisible();
 });
 
+test('voice notes offer a recorder and say a note is saved before it is transcribed', async ({
+  page,
+}) => {
+  await signIn(page);
+  await nav(page)
+    .getByRole('link', { name: /voice notes/i })
+    .click();
+
+  await expect(page.getByRole('heading', { name: 'Voice notes' })).toBeVisible();
+  // The one large target on the screen, and the only one that starts a recording.
+  await expect(page.getByRole('button', { name: /start recording/i })).toBeVisible();
+
+  // Diarization is a deliberate choice, not a default: it roughly doubles the work and most
+  // notes are one voice (ADR 0018).
+  const speakers = page.getByLabel(/more than one person/i);
+  await expect(speakers).toBeVisible();
+  await expect(speakers).not.toBeChecked();
+});
+
 test('the audit trail is reachable and describes itself as append-only', async ({ page }) => {
   await signIn(page);
   await nav(page).getByRole('link', { name: /audit/i }).click();

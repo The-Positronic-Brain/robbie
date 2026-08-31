@@ -26,6 +26,7 @@ export const ProblemType = {
   UNAUTHENTICATED: `${PROBLEM_BASE}/unauthenticated`,
   FORBIDDEN: `${PROBLEM_BASE}/forbidden`,
   NOT_FOUND: `${PROBLEM_BASE}/not-found`,
+  CONFLICT: `${PROBLEM_BASE}/conflict`,
   VERSION_CONFLICT: `${PROBLEM_BASE}/version-conflict`,
   IDEMPOTENCY_MISMATCH: `${PROBLEM_BASE}/idempotency-key-reused`,
   SCOPE_REQUIRED: `${PROBLEM_BASE}/explicit-scope-required`,

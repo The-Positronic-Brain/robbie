@@ -100,6 +100,12 @@ export const bridge = {
     invoke<SessionStatus>('session_sign_in', { baseUrl, token, organizationId }),
   signOut: () => invoke<SessionStatus>('session_sign_out'),
 
+  /** One upload chunk, base64 across IPC because Tauri's channel carries JSON (§17.2). */
+  uploadChunk: (uploadId: string, offset: number, chunkBase64: string) =>
+    invoke<BrainResponse>('brain_upload_chunk', { uploadId, offset, chunkBase64 }),
+  /** A recording's bytes, base64. An `<audio src>` cannot carry the credential Rust holds. */
+  fetchAudio: (evidenceId: string) => invoke<string>('brain_fetch_audio', { evidenceId }),
+
   realtimeStart: (spaceIds: string[]) => invoke<void>('realtime_start', { spaceIds }),
   realtimeStop: () => invoke<void>('realtime_stop'),
 

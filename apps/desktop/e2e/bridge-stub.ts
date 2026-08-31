@@ -20,6 +20,70 @@ export const ME = {
   device_id: 'device-1',
 };
 
+/**
+ * Two voice notes: one transcribed with two voices, one still waiting.
+ *
+ * Both states matter. A note is durable and playable the moment its upload finishes, and the
+ * transcript follows — or never arrives, on an installation with no transcription provider
+ * (ADR 0018). The interface must render the wait rather than hide the note.
+ */
+export const VOICE_NOTES = [
+  {
+    id: 'ev-voice-1',
+    space_id: 'space-1',
+    title: 'Plating hypothesis',
+    media_type: 'audio/webm',
+    byte_size: 48_000,
+    ingest_state: 'segmented',
+    ingest_error: null,
+    duration_ms: 9000,
+    language: 'en',
+    speaker_count: 2,
+    transcript_confidence: 0.91,
+    created_at: '2026-08-27T18:04:00Z',
+    occurred_at: '2026-08-27T18:03:51Z',
+    sensitivity: 'internal',
+  },
+  {
+    id: 'ev-voice-2',
+    space_id: 'space-1',
+    title: 'Quick reminder',
+    media_type: 'audio/webm',
+    byte_size: 6000,
+    ingest_state: 'parsed',
+    ingest_error: null,
+    duration_ms: 2000,
+    language: null,
+    speaker_count: null,
+    transcript_confidence: null,
+    created_at: '2026-08-27T19:00:00Z',
+    occurred_at: null,
+    sensitivity: 'internal',
+  },
+];
+
+export const VOICE_DETAIL = {
+  ...VOICE_NOTES[0],
+  transcript: [
+    {
+      id: 'seg-1',
+      ordinal: 0,
+      content: 'The anode edge is where the plating starts.',
+      start_ms: 0,
+      end_ms: 3200,
+      speaker: 'speaker_1',
+    },
+    {
+      id: 'seg-2',
+      ordinal: 1,
+      content: 'Agreed, and it tracks with the capacity drop.',
+      start_ms: 3600,
+      end_ms: 9000,
+      speaker: 'speaker_2',
+    },
+  ],
+};
+
 export const FOLDERS = [
   {
     id: 'folder-notes',
@@ -192,6 +256,8 @@ export function stubScript(fixtures: { folders: typeof FOLDERS; changeset: typeo
         '/v1/missions': ${JSON.stringify(MISSIONS)},
         '/v1/claims/review-queue': ${JSON.stringify(REVIEW_QUEUE)},
         '/v1/audit': { items: [] },
+        '/v1/evidence/audio': ${JSON.stringify({ items: VOICE_NOTES, next_cursor: null })},
+        '/v1/evidence/ev-voice-1/audio': ${JSON.stringify(VOICE_DETAIL)},
       };
 
       const handlers = {
@@ -212,6 +278,23 @@ export function stubScript(fixtures: { folders: typeof FOLDERS; changeset: typeo
             ? { status: 200, body: JSON.stringify(routes[key]) }
             : { status: 404, body: JSON.stringify({ title: 'Not Found', status: 404 }) };
         },
+        // A recording's bytes, base64. The desktop cannot hand an audio element a URL: its
+        // credential is in the Rust process, and an audio src attribute cannot carry one. So
+        // the bytes cross IPC and the interface builds an object URL on this side.
+        brain_fetch_audio: () => 'AAAA',
+        brain_upload_chunk: () => ({
+          status: 200,
+          body: JSON.stringify({
+            upload_id: 'up-1',
+            space_id: 'space-1',
+            status: 'completed',
+            byte_size: 4,
+            received_bytes: 4,
+            max_chunk_bytes: 1048576,
+            expires_at: '2026-08-28T00:00:00Z',
+            evidence_id: 'ev-voice-3',
+          }),
+        }),
         realtime_start: () => null,
         realtime_stop: () => null,
         vault_list: () => folders,

@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { withSystemTransaction, withTenantTransaction } from '@robbie/db';
 import { verifyClientSecret } from '@robbie/domain';
-import { EmbedJobOutput, type LeasedJob } from '@robbie/contracts';
+import { EmbedJobOutput, TranscribeJobOutput, type LeasedJob } from '@robbie/contracts';
 import { badRequest, forbidden, notFound, unauthenticated } from '../../../platform/problem.js';
 
 /**
@@ -185,17 +185,106 @@ export async function leaseJobs(
       id: row.id,
       job_type: row.job_type,
       payload: row.payload,
+      /**
+       * A `transcribe` job needs the recording, and the recording is not something to put in a
+       * queue row. The URL is relative and resolved against the worker's configured server, so
+       * nothing here can point a credentialed worker at another host, and the endpoint behind
+       * it re-checks the lease on every request.
+       *
+       * Deliberately not a pre-signed URL. This project just removed the last credential that
+       * travelled in a query string (§17.2 tickets); putting one back for job inputs would
+       * re-create the same leak into every proxy log, and the worker already has a token.
+       */
+      ...(row.job_type === 'transcribe'
+        ? { input_urls: { audio: `/v1/workers/jobs/${row.id}/inputs/audio` } }
+        : {}),
       lease_until: row.lease_until,
       attempt: row.attempts,
     }));
   });
 }
 
+/**
+ * The bytes one leased job is allowed to read (spec §2.5, §8.4).
+ *
+ * A `transcribe` job cannot carry a recording in its payload, so the worker fetches it. Every
+ * condition that makes that safe is checked here, at the moment of the request rather than at
+ * lease time: the job is still leased, the lease has not expired, and it is leased to *this*
+ * service principal. A worker that finished, crashed, or had its lease reclaimed loses access
+ * the same instant the queue does.
+ *
+ * The evidence id is read from the job's own payload, never from the request, so a worker
+ * cannot name a recording it was not given.
+ */
+export async function resolveJobInput(
+  pool: Pool,
+  worker: AuthenticatedWorker,
+  jobId: string,
+  name: string,
+): Promise<{ contentHash: string; mediaType: string; byteSize: number }> {
+  if (name !== 'audio') throw notFound();
+
+  const job = await withSystemTransaction(pool, async (client) => {
+    const { rows } = await client.query<{
+      id: string;
+      organization_id: string;
+      space_id: string;
+      job_type: string;
+      payload: { evidence_id?: string };
+    }>('SELECT * FROM resolve_leased_job($1,$2,true)', [jobId, worker.servicePrincipalId]);
+    return rows[0] ?? null;
+  });
+
+  // No lease, an expired lease, or someone else's job — all the same answer, because telling
+  // them apart tells a caller which job ids exist (§8.4).
+  if (!job || job.job_type !== 'transcribe') throw notFound();
+
+  const evidenceId = job.payload.evidence_id;
+  if (!evidenceId) throw notFound();
+
+  const object = await withTenantTransaction(
+    pool,
+    {
+      userId: null,
+      organizationId: job.organization_id,
+      spaceIds: [job.space_id],
+      servicePrincipalId: worker.servicePrincipalId,
+    },
+    async (client) => {
+      const { rows } = await client.query<{
+        content_hash: string;
+        media_type: string;
+        byte_size: string;
+      }>(
+        `SELECT o.content_hash, o.media_type, o.byte_size
+         FROM evidence e
+         JOIN objects o ON o.content_hash = e.content_hash
+         WHERE e.id = $1 AND e.kind = 'audio' AND e.deleted_at IS NULL AND o.deleted_at IS NULL`,
+        [evidenceId],
+      );
+      return rows[0] ?? null;
+    },
+  );
+
+  if (!object) throw notFound();
+  return {
+    contentHash: object.content_hash,
+    mediaType: object.media_type,
+    byteSize: Number(object.byte_size),
+  };
+}
+
 export async function completeJob(
   pool: Pool,
   worker: AuthenticatedWorker,
   jobId: string,
-  completion: { output: unknown; modelId?: string; promptVersion?: string; durationMs?: number },
+  completion: {
+    output: unknown;
+    modelId?: string;
+    promptVersion?: string;
+    durationMs?: number;
+    confidence?: number;
+  },
 ): Promise<{ accepted: boolean }> {
   const job = await withSystemTransaction(pool, async (client) => {
     const { rows } = await client.query<{
@@ -203,7 +292,7 @@ export async function completeJob(
       organization_id: string;
       space_id: string;
       job_type: string;
-      payload: { segments?: { segment_id: string }[]; dimensions?: number };
+      payload: { segments?: { segment_id: string }[]; dimensions?: number; evidence_id?: string };
       attempts: number;
       leased_by_worker: string | null;
     }>('SELECT * FROM resolve_leased_job($1,$2,true)', [jobId, worker.servicePrincipalId]);
@@ -213,6 +302,10 @@ export async function completeJob(
   // No lease, an expired lease, or someone else's job — all the same answer, because telling
   // them apart tells a caller which job ids exist (§8.4).
   if (!job) throw notFound();
+
+  if (job.job_type === 'transcribe') {
+    return applyTranscribeResult(pool, job, worker, completion);
+  }
 
   if (job.job_type !== 'embed') {
     throw badRequest(`Unsupported job type '${job.job_type}'.`);
@@ -316,9 +409,236 @@ export async function completeJob(
   return { accepted: true };
 }
 
+/**
+ * Apply a transcript (spec §18, §11.2, ADR 0018).
+ *
+ * The transcript is written as document segments, not as a new evidence version. That is §3.8
+ * — originals separate from inferences: version 1 is the recording, and what a model heard in
+ * it is parsed structure, which is exactly what `documents` and `document_segments` are for.
+ *
+ * The payoff is that nothing downstream needs to know audio exists. Search already ranks
+ * segments and cites them, the context compiler already budgets them, and retraction already
+ * reaches them. A transcript segment is a segment that additionally knows when it was said and
+ * by which voice.
+ *
+ * Idempotent (§15.4): segments for the evidence are deleted and rebuilt, so a retry after a
+ * partial failure converges instead of doubling the transcript.
+ */
+async function applyTranscribeResult(
+  pool: Pool,
+  job: {
+    id: string;
+    organization_id: string;
+    space_id: string;
+    payload: { evidence_id?: string };
+    attempts: number;
+    leased_by_worker: string | null;
+  },
+  worker: AuthenticatedWorker,
+  completion: {
+    output: unknown;
+    modelId?: string;
+    promptVersion?: string;
+    durationMs?: number;
+    confidence?: number;
+  },
+): Promise<{ accepted: boolean }> {
+  if (!Value.Check(TranscribeJobOutput, completion.output)) {
+    return recordFailure(
+      pool,
+      job,
+      worker,
+      'schema_validation_failed',
+      'Result did not match the schema for a transcribe job.',
+      false,
+    );
+  }
+
+  const output = completion.output as typeof TranscribeJobOutput.static;
+  const evidenceId = job.payload.evidence_id;
+  if (!evidenceId) {
+    return recordFailure(
+      pool,
+      job,
+      worker,
+      'missing_evidence_id',
+      'The job carried no evidence_id to attach the transcript to.',
+      false,
+    );
+  }
+
+  // The write happens under the JOB's tenant context, not the worker's request — the worker
+  // never chooses which space it writes into.
+  const applied = await withTenantTransaction(
+    pool,
+    {
+      userId: null,
+      organizationId: job.organization_id,
+      spaceIds: [job.space_id],
+      servicePrincipalId: worker.servicePrincipalId,
+    },
+    async (client) => {
+      const evidence = await client.query<{ id: string }>(
+        `SELECT id FROM evidence
+         WHERE id = $1 AND kind = 'audio' AND deleted_at IS NULL`,
+        [evidenceId],
+      );
+      // Deleted between lease and completion, or never in this space. Either way there is
+      // nothing to attach the transcript to, and RLS has already made the two indistinguishable.
+      if (!evidence.rows[0]) return false;
+
+      await client.query('DELETE FROM document_segments WHERE evidence_id = $1', [evidenceId]);
+      await client.query('DELETE FROM documents WHERE evidence_id = $1', [evidenceId]);
+
+      const document = await client.query<{ id: string }>(
+        `INSERT INTO documents (evidence_id, organization_id, space_id, parser, parser_version,
+                                language)
+         VALUES ($1,$2,$3,'transcript',$4,$5)
+         RETURNING id`,
+        [
+          evidenceId,
+          job.organization_id,
+          job.space_id,
+          completion.modelId ?? 'unknown',
+          output.language ?? 'und',
+        ],
+      );
+      const documentId = document.rows[0]?.id;
+      if (!documentId) throw new Error('failed to create transcript document');
+
+      // Character offsets into the transcript as a whole, alongside the millisecond offsets
+      // into the audio. Both are needed: a citation points at a span of text, and playback
+      // needs to know where in the recording that span was spoken.
+      let offset = 0;
+      let ordinal = 0;
+      for (const segment of output.segments) {
+        const content = segment.text.trim();
+        if (!content) continue;
+        const start = offset;
+        offset += content.length + 1;
+        await client.query(
+          `INSERT INTO document_segments (organization_id, space_id, evidence_id, document_id,
+                                          ordinal, content, start_offset, end_offset,
+                                          token_count, start_ms, end_ms, speaker)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [
+            job.organization_id,
+            job.space_id,
+            evidenceId,
+            documentId,
+            ordinal,
+            content,
+            start,
+            start + content.length,
+            // The same rough proxy the text path uses, labelled as an estimate rather than
+            // presented as a token count.
+            Math.ceil(content.length / 4),
+            Math.round(segment.start * 1000),
+            Math.round(segment.end * 1000),
+            segment.speaker ?? null,
+          ],
+        );
+        ordinal += 1;
+      }
+
+      /**
+       * What the transcript taught us about the recording, merged into the metadata the
+       * recorder supplied. `transcript_confidence` is the model's own number and is stored as
+       * such — the server's judgement is `review_state`, and these are not the same thing
+       * (§3.4, §11.3).
+       */
+      await client.query(
+        `UPDATE evidence
+            SET ingest_state = 'segmented',
+                ingest_error = NULL,
+                metadata = metadata || $2::jsonb,
+                updated_at = now()
+          WHERE id = $1`,
+        [
+          evidenceId,
+          JSON.stringify({
+            ...(output.language !== null ? { language: output.language } : {}),
+            speaker_count: output.speaker_count,
+            ...(output.duration_seconds !== null
+              ? { duration_ms: Math.round(output.duration_seconds * 1000) }
+              : {}),
+            ...(typeof completion.durationMs === 'number'
+              ? { transcribed_in_ms: completion.durationMs }
+              : {}),
+            // The decoder's own number, stored as such. §11.3 — the server's judgement is
+            // `review_state`, and the two must not be confused for one another.
+            ...(typeof completion.confidence === 'number'
+              ? { transcript_confidence: completion.confidence }
+              : {}),
+            transcript_model: completion.modelId ?? null,
+          }),
+        ],
+      );
+
+      /**
+       * Embed the transcript, so a voice note is findable by meaning and not only by the words
+       * it happened to use (§11.2 step 8).
+       *
+       * The same enqueue `capture.index` performs for text. It is written twice rather than
+       * shared because the two live in different services — this one is inside the trust
+       * boundary and that one is brain-worker — and a package existing only to hold one SQL
+       * string would be a worse dependency than the duplication.
+       */
+      if (ordinal > 0) {
+        await client.query(
+          `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                                required_capability, trace_id)
+           SELECT $1, $2, 'embed',
+                  jsonb_build_object(
+                    'segments', (
+                      SELECT jsonb_agg(jsonb_build_object('segment_id', s.id, 'text', s.content)
+                                       ORDER BY s.ordinal)
+                      FROM document_segments s
+                      WHERE s.evidence_id = $3 AND s.deleted_at IS NULL
+                    ),
+                    'dimensions', 384
+                  ),
+                  e.sensitivity, 'embed', NULL
+           FROM evidence e
+           WHERE e.id = $3`,
+          [job.organization_id, job.space_id, evidenceId],
+        );
+      }
+
+      return true;
+    },
+  );
+
+  await withSystemTransaction(pool, async (client) => {
+    await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+      job.id,
+      completion.modelId ?? null,
+      completion.promptVersion ?? null,
+      completion.durationMs ?? null,
+      // The counts, never the words (§24).
+      JSON.stringify({
+        applied,
+        segments: output.segments.length,
+        speakers: output.speaker_count,
+        language: output.language,
+      }),
+    ]);
+  });
+
+  return { accepted: true };
+}
+
 async function recordFailure(
   pool: Pool,
-  job: { id: string; organization_id: string; attempts: number; leased_by_worker: string | null },
+  job: {
+    id: string;
+    organization_id: string;
+    attempts: number;
+    leased_by_worker: string | null;
+    space_id?: string;
+    job_type?: string;
+    payload?: { evidence_id?: string };
+  },
   _worker: AuthenticatedWorker,
   errorCode: string,
   message: string,
@@ -332,6 +652,47 @@ async function recordFailure(
       message.slice(0, 2000),
     ]);
   });
+
+  /**
+   * A voice note whose transcription will never arrive must stop saying it is in progress.
+   *
+   * Without this the note sits at `parsed` forever and the interface reads "Transcribing" —
+   * indistinguishable from a busy worker, with the reason buried in a queue table nobody
+   * looks at. The recording is unaffected: it is still stored and still playable, and that is
+   * exactly what the state should then say.
+   *
+   * Whether this was the end of the road is the queue's decision, not the caller's — a
+   * retryable failure on the final attempt is terminal too — so the status is read back
+   * rather than inferred from `retryable`. It is read inside the job's own tenant context:
+   * `ai_jobs` has FORCE RLS, so the same query in a context-less transaction returns nothing
+   * at all and the note would silently stay stuck.
+   */
+  if (job.job_type === 'transcribe' && job.payload?.evidence_id && job.space_id) {
+    await withTenantTransaction(
+      pool,
+      {
+        userId: null,
+        organizationId: job.organization_id,
+        spaceIds: [job.space_id],
+        servicePrincipalId: _worker.servicePrincipalId,
+      },
+      async (client) => {
+        const { rows } = await client.query<{ status: string }>(
+          'SELECT status FROM ai_jobs WHERE id = $1',
+          [job.id],
+        );
+        if (rows[0]?.status !== 'dead') return;
+
+        await client.query(
+          `UPDATE evidence
+              SET ingest_state = 'failed', ingest_error = $2, updated_at = now()
+            WHERE id = $1 AND kind = 'audio'`,
+          [job.payload!.evidence_id, `${errorCode}: ${message}`.slice(0, 500)],
+        );
+      },
+    );
+  }
+
   return { accepted: false };
 }
 
@@ -347,6 +708,9 @@ export async function failJob(
     const { rows } = await client.query<{
       id: string;
       organization_id: string;
+      space_id: string;
+      job_type: string;
+      payload: { evidence_id?: string };
       attempts: number;
       leased_by_worker: string | null;
     }>('SELECT * FROM resolve_leased_job($1,$2,false)', [jobId, worker.servicePrincipalId]);

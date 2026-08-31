@@ -776,3 +776,247 @@ select {
     flex-direction: column;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Voice notes (§2.2, §2.3, §18)
+   --------------------------------------------------------------------------- */
+
+.recorder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  margin-bottom: var(--s5);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-raised);
+}
+
+.recorder__main {
+  display: flex;
+  gap: var(--s4);
+  align-items: center;
+}
+
+/* The one large target on the page. Recording is the whole point of the screen, and a
+   record button that looks like every other button makes people hunt for it. */
+.recorder__key {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.recorder__key:hover:not(:disabled) {
+  border-color: var(--cyan);
+}
+
+.recorder__key:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.recorder__dot {
+  width: 20px;
+  height: 20px;
+  background: var(--danger);
+  border-radius: 50%;
+  transition:
+    border-radius 160ms ease,
+    width 160ms ease,
+    height 160ms ease;
+}
+
+/* Live, the dot becomes a stop square — the control says what pressing it does next, which
+   is the one thing a person needs from it mid-sentence. */
+.recorder__key--live {
+  border-color: var(--danger);
+  background: var(--danger-wash);
+}
+
+.recorder__key--live .recorder__dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 2px;
+}
+
+.recorder__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.recorder__row {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+}
+
+.recorder__clock {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.recorder__meter {
+  flex: 1;
+  height: 4px;
+  background: var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.recorder__level {
+  display: block;
+  height: 100%;
+  background: var(--cyan);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 80ms linear;
+}
+
+.recorder__opt {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  white-space: nowrap;
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+
+.note {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.note--open {
+  border-color: var(--line-strong);
+}
+
+.note__head {
+  width: 100%;
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  padding: var(--s3) var(--s4);
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+
+.note__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.note__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: 0 var(--s4) var(--s4);
+  border-top: 1px solid var(--line);
+  padding-top: var(--s3);
+}
+
+.note__player {
+  width: 100%;
+}
+
+.transcript {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.transcript__line {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: var(--s3);
+  align-items: baseline;
+}
+
+.transcript__line:has(.transcript__who:not(:first-child)) {
+  grid-template-columns: auto 1fr;
+}
+
+/* A timestamp that does nothing is furniture; this one seeks, so it reads as a control. */
+.transcript__at {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--ink-faint);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.transcript__at:hover:not(:disabled) {
+  color: var(--cyan);
+  text-decoration: underline;
+}
+
+.transcript__at:disabled {
+  cursor: default;
+}
+
+/* Four tints, wrapped. Enough to tell adjacent voices apart, deliberately not a stable
+   colour per person: the labels are anonymous and should not imply otherwise. */
+.transcript__who {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.transcript__who--1 {
+  color: var(--cyan);
+}
+.transcript__who--2 {
+  color: var(--gold);
+}
+.transcript__who--3 {
+  color: var(--slate);
+}
+.transcript__who--4 {
+  color: var(--danger);
+}
+
+.transcript__text {
+  color: var(--ink);
+}
+
+@media (max-width: 640px) {
+  .recorder__main {
+    align-items: flex-start;
+  }
+
+  .recorder__row {
+    flex-wrap: wrap;
+  }
+}

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RobbieClient, MeResponse } from '@robbie/sdk';
+import { sdkVoiceTransport, type VoiceTransport } from './voice';
 
 /**
  * Session state, shared by every interface built on this package.
@@ -40,6 +41,13 @@ export interface SessionAdapter {
     spaceIds: readonly string[],
     onChange: (change: ChangeNotification) => void,
   ): () => void;
+  /**
+   * How recordings travel (§18). Optional, and for the same reason `restore` is an adapter
+   * method: the web app holds a token and can send bytes itself, while the desktop's token
+   * lives in its Rust process and never enters the WebView, so the bytes go through the
+   * bridge instead. Omitted, the SDK transport is used.
+   */
+  voice?: VoiceTransport;
 }
 
 interface SessionValue {
@@ -53,6 +61,7 @@ interface SessionValue {
   signOut: () => void;
   /** Subscribe to changes in the current scope. Returns a no-op when unsupported. */
   subscribe: (onChange: (change: ChangeNotification) => void) => () => void;
+  voice: VoiceTransport;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -144,9 +153,11 @@ export function SessionProvider({
     [client, adapter, spaceKey],
   );
 
+  const voice = adapter.voice ?? sdkVoiceTransport;
+
   const value: SessionValue = useMemo(
-    () => ({ client, me, spaceIds, status, error, signIn, signOut, subscribe }),
-    [client, me, spaceIds, status, error, signIn, signOut, subscribe],
+    () => ({ client, me, spaceIds, status, error, signIn, signOut, subscribe, voice }),
+    [client, me, spaceIds, status, error, signIn, signOut, subscribe, voice],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
@@ -163,4 +174,9 @@ export function useClient(): { client: RobbieClient; spaceIds: string[] } {
   const { client, spaceIds } = useSession();
   if (!client) throw new Error('No active session');
   return { client, spaceIds };
+}
+
+/** The transport recordings travel over — the host app's, or the SDK's by default. */
+export function useVoiceTransport(): VoiceTransport {
+  return useSession().voice;
 }

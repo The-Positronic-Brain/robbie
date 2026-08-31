@@ -110,8 +110,28 @@ class BrainClient:
         response.raise_for_status()
 
     def fetch_input(self, url: str) -> bytes:
-        """Downloads one pre-signed input. Absolute URL, expiring, issued with the job."""
-        response = httpx.get(url, timeout=120.0)
+        """Download one input artifact of a leased job.
+
+        Inputs live on the Brain Server, and the worker reaches them with the bearer token it
+        already holds — not with a credential embedded in the URL. A pre-signed URL would put a
+        secret into every proxy log and access line between here and there, and it would keep
+        working after the lease it belonged to had been reclaimed. The endpoint re-checks the
+        lease on every request instead.
+
+        The token is attached only when the URL resolves onto the signed-in server. A job
+        payload is data, and data that can retarget a credentialed client at a host of its
+        choosing is how a compromised queue entry becomes a leaked token.
+        """
+        resolved = httpx.URL(self._base_url).join(url)
+        base = httpx.URL(self._base_url)
+        same_origin = (resolved.scheme, resolved.host, resolved.port) == (
+            base.scheme,
+            base.host,
+            base.port,
+        )
+
+        headers = self._headers() if same_origin else {}
+        response = httpx.get(resolved, headers=headers, timeout=120.0, follow_redirects=False)
         response.raise_for_status()
         return response.content
 

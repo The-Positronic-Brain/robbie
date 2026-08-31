@@ -1,6 +1,10 @@
 import type {
+  AudioEvidence,
+  AudioEvidenceDetail,
+  AudioEvidenceList,
   AuditEntry,
   ContextPack,
+  CreateUploadBody,
   ContextRequest,
   MeResponse,
   MissionSnapshot,
@@ -8,6 +12,8 @@ import type {
   SearchRequest,
   SearchResponse,
   TimelineEntry,
+  TranscriptSegment,
+  UploadSession,
 } from '@robbie/contracts';
 
 /**
@@ -67,6 +73,8 @@ const uuid = () =>
           ).toString(16),
         );
 
+type HttpMethod = 'GET' | 'POST' | 'PATCH';
+
 export class RobbieClient {
   readonly #options: RobbieClientOptions;
   readonly #fetch: typeof fetch;
@@ -88,7 +96,7 @@ export class RobbieClient {
     return this.#options.token;
   }
 
-  async #request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  async #request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
     const response = await this.#fetch(new URL(path, this.#options.baseUrl).toString(), {
       method,
       headers: {
@@ -109,6 +117,40 @@ export class RobbieClient {
         (parsed as ProblemDetails | null) ?? {
           type: 'about:blank',
           title: 'Request failed',
+          status: response.status,
+        },
+      );
+    }
+    return parsed as T;
+  }
+
+  /**
+   * A request whose body is raw bytes rather than JSON.
+   *
+   * Separate from `#request` because the desktop routes every call through its Rust process
+   * over an IPC channel that carries JSON, and a `Uint8Array` does not survive that trip. The
+   * `fetchImpl` hook lets the desktop substitute a transport that encodes the body; keeping
+   * the two paths distinct is what makes that substitution possible without special-casing
+   * uploads inside every method that sends one.
+   */
+  async #requestBytes<T>(method: HttpMethod, path: string, body: Uint8Array): Promise<T> {
+    const response = await this.#fetch(new URL(path, this.#options.baseUrl).toString(), {
+      method,
+      headers: {
+        ...(this.#options.token ? { authorization: `Bearer ${this.#options.token}` } : {}),
+        'x-robbie-organization': this.#options.organizationId,
+        'content-type': 'application/octet-stream',
+      },
+      body: body as BodyInit,
+    });
+
+    const text = await response.text();
+    const parsed: unknown = text.length > 0 ? JSON.parse(text) : null;
+    if (!response.ok) {
+      throw new RobbieError(
+        (parsed as ProblemDetails | null) ?? {
+          type: 'about:blank',
+          title: 'Upload failed',
           status: response.status,
         },
       );
@@ -255,6 +297,63 @@ export class RobbieClient {
    * else. The bearer token stays out of URLs, where it would be replayable against the whole
    * API and copied into every access log and proxy trace on the way.
    */
+  // -- voice notes ----------------------------------------------------------
+
+  /** Open a resumable upload session (spec §17.2). */
+  createUpload(input: CreateUploadBody): Promise<UploadSession> {
+    return this.#request('POST', '/v1/uploads', input);
+  }
+
+  /** How far an upload got, so a client can resume from `received_bytes` (spec §17.3). */
+  uploadStatus(uploadId: string): Promise<UploadSession> {
+    return this.#request('GET', `/v1/uploads/${uploadId}`);
+  }
+
+  /** Append one chunk at an explicit offset. Re-sending the same chunk is safe (§10.4). */
+  uploadChunk(uploadId: string, offset: number, chunk: Uint8Array): Promise<UploadSession> {
+    return this.#requestBytes('PATCH', `/v1/uploads/${uploadId}?offset=${offset}`, chunk);
+  }
+
+  listVoiceNotes(spaceIds: readonly string[], missionId?: string): Promise<AudioEvidenceList> {
+    const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
+    if (missionId) query.set('mission_id', missionId);
+    return this.#request('GET', `/v1/evidence/audio?${query.toString()}`);
+  }
+
+  voiceNote(evidenceId: string): Promise<AudioEvidenceDetail> {
+    return this.#request('GET', `/v1/evidence/${evidenceId}/audio`);
+  }
+
+  /**
+   * The recording itself.
+   *
+   * Bytes rather than a URL, and that is forced rather than chosen: an `<audio src>` cannot
+   * carry an Authorization header, so a plain URL would only work if the content endpoint were
+   * unauthenticated or took a credential in its query string. Both were rejected for the change
+   * stream (§17.2) and neither becomes acceptable for a recording. The caller fetches the bytes
+   * and hands the element an object URL.
+   */
+  async voiceNoteContent(evidenceId: string): Promise<Uint8Array> {
+    const response = await this.#fetch(
+      new URL(`/v1/evidence/${evidenceId}/content`, this.#options.baseUrl).toString(),
+      {
+        method: 'GET',
+        headers: {
+          ...(this.#options.token ? { authorization: `Bearer ${this.#options.token}` } : {}),
+          'x-robbie-organization': this.#options.organizationId,
+        },
+      },
+    );
+    if (!response.ok) {
+      throw new RobbieError({
+        type: 'about:blank',
+        title: 'Could not read the recording',
+        status: response.status,
+      });
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
   realtimeTicket(spaceIds: readonly string[]) {
     return this.#request<{ ticket: string; expires_in: number }>('POST', '/v1/realtime/tickets', {
       space_ids: spaceIds,
@@ -333,4 +432,16 @@ export interface RetractionResultView {
   truncated: boolean;
 }
 
-export type { MeResponse, MissionSnapshot, SearchResponse, TimelineEntry, AuditEntry };
+export type {
+  MeResponse,
+  MissionSnapshot,
+  SearchResponse,
+  TimelineEntry,
+  AuditEntry,
+  AudioEvidence,
+  AudioEvidenceDetail,
+  AudioEvidenceList,
+  CreateUploadBody,
+  TranscriptSegment,
+  UploadSession,
+};

@@ -29,6 +29,8 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 url = "2"
 uuid = { version = "1", features = ["v5", "v7"] }
+# Tauri's IPC carries JSON, so recordings cross it base64-encoded (§18).
+base64 = "0.22"
 
 [dev-dependencies]
 tempfile = "3"

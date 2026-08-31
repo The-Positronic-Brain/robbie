@@ -8,12 +8,27 @@ FROM python:3.12-slim AS base
 ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 
+# Which optional dependency sets to install (see services/ai-worker/pyproject.toml).
+#
+# Empty by default, because the base image is ~150 MB and `transcription` adds roughly another
+# 250 MB of wheels while `diarization` brings torch and adds well over a gigabyte. An
+# installation that only embeds should not pay for a Whisper runtime it never loads.
+#
+# Set ROBBIE_AI_WORKER_EXTRAS in .env — for example `transcription` — and rebuild.
+ARG EXTRAS=""
+
 COPY services/ai-worker/pyproject.toml ./
 COPY services/ai-worker/src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".${EXTRAS:+[$EXTRAS]}"
 
 # Runs unprivileged.
 RUN useradd --create-home --uid 10001 worker
+
+# Models are downloaded on first use and are large. Giving the cache a known location lets
+# compose mount a volume over it, so a rebuilt container does not re-download 1.5 GB.
+ENV HF_HOME=/home/worker/.cache/huggingface
+RUN mkdir -p "$HF_HOME" && chown -R worker:worker /home/worker/.cache
+
 USER worker
 
 CMD ["python", "-m", "robbie_ai_worker.main"]

@@ -21,9 +21,11 @@ import {
   heartbeat,
   leaseJobs,
   registerWorker,
+  resolveJobInput,
   type AuthenticatedWorker,
 } from '../modules/models/application/worker-service.js';
 import { unauthenticated } from '../platform/problem.js';
+import type { ObjectStore } from '../platform/object-store.js';
 import type { ApiConfig } from '../platform/config.js';
 
 /**
@@ -39,6 +41,7 @@ import type { ApiConfig } from '../platform/config.js';
 interface WorkerRouteDeps {
   pool: Pool;
   config: ApiConfig;
+  store: ObjectStore;
 }
 
 const WORKER_TOKEN_TTL_SECONDS = 3600;
@@ -47,7 +50,7 @@ export async function registerWorkerRoutes(
   app: FastifyInstance,
   deps: WorkerRouteDeps,
 ): Promise<void> {
-  const { pool, config } = deps;
+  const { pool, config, store } = deps;
 
   const secret = config.devIssuerSecret ? new TextEncoder().encode(config.devIssuerSecret) : null;
 
@@ -203,6 +206,47 @@ export async function registerWorkerRoutes(
     },
   );
 
+  /**
+   * The bytes a leased job needs (spec §2.5).
+   *
+   * A recording is too large for a queue payload, so the worker fetches it — with its own
+   * bearer token on the request, not a credential embedded in the URL. `resolveJobInput`
+   * re-checks the lease here rather than trusting that the URL was issued: the lease may have
+   * expired or been reclaimed since, and the queue would have moved on while a pre-signed URL
+   * kept working.
+   */
+  app.get(
+    '/v1/workers/jobs/:id/inputs/:name',
+    {
+      schema: {
+        operationId: 'getJobInput',
+        description:
+          'Stream one input artifact of a job this worker currently holds a lease on. ' +
+          'Refused the moment the lease is not held, expired, or belongs to another worker.',
+        params: Type.Object({
+          id: Type.String({ format: 'uuid' }),
+          name: Type.String({ maxLength: 32 }),
+        }),
+        response: { 401: ProblemDetails, 404: ProblemDetails },
+      },
+    },
+    async (request, reply) => {
+      const principal = await workerPrincipal(request);
+      const { id, name } = request.params as { id: string; name: string };
+
+      const object = await resolveJobInput(pool, principal, id, name);
+
+      void reply
+        .header('content-type', object.mediaType)
+        .header('content-length', String(object.byteSize))
+        // Never cached by anything in between: the URL stays the same across leases while the
+        // right to read it does not.
+        .header('cache-control', 'no-store');
+
+      return reply.send(await store.read(object.contentHash));
+    },
+  );
+
   app.post(
     '/v1/workers/jobs/:id/complete',
     {
@@ -225,6 +269,9 @@ export async function registerWorkerRoutes(
         ...(body.model_id !== undefined ? { modelId: body.model_id } : {}),
         ...(body.prompt_version !== undefined ? { promptVersion: body.prompt_version } : {}),
         ...(body.duration_ms !== undefined ? { durationMs: body.duration_ms } : {}),
+        // The model's own confidence (§11.3). Dropped here originally, which left every
+        // transcript's `transcript_confidence` null however certain the decoder had been.
+        ...(body.confidence !== undefined ? { confidence: body.confidence } : {}),
       });
       return { accepted: result.accepted };
     },

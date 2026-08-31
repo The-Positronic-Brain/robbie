@@ -1,9 +1,12 @@
 """Compute worker entrypoint (spec §2.5, §15.3).
 
-Status: the protocol boundary only. There is no model inference here yet — transcription,
-OCR, embeddings and extraction arrive in Fase 3, each as a handler registered below.
+Three handlers: ``echo`` proves the protocol, ``embed`` produces vectors (§11.2 step 8), and
+``transcribe`` turns audio into a tentative transcript (§18). OCR and structured extraction
+join them the same way. A handler is registered only when the worker can actually run it, so
+``capabilities`` describes this machine rather than this codebase — an installation without
+the transcription extra never announces ``transcribe``, and §15.2 routes audio elsewhere.
 
-Building the boundary first is deliberate. The rule that matters most about this process is
+Building the boundary first was deliberate. The rule that matters most about this process is
 what it *cannot* do: it holds no PostgreSQL credentials, receives only the payload of the job
 it leased, and returns proposals the Brain Server is free to reject (§3.4). Establishing that
 shape before any model code exists means the constraint is structural rather than something
@@ -18,31 +21,59 @@ from __future__ import annotations
 import logging
 import os
 import signal
+import tempfile
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from .client import BrainClient
 from .embeddings import build_provider
 from .protocol import Job, JobFailure, JobLeaseRequest, JobResult, WorkerRegistration
+from .transcription import (
+    Transcript,
+    assign_speakers,
+    build_diarizer,
+    build_transcription_provider,
+    decode_to_wav,
+    relabel_speakers,
+)
 
 logger = logging.getLogger("robbie.ai_worker")
 
-JobHandler = Callable[[Job], JobResult]
+#: Handlers receive the client because some jobs carry bytes rather than a payload: an
+#: ``input_urls`` entry is a pre-signed, expiring URL, and fetching it is the only reaching
+#: out a handler may do.
+JobHandler = Callable[[Job, BrainClient], JobResult]
 
-#: Transcription, OCR and extraction join these in later phases.
+#: OCR and structured extraction join these in later phases.
 HANDLERS: dict[str, JobHandler] = {}
 
-#: Built once at import: the sentence-transformers provider loads a model, and paying that
-#: cost per job would dominate the runtime.
+#: Built once at import: every provider that loads a model would otherwise pay that cost per
+#: job, and for a Whisper model that dominates the runtime by an order of magnitude.
 _provider = build_provider()
+_transcriber = build_transcription_provider()
+_diarizer = build_diarizer()
 
 
-def handle_echo(job: Job) -> JobResult:
+class PermanentJobError(Exception):
+    """A failure retrying cannot fix — unreadable audio, a capability this worker lacks.
+
+    Distinguished from every other exception because §15.4 gives each job a retry budget, and
+    spending it re-decoding a file that will never decode delays real work and buries the
+    reason in the third identical log line.
+    """
+
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
+def handle_echo(job: Job, _client: BrainClient) -> JobResult:
     """Returns its input. Proves lease → execute → complete without any model."""
     return JobResult(output={"echo": job.payload}, duration_ms=0)
 
 
-def handle_embed(job: Job) -> JobResult:
+def handle_embed(job: Job, _client: BrainClient) -> JobResult:
     """Embed the segments in this job (spec §11.2 step 8).
 
     The job carries segment ids and their text and nothing else — no space, no evidence, no
@@ -73,8 +104,110 @@ def handle_embed(job: Job) -> JobResult:
     )
 
 
+def handle_transcribe(job: Job, client: BrainClient) -> JobResult:
+    """Audio to a tentative transcript (spec §18, §11.2).
+
+    The job carries a pre-signed URL and a few hints. It does not carry the evidence id, the
+    space, or anything else that would let this process ask a second question — §2.5, and the
+    reason the worker protocol has ``input_urls`` at all.
+
+    The audio is decoded once, transcribed, optionally diarized, and deleted. Deletion is the
+    point of the temporary directory rather than a tidy-up: a compute worker may be running on
+    a machine the recording's owner has never seen, and §17.1 does not put audio on the list of
+    things a client may keep, let alone a worker.
+
+    Everything returned is a proposal (§3.4). The transcript is *tentative* until the Brain
+    Server accepts it, the per-segment confidence is the decoder's own and never a verdict,
+    and the speakers are anonymous — establishing that two voices differ is not the same as
+    knowing whose they are.
+    """
+    if _transcriber is None:  # pragma: no cover - handler is not registered in that case
+        raise PermanentJobError("transcription_unavailable", "this worker cannot transcribe")
+
+    url = job.input_urls.get("audio")
+    if not url:
+        raise PermanentJobError(
+            "missing_input", "transcribe job carried no 'audio' entry in input_urls"
+        )
+
+    payload = job.payload
+    diarize = bool(payload.get("diarize", False))
+    if diarize and _diarizer is None:
+        # Permanent for this worker, and precise about why: the server can route the retry to
+        # one that has a diarizer, or accept a transcript without speakers.
+        raise PermanentJobError(
+            "diarization_unavailable",
+            "job requested diarization but ROBBIE_DIARIZATION_PROVIDER is not configured",
+        )
+
+    with tempfile.TemporaryDirectory(prefix="robbie-audio-") as scratch:
+        source = Path(scratch) / "input"
+        source.write_bytes(client.fetch_input(url))
+
+        try:
+            audio = decode_to_wav(source, Path(scratch) / "audio.wav")
+        except Exception as error:
+            # A file that will not decode now will not decode on the third attempt either.
+            raise PermanentJobError("undecodable_audio", str(error)[:500]) from error
+
+        transcript = _transcriber.transcribe(audio, language=payload.get("language"))
+
+        model_id = _transcriber.model_id
+        if diarize and _diarizer is not None:
+            turns = _diarizer.diarize(
+                audio,
+                min_speakers=payload.get("min_speakers"),
+                max_speakers=payload.get("max_speakers"),
+            )
+            transcript.segments = relabel_speakers(assign_speakers(transcript.segments, turns))
+            # Both models are named, because a later correction needs to know which one to
+            # doubt (§11.3).
+            model_id = f"{model_id}+{_diarizer.model_id}"
+
+    # Word timings are always computed — assign_speakers needs them — but they multiply the
+    # size of the result by an order of magnitude, so they travel only when asked for.
+    include_words = bool(payload.get("include_words", False))
+    segments = [
+        segment.model_dump(exclude_none=True, exclude=set() if include_words else {"words"})
+        for segment in transcript.segments
+    ]
+
+    return JobResult(
+        output={
+            "language": transcript.language,
+            "language_confidence": transcript.language_confidence,
+            "duration_seconds": transcript.duration_seconds,
+            "speaker_count": transcript.speaker_count,
+            "text": transcript.text,
+            "segments": segments,
+        },
+        model_id=model_id,
+        confidence=_overall_confidence(transcript),
+    )
+
+
+def _overall_confidence(transcript: Transcript) -> float | None:
+    """Segment confidence weighted by duration.
+
+    A plain mean lets a half-second "mm" carry the same weight as a thirty-second paragraph,
+    which is exactly backwards: the short segments are both the least certain and the least
+    of the content.
+    """
+    weighted = [
+        (segment.end - segment.start, segment.confidence)
+        for segment in transcript.segments
+        if segment.confidence is not None and segment.end > segment.start
+    ]
+    if not weighted:
+        return None
+    total = sum(duration for duration, _ in weighted)
+    return sum(duration * confidence for duration, confidence in weighted) / total
+
+
 HANDLERS["echo"] = handle_echo
 HANDLERS["embed"] = handle_embed
+if _transcriber is not None:
+    HANDLERS["transcribe"] = handle_transcribe
 
 _running = True
 
@@ -150,10 +283,20 @@ def run() -> None:
 
                 started = time.monotonic()
                 try:
-                    result = handler(job)
+                    result = handler(job, client)
                     result.duration_ms = int((time.monotonic() - started) * 1000)
                     client.complete(job.id, result)
                     logger.info("job_id=%s job_type=%s completed", job.id, job.job_type)
+                except PermanentJobError as error:
+                    logger.warning("job_id=%s permanently failed: %s", job.id, error)
+                    client.fail(
+                        job.id,
+                        JobFailure(
+                            error_code=error.error_code,
+                            message=str(error)[:2000],
+                            retryable=False,
+                        ),
+                    )
                 except Exception as error:
                     logger.exception("job_id=%s failed", job.id)
                     client.fail(

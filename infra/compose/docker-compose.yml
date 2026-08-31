@@ -93,6 +93,10 @@ services:
     build:
       context: ../..
       dockerfile: infra/compose/Dockerfile.python
+      args:
+        # `transcription` installs faster-whisper; add `,diarization` for speaker labels.
+        # Changing this needs a rebuild, not just a restart (ADR 0018).
+        EXTRAS: ${ROBBIE_AI_WORKER_EXTRAS:-}
     environment:
       ROBBIE_API_URL: http://brain-api:8080
       ROBBIE_WORKER_CLIENT_ID: ${ROBBIE_WORKER_CLIENT_ID:-alice-agent}
@@ -103,6 +107,21 @@ services:
       # see ADR 0013 for what that changes.
       ROBBIE_EMBEDDING_PROVIDER: ${ROBBIE_EMBEDDING_PROVIDER:-hashing}
       ROBBIE_WORKER_POLL_SECONDS: ${ROBBIE_WORKER_POLL_SECONDS:-2}
+      # Off unless set, and the worker only announces `transcribe` when it is — so audio is
+      # routed to a machine that can actually do the work (§15.2, ADR 0018). Turning it on
+      # also needs ROBBIE_AI_WORKER_EXTRAS=transcription and a rebuild.
+      ROBBIE_TRANSCRIPTION_PROVIDER: ${ROBBIE_TRANSCRIPTION_PROVIDER:-none}
+      # `small` rather than the `large-v3-turbo` default in .env.example: this container has no
+      # GPU, and turbo on CPU is slower than most people will wait for.
+      ROBBIE_TRANSCRIPTION_MODEL: ${ROBBIE_TRANSCRIPTION_MODEL:-small}
+      ROBBIE_TRANSCRIPTION_DEVICE: ${ROBBIE_TRANSCRIPTION_DEVICE:-cpu}
+      ROBBIE_TRANSCRIPTION_COMPUTE_TYPE: ${ROBBIE_TRANSCRIPTION_COMPUTE_TYPE:-}
+      ROBBIE_DIARIZATION_PROVIDER: ${ROBBIE_DIARIZATION_PROVIDER:-none}
+      ROBBIE_DIARIZATION_MODEL: ${ROBBIE_DIARIZATION_MODEL:-pyannote/speaker-diarization-3.1}
+      ROBBIE_HF_TOKEN: ${ROBBIE_HF_TOKEN:-}
+    volumes:
+      # Whisper downloads its weights on first use. Without this every rebuild re-downloads.
+      - model-cache:/home/worker/.cache/huggingface
     depends_on:
       brain-api:
         condition: service_started
@@ -124,3 +143,4 @@ services:
 volumes:
   postgres-data:
   object-store:
+  model-cache:

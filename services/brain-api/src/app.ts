@@ -15,6 +15,8 @@ import { RealtimeTickets } from './modules/journal/application/realtime-tickets.
 import { registerRoutes } from './routes/index.js';
 import { registerMissionRoutes } from './routes/missions.js';
 import { registerWorkerRoutes } from './routes/workers.js';
+import { registerVoiceRoutes } from './routes/voice.js';
+import { FilesystemObjectStore, type ObjectStore } from './platform/object-store.js';
 
 export interface BuildOptions {
   config: ApiConfig;
@@ -34,6 +36,7 @@ export interface BuiltApp {
   broadcaster: Broadcaster;
   identityProvider: IdentityProvider;
   realtimeTickets: RealtimeTickets;
+  store: ObjectStore;
 }
 
 export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
@@ -84,6 +87,9 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
 
   const broadcaster = new Broadcaster();
   const realtimeTickets = new RealtimeTickets();
+  // ADR 0009 — the filesystem backend for the personal profile. The S3 one is the VPS
+  // profile, and nothing above this line knows which is in use.
+  const store: ObjectStore = new FilesystemObjectStore(config.objectStoreRoot);
   const principalResolver = new SqlPrincipalResolver(pool);
   const authenticate = createAuthHook({ identityProvider, principalResolver, pool });
 
@@ -144,17 +150,18 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       await registerRoutes(scoped, { pool, broadcaster });
       await registerMissionRoutes(scoped, { pool, broadcaster });
       await registerRealtimeTickets(scoped, { pool, realtimeTickets });
+      await registerVoiceRoutes(scoped, { pool, store });
     },
     { prefix: '' },
   );
 
   // Registered outside the user-auth scope: worker endpoints authenticate their own client
   // credentials and must never accept a human session (§7.5).
-  await registerWorkerRoutes(app, { pool, config });
+  await registerWorkerRoutes(app, { pool, config, store });
 
   await registerRealtime(app, { broadcaster, realtimeTickets });
 
-  return { app, broadcaster, identityProvider, realtimeTickets };
+  return { app, broadcaster, identityProvider, realtimeTickets, store };
 }
 
 /**
