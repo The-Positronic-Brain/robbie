@@ -24,6 +24,7 @@ import org.positronicbrain.robbie.core.transcriptCorrectionCommand
 import org.positronicbrain.robbie.core.transcriptPatches
 import org.positronicbrain.robbie.phone.RobbieApp
 import org.positronicbrain.robbie.phone.audio.RecordingService
+import org.positronicbrain.robbie.phone.sync.UploadWorker
 
 data class NotesState(
     val signedIn: Boolean = false,
@@ -138,13 +139,22 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
     }
 
     /**
-     * Ask the server what it has.
+     * Ask the server what it has — and, when a person asked, send what this phone is holding.
      *
-     * [userInitiated] separates a pull-to-refresh from the automatic refresh after a sign-in or
-     * an upload. Only the deliberate one shows a spinner, and only the deliberate one reports
-     * that the server could not be reached — an automatic refresh that failed while the phone
-     * was in a tunnel is not news, and saying so trains people to ignore the message that
-     * matters.
+     * Pulling down means "sync now". It used to mean "re-read the list", which left the only way
+     * to drain the outbox in WorkManager's hands: a worker that failed while offline waits out a
+     * doubling backoff, and `ExistingWorkPolicy.KEEP` drops any request to try sooner. So coming
+     * back into signal could leave a recording and a correction sitting there, with the gesture
+     * that should fix it doing nothing at all.
+     *
+     * The drain happens after the list call succeeds, which is the moment connectivity is
+     * proven, and it runs inline rather than through WorkManager because the person is holding
+     * the phone and waiting. The scheduled worker stays as the background path for when they
+     * are not.
+     *
+     * [userInitiated] also decides whether a failure is worth reporting: an automatic refresh
+     * that failed in a tunnel is not news, and saying so trains people to ignore the message
+     * that matters.
      */
     fun refresh(userInitiated: Boolean = false) {
         val client = app.client() ?: return
@@ -173,6 +183,8 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
                     fromCache = false,
                     error = null,
                 )
+
+                if (userInitiated) sendWhatIsWaiting()
             } catch (error: Exception) {
                 showCached()
                 // Offline is the normal case, not an error worth shouting about: the queue is
@@ -200,6 +212,41 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
      *
      * When both answer, the server wins. When only the cache does, the screen says so.
      */
+    /**
+     * Send everything this phone is holding, now.
+     *
+     * Recordings before decisions: a citation of a transcript is a claim about evidence the
+     * server has to have already. Both drains are no-ops when their queue is empty.
+     */
+    private suspend fun sendWhatIsWaiting() {
+        val uploads = app.uploader.drain()
+        val commands = app.commands.drain()
+
+        val sent = uploads.sent + commands.sent
+        val stuck = uploads.deferred + commands.deferred
+
+        _state.value = _state.value.copy(
+            lastProposal = when {
+                sent > 0 && stuck == 0 -> "Sent $sent to the brain."
+                sent > 0 -> "Sent $sent. $stuck still waiting."
+                stuck > 0 -> "Could not send $stuck. It will keep trying."
+                else -> _state.value.lastProposal
+            },
+        )
+        // Anything that did not go out gets a scheduled retry, so it does not depend on someone
+        // pulling down again.
+        if (stuck > 0) UploadWorker.enqueue(app)
+        if (sent > 0) {
+            runCatching {
+                val client = app.client() ?: return@runCatching
+                val spaces = client.me().spaces.map { it.id }
+                val listed = client.listVoiceNotes(spaces)
+                app.cache.putNotes(spaces, listed.items)
+                _state.value = _state.value.copy(notes = listed.items, fromCache = false)
+            }
+        }
+    }
+
     fun open(evidenceId: String) {
         viewModelScope.launch {
             val note = _state.value.notes.firstOrNull { it.id == evidenceId }
@@ -283,6 +330,10 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
             app.cache.applyCorrectionLocally(evidenceId, patches)
 
             val result = app.commands.drain()
+            // A correction made with no signal used to have nothing scheduled to send it: only
+            // recording enqueued a worker, so a person who corrected a transcript and did not
+            // then record anything waited until the next cold start.
+            if (result.deferred > 0) UploadWorker.enqueue(app)
 
             // The server decides which lines count as corrected and which went back to the
             // model's own words, so its answer replaces the local one as soon as there is one.
@@ -332,6 +383,7 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
             )
 
             val result = app.commands.drain()
+            if (result.deferred > 0) UploadWorker.enqueue(app)
             _state.value = _state.value.copy(
                 lastProposal = when {
                     result.sent > 0 -> "Proposed. Accept it in review and it joins the context pack."

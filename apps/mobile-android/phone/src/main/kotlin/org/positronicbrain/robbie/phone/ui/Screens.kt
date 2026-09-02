@@ -367,11 +367,19 @@ private fun QueuedRow(note: OutboxNote, onDiscard: () -> Unit) {
     }
 }
 
-private fun describe(note: OutboxNote): String = when (note.state) {
-    OutboxNote.STATE_PENDING -> "Waiting for a connection"
-    OutboxNote.STATE_SENDING -> "Sending"
-    OutboxNote.STATE_REFUSED -> "The server refused this"
-    else -> "Sent"
+/**
+ * What a queued recording is doing.
+ *
+ * `attempts` is surfaced because "waiting for a connection" and "tried four times and failed"
+ * look identical otherwise — and the second one is the person's cue that something is wrong
+ * rather than merely slow.
+ */
+private fun describe(note: OutboxNote): String = when {
+    note.state == OutboxNote.STATE_REFUSED -> "The server refused this"
+    note.state == OutboxNote.STATE_SENT -> "Sent"
+    note.state == OutboxNote.STATE_SENDING -> "Sending"
+    note.attempts > 0 -> "Not sent yet — tried ${note.attempts} times"
+    else -> "Waiting for a connection"
 }
 
 @Composable
@@ -388,9 +396,20 @@ private fun PendingCommandRow(command: PendingCommand) {
                     color = MaterialTheme.colorScheme.error,
                 )
             } ?: Text(
-                "Waiting for a connection",
+                if (command.attempts > 0) {
+                    "Not sent yet — tried ${command.attempts} times"
+                } else {
+                    "Waiting for a connection"
+                },
                 style = MaterialTheme.typography.bodySmall,
             )
+            command.lastError?.takeIf { command.refusedReason == null }?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
         }
     }
 }
@@ -486,6 +505,7 @@ private fun TranscriptScreen(
     // disagree.
     val changed = transcriptPatches(detail.transcript, drafts).size
     val blanked = emptied(detail.transcript, drafts)
+    val hasSpeakers = detail.transcript.any { it.speaker != null }
 
     // A plain Surface over the list rather than a bottom sheet: correcting a transcript needs
     // the keyboard and the whole screen, and a sheet that has to be dragged up first is in the
@@ -572,6 +592,11 @@ private fun TranscriptScreen(
                                 line = line,
                                 draft = drafts[line.id]
                                     ?: TranscriptEdit(line.content, line.speaker ?: ""),
+                                // Only a transcript that actually has voices can have one
+                                // assigned to the wrong line. On a note recorded without
+                                // "More than one person" the field is empty, unexplained, and
+                                // twice the size of the thing it sits under.
+                                showSpeaker = hasSpeakers,
                                 onChange = { drafts[line.id] = it },
                             )
                         } else {
@@ -635,6 +660,7 @@ private fun ReadableLine(line: TranscriptSegment, onCite: () -> Unit) {
 private fun EditableLine(
     line: TranscriptSegment,
     draft: TranscriptEdit,
+    showSpeaker: Boolean,
     onChange: (TranscriptEdit) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -653,14 +679,16 @@ private fun EditableLine(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
-                value = draft.speaker,
-                onValueChange = { onChange(draft.copy(speaker = it)) },
-                label = { Text("Voice") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                textStyle = MaterialTheme.typography.bodySmall,
-            )
+            if (showSpeaker) {
+                OutlinedTextField(
+                    value = draft.speaker,
+                    onValueChange = { onChange(draft.copy(speaker = it)) },
+                    label = { Text("Voice") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    textStyle = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (line.corrected) {
                 // Restoring goes through the same command as any other correction. The server
                 // recognises a line that matches the model's output and clears its mark.
