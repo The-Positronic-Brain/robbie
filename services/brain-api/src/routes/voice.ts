@@ -5,8 +5,10 @@ import { withSystemTransaction } from '@robbie/db';
 import {
   AudioEvidenceDetail,
   AudioEvidenceList,
+  CorrectTranscriptBody,
   CreateUploadBody,
   ProblemDetails,
+  TranscriptCorrectionResult,
   UploadSession,
 } from '@robbie/contracts';
 import { badRequest, forbidden, notFound } from '../platform/problem.js';
@@ -23,6 +25,9 @@ import {
   listAudioEvidence,
   resolveAudioObject,
 } from '../modules/evidence/application/audio-queries.js';
+import { correctTranscriptHandler } from '../modules/evidence/application/correct-transcript.js';
+import { executeCommand } from '../modules/journal/application/command-bus.js';
+import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 
 /**
  * Voice notes (spec §2.2, §2.3, §17.2, §18).
@@ -36,6 +41,7 @@ import {
 interface VoiceDeps {
   pool: Pool;
   store: ObjectStore;
+  broadcaster: Broadcaster;
 }
 
 function requireUser(request: { ctx: { principal: unknown; organizationId: string | null } }) {
@@ -79,7 +85,7 @@ async function spaceOf(
 }
 
 export async function registerVoiceRoutes(app: FastifyInstance, deps: VoiceDeps): Promise<void> {
-  const { pool, store } = deps;
+  const { pool, store, broadcaster } = deps;
 
   /**
    * Raw bytes for chunk uploads.
@@ -299,6 +305,82 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: VoiceDeps)
         .header('cache-control', 'private, max-age=31536000, immutable');
 
       return reply.send(await deps.store.read(object.contentHash));
+    },
+  );
+  /**
+   * Correct a transcript (spec §3.9, §11.3, §18).
+   *
+   * A `PATCH` on the recording's transcript rather than on a segment: an editing pass is one
+   * act of judgement over several lines, and one command per line would fill the journal with
+   * keystrokes and hide the act.
+   *
+   * The recording is unreachable from here. Audio is content-addressed evidence; this endpoint
+   * can only change the system's reading of it.
+   */
+  app.patch(
+    '/v1/evidence/:id/transcript',
+    {
+      schema: {
+        operationId: 'correctTranscript',
+        description:
+          'Correct the words or the speaker labels of a transcript. Keeps what the model ' +
+          'produced, so a correction can be seen and undone (spec §3.9).',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        body: CorrectTranscriptBody,
+        response: {
+          200: TranscriptCorrectionResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+        },
+      },
+    },
+    async (request) => {
+      const { user, organizationId } = requireUser(request);
+      const { id } = request.params as { id: string };
+      const body = request.body as typeof CorrectTranscriptBody.static;
+      const spaceId = await spaceOf(pool, organizationId, user.userId, 'evidence', id);
+
+      const output = await executeCommand(
+        pool,
+        {
+          clientCommandId: body.client_command_id,
+          commandType: 'transcript.correct',
+          organizationId,
+          spaceId,
+          actor: { type: 'user', id: user.userId, deviceId: user.deviceId },
+          payload: {
+            evidenceId: id,
+            segments: body.segments.map((segment) => ({
+              id: segment.id,
+              ...(segment.content !== undefined ? { content: segment.content } : {}),
+              ...(segment.speaker !== undefined ? { speaker: segment.speaker } : {}),
+            })),
+          },
+          requestId: request.ctx.requestId,
+          traceId: request.ctx.traceId,
+        },
+        correctTranscriptHandler,
+      );
+
+      // §10.2 step 12 — after the commit, never inside it. Another window showing this note
+      // learns the words changed the same way it learns anything else did.
+      for (const change of output.published) {
+        broadcaster.publish(organizationId, {
+          sequence: change.sequence,
+          eventType: change.eventType,
+          spaceId: change.spaceId,
+          payload: change.payload,
+        });
+      }
+
+      return {
+        evidence_id: id,
+        command_id: output.commandId,
+        status: output.status,
+        corrected: output.result.corrected,
+        reverted: output.result.reverted,
+      };
     },
   );
 }

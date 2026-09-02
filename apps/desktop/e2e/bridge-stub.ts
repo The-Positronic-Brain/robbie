@@ -40,6 +40,7 @@ export const VOICE_NOTES = [
     language: 'en',
     speaker_count: 2,
     transcript_confidence: 0.91,
+    transcript_edited_at: null,
     created_at: '2026-08-27T18:04:00Z',
     occurred_at: '2026-08-27T18:03:51Z',
     sensitivity: 'internal',
@@ -56,6 +57,7 @@ export const VOICE_NOTES = [
     language: null,
     speaker_count: null,
     transcript_confidence: null,
+    transcript_edited_at: null,
     created_at: '2026-08-27T19:00:00Z',
     occurred_at: null,
     sensitivity: 'internal',
@@ -72,14 +74,22 @@ export const VOICE_DETAIL = {
       start_ms: 0,
       end_ms: 3200,
       speaker: 'speaker_1',
+      original_content: null,
+      original_speaker: null,
+      edited_at: null,
     },
     {
+      // Corrected by a person, so the interface has something to mark and something to offer
+      // to restore. `original_content` is what the model produced (§3.9).
       id: 'seg-2',
       ordinal: 1,
       content: 'Agreed, and it tracks with the capacity drop.',
       start_ms: 3600,
       end_ms: 9000,
       speaker: 'speaker_2',
+      original_content: 'Agreed, and it tracks with the capacity drip.',
+      original_speaker: 'speaker_2',
+      edited_at: '2026-08-27T18:20:00Z',
     },
   ],
 };
@@ -273,6 +283,32 @@ export function stubScript(fixtures: { folders: typeof FOLDERS; changeset: typeo
           device_id: '01930000-0000-7000-8000-0000000000ad',
         }),
         brain_request: (args) => {
+          // Writes first: the read table is matched by prefix, and a correction's path shares
+          // its prefix with the note it corrects.
+          if (args.method === 'PATCH' && args.path.endsWith('/transcript')) {
+            const sent = JSON.parse(args.body);
+            return {
+              status: 200,
+              body: JSON.stringify({
+                evidence_id: 'ev-voice-1',
+                command_id: '01930000-0000-7000-8000-00000000c0de',
+                status: 'accepted',
+                corrected: sent.segments.length,
+                reverted: 0,
+              }),
+            };
+          }
+          if (args.method === 'POST' && args.path === '/v1/claims/proposals') {
+            return {
+              status: 201,
+              body: JSON.stringify({
+                claim_id: '01930000-0000-7000-8000-00000000c1a1',
+                status: 'accepted',
+                review_state: 'proposed',
+                support_count: 1,
+              }),
+            };
+          }
           const key = Object.keys(routes).find((route) => args.path.startsWith(route));
           return key
             ? { status: 200, body: JSON.stringify(routes[key]) }

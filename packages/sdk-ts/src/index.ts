@@ -6,12 +6,14 @@ import type {
   ContextPack,
   CreateUploadBody,
   ContextRequest,
+  CorrectTranscriptBody,
   MeResponse,
   MissionSnapshot,
   ProblemDetails,
   SearchRequest,
   SearchResponse,
   TimelineEntry,
+  TranscriptCorrectionResult,
   TranscriptSegment,
   UploadSession,
 } from '@robbie/contracts';
@@ -218,6 +220,34 @@ export class RobbieClient {
     );
   }
 
+  /**
+   * Propose a claim (§3.4 — it always lands in `proposed`, whoever asks).
+   *
+   * `support` is what makes the proposal acceptable later: §11.3 refuses to accept a claim
+   * with no evidence unless a person signs for it personally. A citation into a transcript
+   * carries both the recording and the line, so provenance can play back the seconds the
+   * claim came from rather than pointing at a whole meeting.
+   */
+  proposeClaim(input: {
+    space_id: string;
+    statement: string;
+    mission_id?: string;
+    claim_type?: string;
+    confidence?: number;
+    support?: {
+      evidence_id?: string;
+      segment_id?: string;
+      excerpt?: string;
+      support_type?: 'supports' | 'refutes';
+    }[];
+  }) {
+    return this.#request<{
+      claim_id: string;
+      review_state: string;
+      support_count: number;
+    }>('POST', '/v1/claims/proposals', { client_command_id: uuid(), ...input });
+  }
+
   acceptClaim(claimId: string, userAssertion: boolean) {
     return this.#request<{ review_state: string }>('POST', `/v1/claims/${claimId}/accept`, {
       client_command_id: uuid(),
@@ -322,6 +352,22 @@ export class RobbieClient {
 
   voiceNote(evidenceId: string): Promise<AudioEvidenceDetail> {
     return this.#request('GET', `/v1/evidence/${evidenceId}/audio`);
+  }
+
+  /**
+   * Correct a transcript (§3.9).
+   *
+   * One call for a whole editing pass. The recording is not reachable from here — this changes
+   * the system's reading of what was said, never what was said.
+   */
+  correctTranscript(
+    evidenceId: string,
+    segments: CorrectTranscriptBody['segments'],
+  ): Promise<TranscriptCorrectionResult> {
+    return this.#request('PATCH', `/v1/evidence/${evidenceId}/transcript`, {
+      client_command_id: uuid(),
+      segments,
+    });
   }
 
   /**

@@ -91,6 +91,11 @@ accident of who wrote which:
   atomic rename on iOS. SwiftData is the nominal equivalent of Room and brings a schema, a
   migration story and a coupling to the UI process's model container, to hold the notes made
   since the phone last had signal.
+- **The two are no longer at the same feature line.** Transcript correction (§3.9) and citing
+  a line into a mission (§3.4) were built on Android and on the web; the iOS app has neither
+  yet. This is the cost the decision accepted made concrete — two codebases with separate
+  owners move at separate speeds — and it is a schedule difference rather than a design one:
+  both are one client method and one screen against contracts that already exist.
 - **Background uploading is weaker on iOS**, and the platforms are genuinely unequal here.
   `WorkManager` guarantees a queued job eventually runs; `BGTaskScheduler` promises only that it
   may. Closing the gap means driving the chunked upload from a background `URLSession`

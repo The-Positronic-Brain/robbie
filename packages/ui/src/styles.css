@@ -952,15 +952,61 @@ select {
   overflow-y: auto;
 }
 
+/* Time, what was said, and what can be done with it. The third column is reserved rather than
+   conditional, so a line does not reflow when its control appears. */
 .transcript__line {
   display: grid;
-  grid-template-columns: auto auto 1fr;
-  gap: var(--s3);
+  grid-template-columns: auto 1fr auto;
+  gap: var(--s2) var(--s3);
   align-items: baseline;
+  padding: var(--s1) var(--s2);
+  margin: 0 calc(var(--s2) * -1);
+  border-radius: var(--radius);
 }
 
-.transcript__line:has(.transcript__who:not(:first-child)) {
-  grid-template-columns: auto 1fr;
+.transcript__said {
+  display: inline;
+}
+
+/* The line being spoken. A left rail rather than a fill: the rail is this interface's way of
+   saying "this one", and a highlighted background at reading size is a distraction. */
+.transcript__line--now {
+  background: var(--cyan-wash);
+  box-shadow: inset var(--rail-width) 0 0 var(--cyan);
+}
+
+/* Held back until the line is hovered or something in it has focus, because a column of
+   buttons down the side of a transcript competes with the words for attention — and reading
+   is what this view is for most of the time. */
+.transcript__cite {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.transcript__line:hover .transcript__cite,
+.transcript__line:focus-within .transcript__cite {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  /* Nothing hovers on a touch screen, so the control is simply present. */
+  .transcript__cite {
+    opacity: 1;
+  }
+}
+
+/* Says a person has been here, without competing with the sentence it annotates. */
+.transcript__mark {
+  margin-left: var(--s2);
+  padding: 1px var(--s2);
+  border-radius: 999px;
+  background: var(--gold-wash);
+  color: var(--slate);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: help;
 }
 
 /* A timestamp that does nothing is furniture; this one seeks, so it reads as a control. */
@@ -1011,7 +1057,150 @@ select {
   color: var(--ink);
 }
 
+/* ---------------------------------------------------------------------------
+   Correcting a transcript, and citing a line (§3.9, §11.3)
+   --------------------------------------------------------------------------- */
+
+.transcript__wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.transcript__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.transcript__heading {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.transcript__hint {
+  font-size: 0.8125rem;
+}
+
+/* Editing needs room to breathe that reading does not: a scroll box that was comfortable for
+   twenty lines of prose becomes a keyhole once every line is a field. */
+.transcript--editing {
+  max-height: none;
+  gap: var(--s3);
+}
+
+.transcript__edit {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.transcript__field {
+  width: 100%;
+  min-height: 0;
+  resize: vertical;
+}
+
+.transcript__editmeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.input--tight {
+  width: 12rem;
+  padding: var(--s1) var(--s2);
+  font-size: 0.8125rem;
+}
+
+.transcript__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--line);
+}
+
+.transcript__actions .btn {
+  margin-left: auto;
+}
+
+.transcript__actions .btn + .btn {
+  margin-left: 0;
+}
+
+/* The citation form belongs to its line, so it opens beneath it inside the same row rather
+   than in a modal that hides the words it is about. */
+.cite {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin-top: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-left: var(--rail-width) solid var(--gold);
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+}
+
+.cite--done {
+  border-left-color: var(--cyan);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cite--done p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+/* ---------------------------------------------------------------------------
+   The note list
+   --------------------------------------------------------------------------- */
+
+.notes__day + .notes__day {
+  margin-top: var(--s5);
+}
+
+.notes__daymark {
+  margin: 0 0 var(--s2);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.note__when {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 640px) {
+  .note__when {
+    display: none;
+  }
+
+  .transcript__line {
+    grid-template-columns: auto 1fr;
+  }
+
+  .transcript__cite {
+    grid-column: 2;
+    justify-self: start;
+  }
+
   .recorder__main {
     align-items: flex-start;
   }

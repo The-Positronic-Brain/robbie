@@ -120,6 +120,37 @@ establish whose they are. Binding a voice to a person is a claim, and claims go 
 (§3.4, §11.3) — voice identification would additionally be biometric data, with everything
 that implies for §19 and for anyone else recorded in the room.
 
+### Corrections edit the segment in place, and keep what the model produced
+
+A transcript is a machine's reading of a recording, and machines mishear names, jargon and
+anything said over a passing bus. A transcript nobody can fix is one nobody should cite, so
+`PATCH /v1/evidence/{id}/transcript` lets a person correct the words and the speaker labels.
+Migration 0019 adds `original_content`, `original_speaker`, `edited_by` and `edited_at` to
+`document_segments`.
+
+**In place, not superseded** — which is the opposite of what §11.3 does for a claim, and the
+difference is worth stating. A claim correction creates a new row and marks the old one
+superseded, because a claim is an assertion the system believed and history has to survive its
+revision. A transcript line is not an assertion; it is a reading of a span of audio, and
+`claim_support.segment_id` cites _the span_. Fixing a misheard word does not move the span.
+Superseding the row would break every citation into it, or force a rewrite of them, in order to
+record a typo. What must survive is "what did the model actually produce, and who changed it",
+and four columns answer that without touching anyone's citations.
+
+The recording is unreachable from this endpoint. Audio is content-addressed evidence and the
+transcript is derived material (§3.9) — editing the reading cannot alter the thing being read.
+Restoring a line to exactly the model's output clears its marks, because a line that matches
+what the machine said _is_ the machine's again.
+
+Two consequences follow, and both are enforced rather than documented. Correcting a segment
+nulls its `embedded_at` and enqueues `transcript.reembed`, because a vector describing words
+nobody said any more keeps the note findable by them; full-text needs nothing, since
+`search_vector` is generated from `content`. And a `transcribe` job that completes against a
+transcript a person has already corrected is **refused permanently** rather than applied: the
+completion path rebuilds segments by deleting and re-inserting them, so a re-transcription
+after a model change would otherwise discard a person's work silently. A person's reading of a
+recording outranks a model's (§3.4).
+
 ## Consequences
 
 Easier: transcription runs on whatever hardware is present, with one code path and one

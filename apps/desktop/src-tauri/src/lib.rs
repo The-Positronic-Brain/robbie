@@ -168,9 +168,10 @@ async fn brain_request(
     let method = match method.to_ascii_uppercase().as_str() {
         "GET" => reqwest::Method::GET,
         "POST" => reqwest::Method::POST,
-        // PATCH is here for upload chunks (§17.2) and nothing else. The list stays an explicit
-        // allowlist rather than a passthrough: a credentialed client that will issue whatever
-        // verb it is handed is one bug away from a DELETE the interface never meant to send.
+        // PATCH carries upload chunks (§17.2) and transcript corrections (§3.9). The list
+        // stays an explicit allowlist rather than a passthrough: a credentialed client that
+        // will issue whatever verb it is handed is one bug away from a DELETE the interface
+        // never meant to send.
         "PATCH" => reqwest::Method::PATCH,
         other => return Err(format!("{other} is not allowed from the interface.")),
     };

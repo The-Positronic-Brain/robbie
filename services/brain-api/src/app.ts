@@ -150,7 +150,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       await registerRoutes(scoped, { pool, broadcaster });
       await registerMissionRoutes(scoped, { pool, broadcaster });
       await registerRealtimeTickets(scoped, { pool, realtimeTickets });
-      await registerVoiceRoutes(scoped, { pool, store });
+      await registerVoiceRoutes(scoped, { pool, store, broadcaster });
     },
     { prefix: '' },
   );

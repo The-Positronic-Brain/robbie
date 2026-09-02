@@ -7,9 +7,13 @@ shared with the web and desktop clients.
 ## What it does
 
 Records a voice note and gets it to the Brain Server, including when there is no network at
-the moment you speak. That is Fase 5's gate (§27) — _"a voice capture made offline syncs,
-becomes reviewable evidence, and appears in a context pack"_ — and it is the whole of this
-first pass.
+the moment you speak — then lets you fix what the transcript misheard and turn a line of it
+into a claim. That is Fase 5's gate (§27): _"a voice capture made offline syncs, becomes
+reviewable evidence, and appears in a context pack"_.
+
+The last clause is the one that needs the citing. A context pack is compiled from claims and
+the evidence those claims cite, so a recording nobody cites is searchable and never part of
+what an agent is told.
 
 ```
 :core    the wire client, the outbox and sync. No UI, so it is testable on the JVM.
@@ -39,6 +43,36 @@ network call is attempted. Everything else follows from that ordering:
 `WorkManager` drains the queue: it survives the app being closed, survives a reboot, and waits
 for connectivity rather than failing on it.
 
+Pulling the list down asks the server again. That gesture is not decoration here: a transcript
+arrives when a compute worker completes a job, which is not a change this app is subscribed to,
+so there is a real gap between a transcript existing and this screen knowing about it.
+
+## The transcript is editable, and citing it is the point
+
+Open a note and every line carries its timestamp, its voice, and whether a person has been
+through it.
+
+**Correct the words.** ASR mishears names and jargon, and a transcript nobody can fix is one
+nobody should cite. Correcting sends only the lines that actually changed, in one command —
+one editing pass is one act of judgement, and a journal entry per keystroke would bury that.
+The recording never changes: audio is content-addressed evidence and a transcript is derived
+material (§3.9). What the model produced is kept, shown, and restorable.
+
+The rule for which lines count as changed lives in `:core` as `transcriptPatches`, not in the
+screen. It is wire logic — it decides what a request contains — and it is the part that can be
+quietly wrong in a way that still succeeds. It has tests.
+
+**Tap a line to cite it.** That proposes a claim citing both the recording and the segment, so
+provenance can play back the seconds the claim came from. The statement starts as the line and
+is meant to be edited: "so yeah I think we should probably move to eighteen" is what was said,
+and "we are moving to PostgreSQL 18" is what was meant.
+
+It lands as `proposed`. Nothing on this phone can accept a claim — §3.4 — so the confirmation
+says where it went rather than pretending it is settled. Correcting a transcript is not queued
+when offline either: it is an edit of something the server already holds, and it needs the
+current text to merge against. `POST /v1/client-commands/batch` (§17.2) is where that belongs
+when it exists.
+
 ## Recording
 
 A foreground service with `foregroundServiceType="microphone"`. A voice note outlives the
@@ -66,12 +100,19 @@ generate the wrapper yourself:
 gradle wrapper --gradle-version 8.11.1
 ```
 
-Unit tests need no device and cover the part worth covering — where an interrupted upload
-resumes from, and what happens when the server refuses:
+Unit tests need no device and cover the parts worth covering — where an interrupted upload
+resumes from, what happens when the server refuses, and what actually appears in a request
+body:
 
 ```bash
 ./gradlew :core:testDebugUnitTest
 ```
+
+That last one is not paranoia. `kind` once had a Kotlin default, this client encodes with
+`encodeDefaults = false`, and a property equal to its default is dropped before it leaves the
+phone — so every upload declaration went out without a field the server requires. The Kotlin
+looked right and the app compiled. `ContractsTest` now asserts that each required field is
+present _in the JSON_, which is not the same claim as "the object has it set".
 
 ### Connecting to your server
 
@@ -92,7 +133,8 @@ the host machine is `http://10.0.2.2:8080`.
 
 ## Not built yet
 
-- **Missions, review and approvals** (§2.3). The endpoints exist; the screens do not.
+- **Missions, review and approvals** (§2.3). A claim can be proposed from a transcript; there
+  is no screen here to accept one. That is the next gap worth closing on this app.
 - **`POST /v1/client-commands/batch`** (§17.2) — the outbox here handles audio, because
   uploads are the only sync endpoint that is built. Text captures and claim decisions made
   offline need the batch endpoint, which does not exist on the server yet.

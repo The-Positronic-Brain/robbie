@@ -77,6 +77,17 @@ export const TranscriptSegment = Type.Object({
   start_ms: Type.Union([Type.Integer(), Type.Null()]),
   end_ms: Type.Union([Type.Integer(), Type.Null()]),
   speaker: Type.Union([Type.String(), Type.Null()]),
+  /**
+   * What the model produced, when a person has since corrected this line. Null means the text
+   * above is still the machine's own.
+   *
+   * Sent rather than kept server-side because a reader deciding whether to trust a transcript
+   * needs to see which lines a person touched — a correction is a human judgement about what
+   * was said, and presenting it as if the model got it right the first time hides that.
+   */
+  original_content: Type.Union([Type.String(), Type.Null()]),
+  original_speaker: Type.Union([Type.String(), Type.Null()]),
+  edited_at: Type.Union([Timestamp, Type.Null()]),
 });
 export type TranscriptSegment = Static<typeof TranscriptSegment>;
 
@@ -95,6 +106,8 @@ export const AudioEvidence = Type.Object({
   speaker_count: Type.Union([Type.Integer(), Type.Null()]),
   /** The model's own confidence, never the server's judgement (§11.3). */
   transcript_confidence: Type.Union([Type.Number(), Type.Null()]),
+  /** When a person last corrected this transcript, if anyone has. */
+  transcript_edited_at: Type.Union([Timestamp, Type.Null()]),
   created_at: Timestamp,
   occurred_at: Type.Union([Timestamp, Type.Null()]),
   sensitivity: Sensitivity,
@@ -112,3 +125,44 @@ export const AudioEvidenceDetail = Type.Composite([
   Type.Object({ transcript: Type.Array(TranscriptSegment) }),
 ]);
 export type AudioEvidenceDetail = Static<typeof AudioEvidenceDetail>;
+
+/**
+ * Correcting a transcript (spec §3.9, §11.3).
+ *
+ * One command for a whole editing pass rather than one per line: a person fixing a transcript
+ * fixes several lines in a sitting, and a journal entry per keystroke would bury the fact that
+ * they were one act of judgement.
+ *
+ * Only `content` and `speaker` may change. Timings are the decoder's measurement of the audio
+ * and stay as measured — a person correcting a word has not re-listened with a stopwatch, and
+ * a citation into the recording depends on those offsets being what the audio actually says.
+ */
+export const CorrectTranscriptBody = Type.Object({
+  client_command_id: Uuid,
+  segments: Type.Array(
+    Type.Object({
+      id: Uuid,
+      /** The corrected words. Omit to leave the text alone and change only the speaker. */
+      content: Type.Optional(Type.String({ minLength: 1, maxLength: 20000 })),
+      /**
+       * Reassign this line to a different voice, or null to drop the label. Diarization
+       * misattributes a line as readily as ASR mishears a word, and a transcript whose
+       * speakers cannot be fixed is one whose speakers cannot be trusted.
+       */
+      speaker: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])),
+    }),
+    { minItems: 1, maxItems: 500 },
+  ),
+});
+export type CorrectTranscriptBody = Static<typeof CorrectTranscriptBody>;
+
+export const TranscriptCorrectionResult = Type.Object({
+  evidence_id: Uuid,
+  command_id: Uuid,
+  status: Type.Union([Type.Literal('accepted'), Type.Literal('replayed')]),
+  /** Lines whose text or speaker actually changed. A no-op edit counts here as zero. */
+  corrected: Type.Integer(),
+  /** Lines restored to exactly what the model produced, which clears their edited marks. */
+  reverted: Type.Integer(),
+});
+export type TranscriptCorrectionResult = Static<typeof TranscriptCorrectionResult>;

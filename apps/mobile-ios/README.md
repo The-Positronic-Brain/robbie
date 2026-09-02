@@ -116,6 +116,26 @@ explicitly lowered to `...UntilFirstUserAuthentication`. A background upload run
 looking at the screen, and a queue that can only be read while unlocked is not an offline
 outbox.
 
+## Where this lags the Android client
+
+Two things the Android app now does and this one does not, both added after this app was
+written:
+
+- **Correcting a transcript** — `PATCH /v1/evidence/{id}/transcript` (§3.9, ADR 0018). The
+  server keeps what the model produced beside the correction, so the screen shows which lines a
+  person touched and can put them back. `TranscriptSegment` here has no `original_content`,
+  `original_speaker` or `edited_at`, and `AudioEvidence` has no `transcript_edited_at`.
+- **Citing a line into a mission** — `POST /v1/claims/proposals` with `segment_id` support.
+  This is the step that gets something said out loud into a context pack, because packs are
+  compiled from claims and the evidence they cite. Without it a recording made on an iPhone is
+  searchable and never reaches an agent.
+
+Neither is hard: both are one method on `BrainClient` and one screen. The wire shapes to mirror
+are in `packages/contracts/src/uploads.ts` (`CorrectTranscriptBody`) and
+`packages/contracts/src/cognition.ts` (`ProposeClaimBody`), and
+`apps/mobile-android/core/.../Transcripts.kt` holds the rule for which lines a correction
+sends — worth reading before writing the Swift, because it is the part that goes quietly wrong.
+
 ## What has not been verified
 
 `RobbieKit` builds and its 23 tests pass, on Swift 6.0.3. **The app target has never been

@@ -2,6 +2,7 @@ package org.positronicbrain.robbie.core
 
 import java.io.IOException
 import java.time.Duration
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
@@ -31,7 +32,7 @@ class BrainError(val problem: ProblemDetails) : IOException(problem.detail ?: pr
 /**
  * The Brain Server, as this app sees it (spec §20).
  *
- * Six endpoints and nothing else. Not minimalism for its own sake: every method here is a
+ * Nine endpoints and nothing else. Not minimalism for its own sake: every method here is a
  * capability this app has, and a client that exposes the whole API gives a future screen a way
  * to reach past what it was built to do.
  *
@@ -133,6 +134,68 @@ class BrainClient(
             .get()
             .build()
         decode(execute(request), AudioEvidenceDetail.serializer())
+    }
+
+    /**
+     * Correct a transcript (spec §3.9).
+     *
+     * A recording is unreachable from here: this changes the system's reading of what was
+     * said, never what was said. The server keeps the model's own words, so a correction can
+     * be seen for what it is and undone.
+     */
+    suspend fun correctTranscript(
+        evidenceId: String,
+        segments: List<TranscriptPatch>,
+    ): TranscriptCorrectionResult = withContext(Dispatchers.IO) {
+        val payload = json.encodeToString(
+            CorrectTranscriptBody.serializer(),
+            CorrectTranscriptBody(clientCommandId = UUID.randomUUID().toString(), segments = segments),
+        )
+        val request = Request.Builder()
+            .url(url("v1", "evidence", evidenceId, "transcript"))
+            .headers(headers())
+            .patch(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+        decode(execute(request), TranscriptCorrectionResult.serializer())
+    }
+
+    /** Open missions, for choosing where a cited line goes (§9.5). */
+    suspend fun listMissions(spaceIds: List<String>): MissionList = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(
+                url(
+                    "v1", "missions",
+                    query = mapOf(
+                        "space_ids" to spaceIds.joinToString(","),
+                        // A mission that is done is not somewhere to file something newly said.
+                        "states" to "draft,active,blocked,review",
+                    ),
+                ),
+            )
+            .headers(headers())
+            .get()
+            .build()
+        decode(execute(request), MissionList.serializer())
+    }
+
+    /**
+     * Propose a claim from a line of a transcript (§3.4, §11.3).
+     *
+     * This is how something said out loud reaches a mission's context pack: packs are compiled
+     * from claims and the evidence those claims cite, so a recording nobody cites stays
+     * searchable and is never part of what an agent is told.
+     *
+     * It lands in `proposed` and waits for a person to accept it — from this phone or anywhere
+     * else. Nothing here can skip that step.
+     */
+    suspend fun proposeClaim(body: ProposeClaimBody): ProposeClaimResult = withContext(Dispatchers.IO) {
+        val payload = json.encodeToString(ProposeClaimBody.serializer(), body)
+        val request = Request.Builder()
+            .url(url("v1", "claims", "proposals"))
+            .headers(headers())
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+        decode(execute(request), ProposeClaimResult.serializer())
     }
 
     /** The recording itself, for playback. */

@@ -9,6 +9,9 @@ apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
 # Swift Package Manager build products; see apps/mobile-ios/.gitignore.
 .build/
+# Gradle's build output, including a bundled HTML/JS test report. See
+# apps/mobile-android/.gitignore.
+apps/mobile-android/**/build/
 pnpm-lock.yaml
 .pytest_cache/
 .ruff_cache/

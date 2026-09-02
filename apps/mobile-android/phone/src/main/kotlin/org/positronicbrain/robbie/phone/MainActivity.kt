@@ -102,9 +102,13 @@ class MainActivity : ComponentActivity() {
                                 RecordingService.start(this@MainActivity, model.newRecordingFile())
                             }
                         },
+                        onRefresh = { model.refresh(userInitiated = true) },
                         onOpen = model::open,
                         onCloseDetail = model::closeDetail,
                         onDiscard = model::discard,
+                        onSaveTranscript = model::saveTranscript,
+                        onCite = model::cite,
+                        onDismissProposal = model::dismissProposal,
                         onSignOut = model::signOut,
                     )
                 }

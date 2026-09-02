@@ -469,7 +469,7 @@ async function applyTranscribeResult(
 
   // The write happens under the JOB's tenant context, not the worker's request — the worker
   // never chooses which space it writes into.
-  const applied = await withTenantTransaction(
+  const outcome = await withTenantTransaction(
     pool,
     {
       userId: null,
@@ -477,7 +477,7 @@ async function applyTranscribeResult(
       spaceIds: [job.space_id],
       servicePrincipalId: worker.servicePrincipalId,
     },
-    async (client) => {
+    async (client): Promise<'applied' | 'gone' | 'corrected'> => {
       const evidence = await client.query<{ id: string }>(
         `SELECT id FROM evidence
          WHERE id = $1 AND kind = 'audio' AND deleted_at IS NULL`,
@@ -485,7 +485,24 @@ async function applyTranscribeResult(
       );
       // Deleted between lease and completion, or never in this space. Either way there is
       // nothing to attach the transcript to, and RLS has already made the two indistinguishable.
-      if (!evidence.rows[0]) return false;
+      if (!evidence.rows[0]) return 'gone';
+
+      /**
+       * A person has corrected this transcript, and a person's reading of a recording outranks
+       * a model's (§3.4).
+       *
+       * The rebuild below is a delete and re-insert, which is what makes a retry converge — and
+       * which would also silently discard every correction if a second `transcribe` job ever
+       * landed on the same recording. Nothing enqueues one today; the sequence that would is a
+       * re-transcription after an operator changes models, and discovering this then would mean
+       * discovering it as lost work. Refused permanently instead, with the reason on the job.
+       */
+      const edited = await client.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM document_segments
+          WHERE evidence_id = $1 AND deleted_at IS NULL AND edited_at IS NOT NULL`,
+        [evidenceId],
+      );
+      if (Number(edited.rows[0]?.count ?? '0') > 0) return 'corrected';
 
       await client.query('DELETE FROM document_segments WHERE evidence_id = $1', [evidenceId]);
       await client.query('DELETE FROM documents WHERE evidence_id = $1', [evidenceId]);
@@ -605,9 +622,21 @@ async function applyTranscribeResult(
         );
       }
 
-      return true;
+      return 'applied';
     },
   );
+
+  if (outcome === 'corrected') {
+    return recordFailure(
+      pool,
+      job,
+      worker,
+      'transcript_corrected',
+      'This transcript has been corrected by a person; a model transcript will not replace it.',
+      false,
+    );
+  }
+  const applied = outcome === 'applied';
 
   await withSystemTransaction(pool, async (client) => {
     await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [

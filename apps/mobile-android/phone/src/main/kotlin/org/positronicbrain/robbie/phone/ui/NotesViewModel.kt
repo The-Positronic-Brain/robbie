@@ -10,10 +10,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.positronicbrain.robbie.core.AudioEvidence
 import org.positronicbrain.robbie.core.AudioEvidenceDetail
+import org.positronicbrain.robbie.core.ClaimSupport
 import org.positronicbrain.robbie.core.Credentials
+import org.positronicbrain.robbie.core.MissionListItem
 import org.positronicbrain.robbie.core.OutboxDao
 import org.positronicbrain.robbie.core.OutboxNote
+import org.positronicbrain.robbie.core.ProposeClaimBody
+import org.positronicbrain.robbie.core.TranscriptEdit
+import org.positronicbrain.robbie.core.TranscriptSegment
 import org.positronicbrain.robbie.core.sha256Of
+import org.positronicbrain.robbie.core.transcriptPatches
 import org.positronicbrain.robbie.phone.RobbieApp
 import org.positronicbrain.robbie.phone.audio.RecordingService
 
@@ -23,8 +29,20 @@ data class NotesState(
     val queued: List<OutboxNote> = emptyList(),
     val notes: List<AudioEvidence> = emptyList(),
     val open: AudioEvidenceDetail? = null,
+    val missions: List<MissionListItem> = emptyList(),
     val error: String? = null,
     val loading: Boolean = false,
+    /**
+     * A refresh the person asked for, by pulling the list down.
+     *
+     * Kept apart from [loading], which belongs to signing in. A pull-to-refresh spinner that
+     * also appears while a note uploads would be reporting the wrong thing — the person asked
+     * "is there anything new", and the honest answer is about that question only.
+     */
+    val refreshing: Boolean = false,
+    /** Set after a line is cited, so the screen can say where the claim went. */
+    val lastProposal: String? = null,
+    val savingTranscript: Boolean = false,
 )
 
 /**
@@ -78,24 +96,48 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
         _state.value = NotesState(signedIn = false, queued = _state.value.queued)
     }
 
-    fun refresh() {
+    /**
+     * Ask the server what it has.
+     *
+     * [userInitiated] separates a pull-to-refresh from the automatic refresh after a sign-in or
+     * an upload. Only the deliberate one shows a spinner, and only the deliberate one reports
+     * that the server could not be reached — an automatic refresh that failed while the phone
+     * was in a tunnel is not news, and saying so trains people to ignore the message that
+     * matters.
+     */
+    fun refresh(userInitiated: Boolean = false) {
         val client = app.client() ?: return
         viewModelScope.launch {
+            if (userInitiated) _state.value = _state.value.copy(refreshing = true, error = null)
             try {
                 val me = client.me()
                 val spaces = me.spaces.map { it.id }
                 if (spaces.isEmpty()) return@launch
                 val listed = client.listVoiceNotes(spaces)
+                // Best-effort. Without missions a line still cannot be cited anywhere, but the
+                // notes themselves are the reason this screen exists.
+                val missions = runCatching { client.listMissions(spaces).items }.getOrDefault(
+                    _state.value.missions,
+                )
                 _state.value = _state.value.copy(
                     signedIn = true,
                     spaceId = _state.value.spaceId ?: spaces.first(),
                     notes = listed.items,
+                    missions = missions,
                     error = null,
                 )
             } catch (error: Exception) {
                 // Offline is the normal case, not an error worth shouting about: the queue is
                 // still visible and still growing.
-                _state.value = _state.value.copy(error = null)
+                _state.value = _state.value.copy(
+                    error = if (userInitiated) {
+                        error.message ?: "Could not reach the Brain Server."
+                    } else {
+                        null
+                    },
+                )
+            } finally {
+                if (userInitiated) _state.value = _state.value.copy(refreshing = false)
             }
         }
     }
@@ -111,7 +153,102 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
     }
 
     fun closeDetail() {
-        _state.value = _state.value.copy(open = null)
+        _state.value = _state.value.copy(open = null, lastProposal = null)
+    }
+
+    /**
+     * Save a pass of transcript corrections (spec §3.9).
+     *
+     * Only the lines that actually changed are sent. The rest would be a no-op on the server,
+     * but they would also be a longer request from a phone whose connection is the reason this
+     * app has an outbox at all.
+     *
+     * Unlike a recording, this is not queued when offline. A correction is an edit of something
+     * the server already holds and it needs the current text to merge against; queueing one for
+     * later means holding an opinion about a transcript that may have been re-transcribed since.
+     * `POST /v1/client-commands/batch` (§17.3) is where that belongs when it exists.
+     */
+    fun saveTranscript(evidenceId: String, edits: Map<String, TranscriptEdit>) {
+        val client = app.client() ?: return
+        val detail = _state.value.open ?: return
+        // The rule lives in :core, where it is testable without a device — and where it is one
+        // rule rather than one per screen.
+        val patches = transcriptPatches(detail.transcript, edits)
+        if (patches.isEmpty()) return
+
+        viewModelScope.launch {
+            _state.value = _state.value.copy(savingTranscript = true, error = null)
+            runCatching { client.correctTranscript(evidenceId, patches) }
+                .onSuccess {
+                    // Re-read rather than patch locally: the server decides which lines count as
+                    // corrected and which went back to the model's own words, and guessing here
+                    // would put a wrong mark next to a line the person just fixed.
+                    val fresh = runCatching { client.voiceNote(evidenceId) }.getOrNull()
+                    _state.value = _state.value.copy(
+                        open = fresh ?: _state.value.open,
+                        savingTranscript = false,
+                    )
+                    refresh()
+                }
+                .onFailure {
+                    _state.value = _state.value.copy(
+                        savingTranscript = false,
+                        error = it.message ?: "The correction was not saved.",
+                    )
+                }
+        }
+    }
+
+    /**
+     * Turn a line of a transcript into a proposed claim (§3.4, §11.3).
+     *
+     * This is the step that gets something said out loud into a mission's context pack: a pack
+     * is compiled from claims and the evidence they cite, so a recording nobody cites stays
+     * searchable and is never part of what an agent is told.
+     *
+     * It lands in `proposed`. Nothing on this phone can accept a claim, and that is §3.4 rather
+     * than a screen still to be built.
+     */
+    fun cite(line: TranscriptSegment, statement: String, missionId: String?, claimType: String) {
+        val client = app.client() ?: return
+        val detail = _state.value.open ?: return
+        val spaceId = detail.spaceId
+
+        viewModelScope.launch {
+            runCatching {
+                client.proposeClaim(
+                    ProposeClaimBody(
+                        clientCommandId = UUID.randomUUID().toString(),
+                        spaceId = spaceId,
+                        statement = statement.trim(),
+                        missionId = missionId,
+                        claimType = claimType,
+                        support = listOf(
+                            // Both, always: the recording is what can be played back, and the
+                            // segment is the seconds of it the claim actually came from.
+                            ClaimSupport(
+                                evidenceId = detail.id,
+                                segmentId = line.id,
+                                excerpt = line.content,
+                            ),
+                        ),
+                    ),
+                )
+            }
+                .onSuccess {
+                    _state.value = _state.value.copy(
+                        lastProposal = "Proposed. Accept it in review and it joins the context pack.",
+                        error = null,
+                    )
+                }
+                .onFailure {
+                    _state.value = _state.value.copy(error = it.message ?: "That claim was refused.")
+                }
+        }
+    }
+
+    fun dismissProposal() {
+        _state.value = _state.value.copy(lastProposal = null)
     }
 
     /**

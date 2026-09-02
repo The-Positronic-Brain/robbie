@@ -582,3 +582,446 @@ describe('§15.2 — the worker sees only the job it leased', () => {
     expect(bad.json().accepted).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// §3.9 — correcting what the machine heard
+// ---------------------------------------------------------------------------
+
+/** A note with a two-line transcript already applied, ready to be corrected. */
+async function transcribedNote(
+  segments: { start: number; end: number; text: string; speaker?: string }[] = [
+    { start: 0, end: 1.5, text: 'we are moving to postgres eighteen' },
+    { start: 2, end: 3, text: 'rob easy will need the new column' },
+  ],
+): Promise<{ evidenceId: string; lines: { id: string; content: string }[] }> {
+  const { evidenceId } = await captureNote({ diarize: segments.some((s) => s.speaker) });
+  await enqueueTranscribe(evidenceId);
+  const job = await leaseTranscribeJob(evidenceId);
+
+  await app.inject({
+    method: 'POST',
+    url: `/v1/workers/jobs/${job.id}/complete`,
+    headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+    payload: {
+      model_id: 'faster-whisper/small',
+      output: {
+        language: 'en',
+        language_confidence: 0.9,
+        duration_seconds: 4,
+        speaker_count: new Set(segments.map((s) => s.speaker).filter(Boolean)).size,
+        text: segments.map((s) => s.text).join(' '),
+        segments,
+      },
+    },
+  });
+
+  const detail = await app.inject({
+    method: 'GET',
+    url: `/v1/evidence/${evidenceId}/audio`,
+    headers: asUser(aliceToken),
+  });
+  return { evidenceId, lines: detail.json().transcript };
+}
+
+function correct(
+  evidenceId: string,
+  segments: { id: string; content?: string; speaker?: string | null }[],
+  token = aliceToken,
+  clientCommandId = crypto.randomUUID(),
+  organizationId = ORG,
+) {
+  return app.inject({
+    method: 'PATCH',
+    url: `/v1/evidence/${evidenceId}/transcript`,
+    headers: { ...asUser(token, organizationId), 'content-type': 'application/json' },
+    payload: { client_command_id: clientCommandId, segments },
+  });
+}
+
+const readNote = (evidenceId: string, token = aliceToken) =>
+  app.inject({
+    method: 'GET',
+    url: `/v1/evidence/${evidenceId}/audio`,
+    headers: asUser(token),
+  });
+
+describe('§3.9 — a person corrects the transcript', () => {
+  it('changes the words and keeps what the model produced', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+
+    const response = await correct(evidenceId, [
+      { id: lines[1]!.id, content: 'Robbie will need the new column' },
+    ]);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().corrected).toBe(1);
+    expect(response.json().reverted).toBe(0);
+
+    const after = (await readNote(evidenceId)).json();
+    expect(after.transcript[1].content).toBe('Robbie will need the new column');
+    // The whole point: the machine's reading survives the correction, so "what did the model
+    // actually say" stays answerable and the change can be undone.
+    expect(after.transcript[1].original_content).toBe('rob easy will need the new column');
+    expect(after.transcript[1].edited_at).not.toBeNull();
+    // Untouched lines stay untouched, and stay unmarked.
+    expect(after.transcript[0].content).toBe('we are moving to postgres eighteen');
+    expect(after.transcript[0].edited_at).toBeNull();
+    // The list says so without anyone opening the note.
+    expect(after.transcript_edited_at).not.toBeNull();
+  });
+
+  it('leaves the recording exactly as it was', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+    const before = await app.inject({
+      method: 'GET',
+      url: `/v1/evidence/${evidenceId}/content`,
+      headers: asUser(aliceToken),
+    });
+
+    await correct(evidenceId, [{ id: lines[0]!.id, content: 'something else entirely' }]);
+
+    const after = await app.inject({
+      method: 'GET',
+      url: `/v1/evidence/${evidenceId}/content`,
+      headers: asUser(aliceToken),
+    });
+    // Audio is content-addressed evidence; a transcript is derived material (§3.9). Editing
+    // the reading must not be able to touch the thing being read.
+    expect(after.rawPayload.equals(before.rawPayload)).toBe(true);
+  });
+
+  it('putting the model words back clears the mark', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+    const original = lines[1]!.content;
+
+    await correct(evidenceId, [{ id: lines[1]!.id, content: 'a wrong guess' }]);
+    const reverted = await correct(evidenceId, [{ id: lines[1]!.id, content: original }]);
+
+    expect(reverted.json().reverted).toBe(1);
+    expect(reverted.json().corrected).toBe(0);
+
+    const after = (await readNote(evidenceId)).json();
+    expect(after.transcript[1].content).toBe(original);
+    // Not "corrected back to what it was" — the line is the machine's again, and saying
+    // otherwise would leave a mark that means nothing.
+    expect(after.transcript[1].edited_at).toBeNull();
+    expect(after.transcript[1].original_content).toBeNull();
+  });
+
+  it('a second revision still compares against the model, not the last edit', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+
+    await correct(evidenceId, [{ id: lines[0]!.id, content: 'first attempt' }]);
+    await correct(evidenceId, [{ id: lines[0]!.id, content: 'second attempt' }]);
+
+    const after = (await readNote(evidenceId)).json();
+    expect(after.transcript[0].content).toBe('second attempt');
+    expect(after.transcript[0].original_content).toBe('we are moving to postgres eighteen');
+  });
+
+  it('reassigns a line to another voice, and can drop the label', async () => {
+    const { evidenceId, lines } = await transcribedNote([
+      { start: 0, end: 1, text: 'i think so', speaker: 'speaker_1' },
+      { start: 1, end: 2, text: 'i disagree', speaker: 'speaker_1' },
+    ]);
+
+    // Diarization misattributes a line as readily as ASR mishears a word.
+    await correct(evidenceId, [{ id: lines[1]!.id, speaker: 'speaker_2' }]);
+    let after = (await readNote(evidenceId)).json();
+    expect(after.transcript[1].speaker).toBe('speaker_2');
+    expect(after.transcript[1].original_speaker).toBe('speaker_1');
+    // The words were never sent and must not have moved.
+    expect(after.transcript[1].content).toBe('i disagree');
+
+    await correct(evidenceId, [{ id: lines[0]!.id, speaker: null }]);
+    after = (await readNote(evidenceId)).json();
+    expect(after.transcript[0].speaker).toBeNull();
+  });
+
+  it('refuses to empty a line', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+    // Removing what was said is a deletion of evidence (§19.5), not an edit — and it would
+    // silently pull every later timestamp out of alignment with the audio.
+    const response = await correct(evidenceId, [{ id: lines[0]!.id, content: '   ' }]);
+    expect(response.statusCode).toBe(400);
+    expect((await readNote(evidenceId)).json().transcript).toHaveLength(2);
+  });
+
+  it('applies nothing when one segment does not belong to the note', async () => {
+    const mine = await transcribedNote();
+    const other = await transcribedNote();
+
+    const response = await correct(mine.evidenceId, [
+      { id: mine.lines[0]!.id, content: 'this one is fine' },
+      { id: other.lines[0]!.id, content: 'this one is not mine' },
+    ]);
+
+    expect(response.statusCode).toBe(404);
+    // All or nothing. A partial success would tell the caller which ids exist, which is the
+    // probe §8.4 exists to prevent — and would leave half an editing pass applied.
+    expect((await readNote(mine.evidenceId)).json().transcript[0].content).toBe(
+      'we are moving to postgres eighteen',
+    );
+  });
+
+  it('is invisible to another tenant', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+    const response = await correct(
+      evidenceId,
+      [{ id: lines[0]!.id, content: 'bob was here' }],
+      bobToken,
+      crypto.randomUUID(),
+      SEED.bob.organizationId,
+    );
+    // The same 404 an id that was never issued would produce (§8.4).
+    expect(response.statusCode).toBe(404);
+    expect((await readNote(evidenceId)).json().transcript[0].content).toBe(
+      'we are moving to postgres eighteen',
+    );
+  });
+
+  it('replaying the same command does not apply it twice', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+    const commandId = crypto.randomUUID();
+    const patch = [{ id: lines[0]!.id, content: 'said once' }];
+
+    const first = await correct(evidenceId, patch, aliceToken, commandId);
+    const second = await correct(evidenceId, patch, aliceToken, commandId);
+
+    expect(first.json().status).toBe('accepted');
+    expect(second.json().status).toBe('replayed');
+    const after = (await readNote(evidenceId)).json();
+    expect(after.transcript[0].content).toBe('said once');
+    // A replay must not turn the first correction's own original into the "model" version.
+    expect(after.transcript[0].original_content).toBe('we are moving to postgres eighteen');
+  });
+
+  it('makes the note findable by the corrected words, not the misheard ones', async () => {
+    const { evidenceId, lines } = await transcribedNote([
+      { start: 0, end: 2, text: 'the quorum sensor is miscalibrated' },
+    ]);
+    await correct(evidenceId, [
+      { id: lines[0]!.id, content: 'the quantum sensor is miscalibrated' },
+    ]);
+
+    const search = async (term: string) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/search',
+        headers: { ...asUser(aliceToken), 'content-type': 'application/json' },
+        payload: { query: term, space_ids: [SPACE], limit: 20 },
+      });
+      return (response.json().hits as { evidence_id: string }[]).map((hit) => hit.evidence_id);
+    };
+
+    // `search_vector` is generated from `content` (migration 0004), so full-text retrieval
+    // follows a correction with no job in between. That is what this asserts.
+    expect(await search('quantum')).toContain(evidenceId);
+    expect(await search('quorum')).not.toContain(evidenceId);
+  });
+
+  it('queues the corrected lines to be embedded again', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+    const ctx = { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] };
+
+    // Pretend the embedding already landed, which is what makes the reset observable.
+    await withTenantTransaction(db.appPool, ctx, async (client) => {
+      await client.query(
+        `UPDATE document_segments SET embedded_at = now() WHERE evidence_id = $1`,
+        [evidenceId],
+      );
+    });
+
+    // Applying the transcript already enqueued one embed job covering every line. This test is
+    // about the job the correction adds, so the count before it is the baseline.
+    const embedJobsFor = (segmentId: string) =>
+      withTenantTransaction(db.appPool, ctx, async (client) => {
+        const { rows } = await client.query<{ payload: { segments: { segment_id: string }[] } }>(
+          `SELECT payload FROM ai_jobs
+            WHERE job_type = 'embed'
+              AND payload -> 'segments' @> jsonb_build_array(
+                    jsonb_build_object('segment_id', $1::text))
+            ORDER BY created_at`,
+          [segmentId],
+        );
+        return rows;
+      });
+    const before = await embedJobsFor(lines[0]!.id);
+
+    await correct(evidenceId, [{ id: lines[0]!.id, content: 'a different sentence' }]);
+
+    const state = await withTenantTransaction(db.appPool, ctx, async (client) => {
+      const unembedded = await client.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM document_segments
+          WHERE evidence_id = $1 AND embedded_at IS NULL`,
+        [evidenceId],
+      );
+      const queued = await client.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM outbox_jobs
+          WHERE job_type = 'transcript.reembed' AND payload ->> 'evidence_id' = $1`,
+        [evidenceId],
+      );
+      return { unembedded: unembedded.rows[0]!.count, queued: queued.rows[0]!.count };
+    });
+
+    // Only the corrected line. A vector describing words nobody said any more would keep the
+    // note findable by them, which is the failure this guards.
+    expect(state.unembedded).toBe('1');
+    expect(state.queued).toBe('1');
+
+    const { transcriptReembedHandler } =
+      await import('../../services/brain-worker/src/handlers/transcript-reembed.js');
+    await withTenantTransaction(db.appPool, ctx, async (client) => {
+      await transcriptReembedHandler(client, {
+        id: crypto.randomUUID(),
+        organizationId: ORG,
+        spaceId: SPACE,
+        jobType: 'transcript.reembed',
+        payload: { evidence_id: evidenceId },
+        attempts: 1,
+        maxAttempts: 3,
+        traceId: null,
+      });
+    });
+
+    const after = await embedJobsFor(lines[0]!.id);
+    expect(after).toHaveLength(before.length + 1);
+    // The new job carries the corrected line and not the one nobody touched — re-embedding a
+    // whole transcript because one word changed is work nobody asked for.
+    expect(after.at(-1)!.payload.segments).toHaveLength(1);
+  });
+
+  it('a later model transcript will not overwrite a person', async () => {
+    const { evidenceId, lines } = await transcribedNote();
+    await correct(evidenceId, [{ id: lines[0]!.id, content: 'what was actually said' }]);
+
+    // The sequence that would arise from re-transcribing after an operator changes models.
+    await withTenantTransaction(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },
+      async (client) => {
+        await client.query(
+          `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                                required_capability)
+           VALUES ($1,$2,'transcribe',$3::jsonb,'internal','transcribe')`,
+          [ORG, SPACE, JSON.stringify({ evidence_id: evidenceId })],
+        );
+      },
+    );
+
+    const job = await leaseTranscribeJob(evidenceId);
+    const completed = await app.inject({
+      method: 'POST',
+      url: `/v1/workers/jobs/${job.id}/complete`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: {
+        model_id: 'faster-whisper/large-v3',
+        output: {
+          language: 'en',
+          language_confidence: 0.99,
+          duration_seconds: 4,
+          speaker_count: 0,
+          text: 'a better guess',
+          segments: [{ start: 0, end: 4, text: 'a better guess' }],
+        },
+      },
+    });
+
+    // Refused rather than applied. A person's reading of a recording outranks a model's
+    // (§3.4), and the rebuild-on-completion path would otherwise discard it silently.
+    expect(completed.json().accepted).toBe(false);
+    const after = (await readNote(evidenceId)).json();
+    expect(after.transcript[0].content).toBe('what was actually said');
+    expect(after.transcript).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fase 5's gate — spoken words reach a context pack
+// ---------------------------------------------------------------------------
+
+describe('§27 Fase 5 — a voice note becomes evidence in a context pack', () => {
+  it('carries a cited line from a recording into a compiled pack', async () => {
+    const { evidenceId, lines } = await transcribedNote([
+      { start: 0, end: 3, text: 'the client budget is fixed at fifty thousand' },
+    ]);
+
+    const mission = await app.inject({
+      method: 'POST',
+      url: '/v1/missions',
+      headers: { ...asUser(aliceToken), 'content-type': 'application/json' },
+      payload: {
+        client_command_id: crypto.randomUUID(),
+        space_id: SPACE,
+        title: 'Ship the pilot',
+        objective: 'Deliver the pilot within the agreed budget.',
+      },
+    });
+    const missionId = mission.json().mission_id as string;
+
+    /**
+     * The step that was missing: a line of a transcript becomes a claim citing it.
+     *
+     * A context pack is compiled from claims and the evidence they cite, so this is the only
+     * path by which something said out loud reaches an agent. Without it a recording is
+     * searchable and nothing more.
+     */
+    const proposed = await app.inject({
+      method: 'POST',
+      url: '/v1/claims/proposals',
+      headers: { ...asUser(aliceToken), 'content-type': 'application/json' },
+      payload: {
+        client_command_id: crypto.randomUUID(),
+        space_id: SPACE,
+        mission_id: missionId,
+        statement: 'The client budget is fixed at 50k.',
+        claim_type: 'constraint',
+        support: [
+          {
+            evidence_id: evidenceId,
+            segment_id: lines[0]!.id,
+            excerpt: lines[0]!.content,
+          },
+        ],
+      },
+    });
+    expect(proposed.statusCode).toBe(201);
+    expect(proposed.json().review_state).toBe('proposed');
+    expect(proposed.json().support_count).toBe(1);
+    const claimId = proposed.json().claim_id as string;
+
+    // §3.4 — a person accepts. The claim is nowhere near a context pack until this happens.
+    const accepted = await app.inject({
+      method: 'POST',
+      url: `/v1/claims/${claimId}/accept`,
+      headers: { ...asUser(aliceToken), 'content-type': 'application/json' },
+      payload: { client_command_id: crypto.randomUUID() },
+    });
+    expect(accepted.statusCode).toBe(200);
+
+    const pack = await app.inject({
+      method: 'POST',
+      url: '/v1/context/compile',
+      headers: { ...asUser(aliceToken), 'content-type': 'application/json' },
+      payload: {
+        mission_id: missionId,
+        space_ids: [SPACE],
+        consumer: { type: 'claude' },
+      },
+    });
+    expect(pack.statusCode).toBe(200);
+
+    const claims = pack.json().context.verified_claims as {
+      id: string;
+      statement: string;
+      citations: { evidence_id: string; segment_id: string | null }[];
+    }[];
+    const inPack = claims.find((claim) => claim.id === claimId);
+    expect(inPack).toBeDefined();
+    expect(inPack!.statement).toBe('The client budget is fixed at 50k.');
+    // The citation points at the seconds of audio the claim came from, not at the whole note.
+    expect(inPack!.citations).toContainEqual({
+      evidence_id: evidenceId,
+      segment_id: lines[0]!.id,
+    });
+  });
+});

@@ -235,3 +235,96 @@ test('asking for speaker labels is a deliberate choice, not a default', async ({
   // Diarization roughly doubles the work and most notes are one voice (ADR 0018).
   await expect(page.getByLabel(/more than one person/i)).not.toBeChecked();
 });
+
+/**
+ * Fixing what the machine heard, and turning a line into a claim (spec §3.9, §3.4, §11.3).
+ *
+ * These two are why a transcript is more than a readout: without the first, a misheard name
+ * poisons everything cited from it; without the second, a recording is searchable and never
+ * reaches a context pack, because packs are compiled from claims and the evidence they cite.
+ */
+async function bridgeCalls(page: Page) {
+  return page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __BRIDGE_CALLS__: {
+            command: string;
+            args: { method?: string; path?: string; body?: string };
+          }[];
+        }
+      ).__BRIDGE_CALLS__,
+  );
+}
+
+async function openPlatingNote(page: Page) {
+  await page.goto('/#/voice');
+  const note = page.locator('.note').filter({ hasText: 'Plating hypothesis' });
+  await note.getByRole('button', { name: /plating hypothesis/i }).click();
+  return note;
+}
+
+test('a corrected line says so, and what the model heard is still there', async ({ page }) => {
+  const note = await openPlatingNote(page);
+
+  const marked = note.locator('.transcript__mark');
+  await expect(marked).toHaveCount(1);
+  // The model's own words are carried to the client, not left on the server: a reader deciding
+  // whether to trust a transcript needs to see what a person changed.
+  await expect(marked).toHaveAttribute('title', /capacity drip/i);
+});
+
+test('correcting a transcript sends only the lines that changed', async ({ page }) => {
+  const note = await openPlatingNote(page);
+  await note.getByRole('button', { name: /correct the words/i }).click();
+
+  const fields = note.locator('.transcript__field');
+  await expect(fields).toHaveCount(2);
+  await fields.first().fill('The anode edge is where the plating begins.');
+
+  await expect(note.getByText('1 line changed.')).toBeVisible();
+  await note.getByRole('button', { name: /save corrections/i }).click();
+
+  const calls = await bridgeCalls(page);
+  const patch = calls.filter(
+    (call) => call.command === 'brain_request' && call.args.method === 'PATCH',
+  );
+  expect(patch).toHaveLength(1);
+
+  const body = JSON.parse(patch[0]!.args.body ?? '{}') as {
+    segments: { id: string; content: string }[];
+  };
+  // The untouched line is not in the request. Sending the whole transcript back would make
+  // every save look like an edit of every line in the journal.
+  expect(body.segments).toHaveLength(1);
+  expect(body.segments[0]?.id).toBe('seg-1');
+  expect(body.segments[0]?.content).toBe('The anode edge is where the plating begins.');
+});
+
+test('citing a line proposes a claim that points at the seconds it came from', async ({ page }) => {
+  const note = await openPlatingNote(page);
+
+  await note.getByRole('button', { name: 'Cite' }).first().click();
+  await note.getByRole('button', { name: /propose claim/i }).click();
+
+  await expect(note.getByText(/accept it in review/i)).toBeVisible();
+
+  const calls = await bridgeCalls(page);
+  const proposal = calls.find(
+    (call) => call.command === 'brain_request' && call.args.path === '/v1/claims/proposals',
+  );
+  expect(proposal).toBeDefined();
+
+  const body = JSON.parse(proposal!.args.body ?? '{}') as {
+    statement: string;
+    mission_id?: string;
+    support: { evidence_id: string; segment_id: string; excerpt: string }[];
+  };
+  // Both the recording and the line: one can be played back, the other is the span the claim
+  // was actually drawn from.
+  expect(body.support[0]?.evidence_id).toBe('ev-voice-1');
+  expect(body.support[0]?.segment_id).toBe('seg-1');
+  expect(body.support[0]?.excerpt).toBe('The anode edge is where the plating starts.');
+  // A mission, or the pack it would have joined does not exist.
+  expect(body.mission_id).toBeTruthy();
+});

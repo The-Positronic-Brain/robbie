@@ -1,0 +1,192 @@
+import type { TenantClient } from '@robbie/db';
+import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import { badRequest, forbidden, notFound } from '../../../platform/problem.js';
+
+/**
+ * transcript.correct — a person fixes what the machine heard (spec §3.9, §11.3, §18).
+ *
+ * Transcription mishears names, jargon, and anything said over a passing bus, and a transcript
+ * nobody can fix is one nobody can cite. This is the repair.
+ *
+ * Three properties hold it together:
+ *
+ *   - **The recording is untouched.** Audio is the evidence and is content-addressed; the
+ *     transcript is derived material (§3.9). Nothing here can alter what was said, only the
+ *     system's reading of it.
+ *   - **The machine's version survives.** `original_content` keeps the model's own output from
+ *     the first correction onward, so "what did the model actually produce, and who changed it"
+ *     stays answerable (§0.5) — and so a correction can be undone.
+ *   - **Segment ids do not move.** `claim_support.segment_id` cites a span of a recording, and
+ *     that span is the same span after a word in it is spelled correctly. Superseding the row
+ *     the way a claim correction does (§11.3) would break every citation into it in order to
+ *     record a typo.
+ */
+
+export interface CorrectTranscriptPayload {
+  evidenceId: string;
+  segments: { id: string; content?: string; speaker?: string | null }[];
+}
+
+export interface CorrectTranscriptResult {
+  evidenceId: string;
+  corrected: number;
+  reverted: number;
+}
+
+interface SegmentRow {
+  id: string;
+  content: string;
+  speaker: string | null;
+  original_content: string | null;
+  original_speaker: string | null;
+  edited_at: string | null;
+}
+
+export async function correctTranscriptHandler(
+  client: TenantClient,
+  input: CommandInput<CorrectTranscriptPayload>,
+): Promise<HandlerOutcome<CorrectTranscriptResult>> {
+  const { payload } = input;
+
+  /**
+   * People only. §3.4 — a model may propose, a person accepts — and a transcript correction is
+   * the person's side of exactly that arrangement. An agent that could silently rewrite a
+   * transcript could launder its own output into evidence a human already reviewed.
+   */
+  if (input.actor.type !== 'user') {
+    throw forbidden('Only a person can correct a transcript (spec §3.4).');
+  }
+
+  const ids = payload.segments.map((segment) => segment.id);
+  if (new Set(ids).size !== ids.length) {
+    throw badRequest('The same segment appears twice in one correction.');
+  }
+
+  const evidence = await client.query<{ id: string; ingest_state: string }>(
+    `SELECT id, ingest_state FROM evidence
+     WHERE id = $1 AND kind = 'audio' AND deleted_at IS NULL`,
+    [payload.evidenceId],
+  );
+  if (!evidence.rows[0]) throw notFound();
+
+  /**
+   * Every id must belong to this recording.
+   *
+   * The query is filtered by `evidence_id` as well as by id, and a short result is a 404 rather
+   * than a partial success. A caller who could correct one segment and be told the others were
+   * "not applied" would have a probe for whether a given segment id exists at all — §8.4 is
+   * explicit that a cross-tenant miss must be indistinguishable from an id that was never
+   * issued, and RLS makes both of them zero rows here.
+   */
+  const found = await client.query<SegmentRow>(
+    `SELECT id, content, speaker, original_content, original_speaker, edited_at
+       FROM document_segments
+      WHERE evidence_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL
+      FOR UPDATE`,
+    [payload.evidenceId, ids],
+  );
+  if (found.rows.length !== ids.length) throw notFound();
+
+  const current = new Map(found.rows.map((row) => [row.id, row]));
+  const changed: string[] = [];
+  let corrected = 0;
+  let reverted = 0;
+
+  for (const patch of payload.segments) {
+    const row = current.get(patch.id)!;
+    const nextContent = patch.content !== undefined ? patch.content.trim() : row.content;
+    const nextSpeaker = patch.speaker !== undefined ? normaliseSpeaker(patch.speaker) : row.speaker;
+
+    if (nextContent.length === 0) {
+      // Deleting a line would silently move every timestamp after it out of alignment with the
+      // audio. Removing what was said is a deletion of evidence (§19.5), not an edit.
+      throw badRequest('A transcript line cannot be emptied. Correct the words instead.');
+    }
+    if (nextContent === row.content && nextSpeaker === row.speaker) continue;
+
+    // What the model produced. Captured on the first correction and never overwritten after,
+    // so a second revision still compares against the machine rather than against a person.
+    const wasEdited = row.edited_at !== null;
+    const machineContent = wasEdited ? (row.original_content ?? row.content) : row.content;
+    const machineSpeaker = wasEdited ? row.original_speaker : row.speaker;
+
+    if (nextContent === machineContent && nextSpeaker === machineSpeaker) {
+      // Back to exactly what was transcribed: the line is the machine's again, and saying so
+      // is more honest than leaving it marked as corrected to its own original text.
+      await client.query(
+        `UPDATE document_segments
+            SET content = $2, speaker = $3, original_content = NULL, original_speaker = NULL,
+                edited_by = NULL, edited_at = NULL, embedded_at = NULL
+          WHERE id = $1`,
+        [row.id, machineContent, machineSpeaker],
+      );
+      reverted += 1;
+    } else {
+      await client.query(
+        `UPDATE document_segments
+            SET content = $2, speaker = $3, original_content = $4, original_speaker = $5,
+                edited_by = $6, edited_at = now(), embedded_at = NULL
+          WHERE id = $1`,
+        [row.id, nextContent, nextSpeaker, machineContent, machineSpeaker, input.actor.id],
+      );
+      corrected += 1;
+    }
+    changed.push(row.id);
+  }
+
+  if (changed.length > 0) {
+    /**
+     * The old vector described the old words. `search_vector` is a generated column and has
+     * already followed the text (migration 0004); embeddings have not, and one left in place
+     * would keep matching a sentence the transcript no longer contains.
+     */
+    await client.query('DELETE FROM segment_embeddings WHERE segment_id = ANY($1::uuid[])', [
+      changed,
+    ]);
+  }
+
+  return {
+    aggregateType: 'evidence',
+    aggregateId: payload.evidenceId,
+    events: [
+      {
+        type: 'transcript.corrected',
+        // Which lines changed and how many, never the words. Both versions are on the segment
+        // rows, and the journal's job here is to record that a person made a judgement about
+        // this recording — not to hold a second copy of a private conversation (§24).
+        payload: {
+          evidence_id: payload.evidenceId,
+          segment_ids: changed,
+          corrected,
+          reverted,
+        },
+      },
+    ],
+    // Re-embedding goes through the outbox rather than straight into `ai_jobs`, for the reason
+    // `capture.index` gives: `ai_jobs` is leased over HTTP by a process outside the trust
+    // boundary, and §15.2's routing and sensitivity rules apply in one place.
+    ...(changed.length > 0
+      ? { jobs: [{ type: 'transcript.reembed', payload: { evidence_id: payload.evidenceId } }] }
+      : {}),
+    audit: {
+      action: 'transcript.correct',
+      resourceType: 'evidence',
+      resourceId: payload.evidenceId,
+      detail: { corrected, reverted, segments: changed.length },
+    },
+    result: { evidenceId: payload.evidenceId, corrected, reverted },
+  };
+}
+
+/**
+ * An empty speaker label is no label.
+ *
+ * A form that submits `""` for a cleared field is the common case, and storing it would give
+ * the transcript a voice whose name is nothing — rendered as an anonymous chip that is neither
+ * a speaker nor an absence.
+ */
+function normaliseSpeaker(value: string | null): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}

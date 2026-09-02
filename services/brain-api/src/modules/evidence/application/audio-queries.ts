@@ -30,13 +30,18 @@ interface EvidenceRow {
   created_at: string;
   valid_from: string | null;
   sensitivity: string;
+  transcript_edited_at: string | null;
 }
 
 const SELECT_AUDIO = `
   SELECT e.id, e.space_id, e.title, e.media_type, e.ingest_state, e.ingest_error,
          e.metadata, e.created_at, e.valid_from, e.sensitivity,
          (SELECT v.byte_size FROM evidence_versions v
-           WHERE v.evidence_id = e.id AND v.version = e.current_version) AS byte_size
+           WHERE v.evidence_id = e.id AND v.version = e.current_version) AS byte_size,
+         -- Whether a person has been through this transcript, so a list can say so without
+         -- fetching every line. Answered by the partial index from migration 0019.
+         (SELECT max(s.edited_at) FROM document_segments s
+           WHERE s.evidence_id = e.id AND s.edited_at IS NOT NULL) AS transcript_edited_at
   FROM evidence e
   WHERE e.kind = 'audio' AND e.deleted_at IS NULL`;
 
@@ -85,8 +90,12 @@ export async function getAudioEvidence(
       start_ms: number | null;
       end_ms: number | null;
       speaker: string | null;
+      original_content: string | null;
+      original_speaker: string | null;
+      edited_at: string | null;
     }>(
-      `SELECT id, ordinal, content, start_ms, end_ms, speaker
+      `SELECT id, ordinal, content, start_ms, end_ms, speaker,
+              original_content, original_speaker, edited_at
        FROM document_segments
        WHERE evidence_id = $1 AND deleted_at IS NULL
        ORDER BY COALESCE(start_ms, 0), ordinal`,
@@ -141,6 +150,7 @@ function toAudioEvidence(row: EvidenceRow) {
     language: typeof meta.language === 'string' ? meta.language : null,
     speaker_count: numberOrNull(meta.speaker_count),
     transcript_confidence: numberOrNull(meta.transcript_confidence),
+    transcript_edited_at: row.transcript_edited_at,
     created_at: row.created_at,
     occurred_at: row.valid_from,
     sensitivity: row.sensitivity as AudioEvidenceDetail['sensitivity'],

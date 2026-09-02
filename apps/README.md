@@ -2,12 +2,12 @@
 
 Client interfaces.
 
-| Directory         | Spec | Status                                                                    |
-| ----------------- | ---- | ------------------------------------------------------------------------- |
-| `web/`            | §2.4 | Built. React + TypeScript, served by nginx                                |
-| `desktop/`        | §2.2 | Built. Tauri 2 + React, plus the local bridge                             |
-| `mobile-android/` | §2.3 | Voice capture and outbox. Kotlin + Compose; owns the Galaxy Watch app too |
-| `mobile-ios/`     | §2.3 | Voice capture and outbox. Swift + SwiftUI; owns the Apple Watch app too   |
+| Directory         | Spec | Status                                                                                                   |
+| ----------------- | ---- | -------------------------------------------------------------------------------------------------------- |
+| `web/`            | §2.4 | Built. React + TypeScript, served by nginx                                                               |
+| `desktop/`        | §2.2 | Built. Tauri 2 + React, plus the local bridge                                                            |
+| `mobile-android/` | §2.3 | Voice capture, outbox, transcript correction and citing. Kotlin + Compose; owns the Galaxy Watch app too |
+| `mobile-ios/`     | §2.3 | Voice capture and outbox. Swift + SwiftUI; owns the Apple Watch app too                                  |
 
 `web/` and `desktop/` share their views through [`@robbie/ui`](../packages/ui). The two mobile
 codebases share nothing with them and nothing with each other — see
