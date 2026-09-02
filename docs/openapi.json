@@ -6519,6 +6519,10 @@
                     "maxLength": 500,
                     "type": "string"
                   },
+                  "duration_ms": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
                   "sensitivity": {
                     "description": "Ceiling that a compute target must satisfy before it may see this object.",
                     "anyOf": [

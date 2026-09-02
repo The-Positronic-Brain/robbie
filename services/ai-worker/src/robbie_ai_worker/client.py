@@ -12,7 +12,7 @@ client exposes no method that would let a handler reach further.
 from __future__ import annotations
 
 import logging
-from typing import Self
+from typing import Any, Self
 
 import httpx
 
@@ -62,31 +62,49 @@ class BrainClient:
             raise RuntimeError("authenticate() must be called before any request")
         return {"Authorization": f"Bearer {self._token}"}
 
+    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        """One request, re-authenticating once if the token has expired.
+
+        A client-credentials token has a lifetime and this process outlives it. Without this,
+        the first request after expiry gets a 401 and every request after that gets the same
+        401 forever: the worker stays up, keeps logging, keeps polling, and silently stops doing
+        any work at all. Transcription simply never happens again and nothing says so.
+
+        Retried exactly once. A 401 that survives a fresh token is not an expiry — it is a
+        revoked or misconfigured credential (§7.5), and hammering the token endpoint would turn
+        an operator's mistake into a denial of service against their own server.
+        """
+        response = self._http.request(method, path, headers=self._headers(), **kwargs)
+        if response.status_code == 401:
+            self.authenticate()
+            response = self._http.request(method, path, headers=self._headers(), **kwargs)
+        return response
+
     # -- protocol ----------------------------------------------------------
 
     def register(self, registration: WorkerRegistration) -> str:
-        response = self._http.post(
+        response = self._send(
+            "POST",
             "/v1/workers/register",
             json=registration.model_dump(mode="json"),
-            headers=self._headers(),
         )
         response.raise_for_status()
         return str(response.json()["worker_id"])
 
     def heartbeat(self, worker_id: str) -> None:
         """Keeps leases alive. A worker that stops beating has its jobs reclaimed (§15.4)."""
-        response = self._http.post(
+        response = self._send(
+            "POST",
             "/v1/workers/heartbeat",
             json={"worker_id": worker_id},
-            headers=self._headers(),
         )
         response.raise_for_status()
 
     def lease(self, request: JobLeaseRequest) -> list[Job]:
-        response = self._http.post(
+        response = self._send(
+            "POST",
             "/v1/workers/jobs/lease",
             json=request.model_dump(mode="json"),
-            headers=self._headers(),
         )
         response.raise_for_status()
         # Validated on arrival: an unexpected shape is a protocol error, and finding out here
@@ -94,18 +112,18 @@ class BrainClient:
         return [Job.model_validate(item) for item in response.json().get("jobs", [])]
 
     def complete(self, job_id: str, result: JobResult) -> None:
-        response = self._http.post(
+        response = self._send(
+            "POST",
             f"/v1/workers/jobs/{job_id}/complete",
             json=result.model_dump(mode="json"),
-            headers=self._headers(),
         )
         response.raise_for_status()
 
     def fail(self, job_id: str, failure: JobFailure) -> None:
-        response = self._http.post(
+        response = self._send(
+            "POST",
             f"/v1/workers/jobs/{job_id}/fail",
             json=failure.model_dump(mode="json"),
-            headers=self._headers(),
         )
         response.raise_for_status()
 
@@ -130,8 +148,17 @@ class BrainClient:
             base.port,
         )
 
-        headers = self._headers() if same_origin else {}
-        response = httpx.get(resolved, headers=headers, timeout=120.0, follow_redirects=False)
+        def get() -> httpx.Response:
+            headers = self._headers() if same_origin else {}
+            return httpx.get(resolved, headers=headers, timeout=120.0, follow_redirects=False)
+
+        response = get()
+        # The same one-shot refresh the protocol calls get. A token that expires between leasing
+        # a job and downloading its audio would otherwise fail the job — and it is a long-running
+        # transcription that leaves the widest window for that to happen in.
+        if response.status_code == 401 and same_origin:
+            self.authenticate()
+            response = get()
         response.raise_for_status()
         return response.content
 

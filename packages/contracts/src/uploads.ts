@@ -28,6 +28,15 @@ export const CreateUploadBody = Type.Object({
    */
   content_hash: Type.Optional(Sha256),
   title: Type.Optional(Type.String({ maxLength: 500 })),
+  /**
+   * How long the recording is, as the recorder measured it.
+   *
+   * Optional, and worth sending: without it a note has no length until a transcript supplies
+   * one, so it reads "0:00" while it waits — and reads "0:00" forever if transcription is off
+   * or fails. Every client already measures this to stop its own timer; it was simply never
+   * carried. A transcript's own duration overwrites it later, being the more accurate of the two.
+   */
+  duration_ms: Type.Optional(Type.Integer({ minimum: 0 })),
   sensitivity: Type.Optional(Sensitivity),
   /** Attach the finished evidence to a mission (§9.5). */
   mission_id: Type.Optional(Uuid),

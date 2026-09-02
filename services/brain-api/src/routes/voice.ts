@@ -132,6 +132,7 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: VoiceDeps)
           byteSize: body.byte_size,
           ...(body.content_hash !== undefined ? { contentHash: body.content_hash } : {}),
           ...(body.title !== undefined ? { title: body.title } : {}),
+          ...(body.duration_ms !== undefined ? { durationMs: body.duration_ms } : {}),
           ...(body.sensitivity !== undefined ? { sensitivity: body.sensitivity } : {}),
           ...(body.mission_id !== undefined ? { missionId: body.mission_id } : {}),
           ...(body.language !== undefined ? { language: body.language } : {}),

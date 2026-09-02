@@ -151,6 +151,25 @@ completion path rebuilds segments by deleting and re-inserting them, so a re-tra
 after a model change would otherwise discard a person's work silently. A person's reading of a
 recording outranks a model's (§3.4).
 
+### A worker re-authenticates; a note knows its own length
+
+Two operational faults found by running the stack for an afternoon, both of which looked like
+transcription being broken:
+
+**The compute worker authenticated once, at startup.** Its client-credentials token has a
+lifetime and the process outlives it, so the first request after expiry got a 401 and so did
+every request after that — forever. The container stayed up, kept polling, kept logging, and did
+no work at all. `BrainClient._send` now re-authenticates once on a 401 and retries; a 401 that
+survives a fresh token is a revoked credential (§7.5) rather than an expiry, and retrying that in
+a loop would turn an operator's mistake into a denial of service against their own token
+endpoint.
+
+**A note had no length until a transcript gave it one.** `duration_ms` was absent from
+`CreateUploadBody`, so every client measured the recording to stop its own clock and then threw
+the number away — leaving notes reading "0:00" while they waited, and permanently on an
+installation with transcription switched off. It is now declared with the upload, and the
+transcript's own duration overwrites it on arrival, being the more accurate of the two.
+
 ## Consequences
 
 Easier: transcription runs on whatever hardware is present, with one code path and one

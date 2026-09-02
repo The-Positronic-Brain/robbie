@@ -309,6 +309,69 @@ describe('§18 — a completed upload becomes a voice note', () => {
     expect(content.rawPayload.equals(bytes)).toBe(true);
   });
 
+  it('carries the length the recorder measured, before any transcript', async () => {
+    const { bytes, hash } = distinctRecording();
+    const opened = await openUpload({
+      byte_size: bytes.length,
+      content_hash: hash,
+      title: 'nine seconds',
+      duration_ms: 9000,
+    });
+    const uploadId = opened.json().upload_id as string;
+    const done = await sendChunk(uploadId, 0, bytes);
+    const evidenceId = done.json().evidence_id as string;
+
+    const note = await app.inject({
+      method: 'GET',
+      url: `/v1/evidence/${evidenceId}/audio`,
+      headers: asUser(aliceToken),
+    });
+
+    // Without this the note reads 0:00 until a transcript gives it a length — and forever on an
+    // installation with transcription switched off. Every client already measures it to stop its
+    // own clock; the field simply did not exist on the wire.
+    expect(note.json().duration_ms).toBe(9000);
+    expect(note.json().ingest_state).toBe('stored');
+  });
+
+  it('lets a transcript correct the length the recorder guessed', async () => {
+    const { bytes, hash } = distinctRecording();
+    const opened = await openUpload({
+      byte_size: bytes.length,
+      content_hash: hash,
+      duration_ms: 9000,
+    });
+    const uploadId = opened.json().upload_id as string;
+    const evidenceId = (await sendChunk(uploadId, 0, bytes)).json().evidence_id as string;
+
+    await enqueueTranscribe(evidenceId);
+    const job = await leaseTranscribeJob(evidenceId);
+    await app.inject({
+      method: 'POST',
+      url: `/v1/workers/jobs/${job.id}/complete`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: {
+        model_id: 'test',
+        output: {
+          language: 'en',
+          language_confidence: 0.9,
+          duration_seconds: 4.2,
+          speaker_count: 0,
+          text: 'shorter than the phone thought',
+          segments: [{ start: 0, end: 4.2, text: 'shorter than the phone thought' }],
+        },
+      },
+    });
+
+    const note = await app.inject({
+      method: 'GET',
+      url: `/v1/evidence/${evidenceId}/audio`,
+      headers: asUser(aliceToken),
+    });
+    // The decoder read the file; the phone read a stopwatch. The decoder wins.
+    expect(note.json().duration_ms).toBe(4200);
+  });
+
   it('does not serve a recording to another tenant', async () => {
     const { evidenceId } = await captureNote();
     const bob = await app.inject({

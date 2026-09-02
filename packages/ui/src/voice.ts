@@ -230,6 +230,9 @@ export const sdkVoiceTransport: VoiceTransport = {
       ...(intent.missionId ? { mission_id: intent.missionId } : {}),
       ...(intent.diarize ? { diarize: true } : {}),
       ...(intent.language ? { language: intent.language } : {}),
+      // Already measured, to stop the on-screen clock. Sent so the note has a length before a
+      // transcript gives it one — and on an installation with transcription off, at all.
+      duration_ms: Math.round(audio.durationMs),
       occurred_at: new Date(Date.now() - audio.durationMs).toISOString(),
     });
 

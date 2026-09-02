@@ -131,6 +131,7 @@ public struct Uploader: Sendable {
             byteSize: note.byteSize,
             contentHash: note.contentHash,
             title: note.title,
+            durationMs: note.durationMs,
             diarize: note.diarize ? true : nil,
             occurredAt: Uploader.timestamp.string(from: note.recordedAt)
         ))

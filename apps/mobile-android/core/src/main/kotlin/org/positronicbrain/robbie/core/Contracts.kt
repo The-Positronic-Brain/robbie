@@ -50,6 +50,8 @@ data class CreateUploadBody(
     @SerialName("byte_size") val byteSize: Long,
     @SerialName("content_hash") val contentHash: String? = null,
     val title: String? = null,
+    /** As the recorder measured it, so a note has a length before it has a transcript. */
+    @SerialName("duration_ms") val durationMs: Long? = null,
     @SerialName("mission_id") val missionId: String? = null,
     val language: String? = null,
     val diarize: Boolean? = null,

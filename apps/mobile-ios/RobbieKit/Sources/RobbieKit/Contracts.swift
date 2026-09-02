@@ -88,6 +88,8 @@ public struct CreateUploadBody: Codable, Sendable, Equatable {
     public var byteSize: Int64
     public var contentHash: String?
     public var title: String?
+    /// As the recorder measured it, so a note has a length before it has a transcript.
+    public var durationMs: Int64?
     public var missionId: String?
     public var language: String?
     public var diarize: Bool?
@@ -101,6 +103,7 @@ public struct CreateUploadBody: Codable, Sendable, Equatable {
         case byteSize = "byte_size"
         case contentHash = "content_hash"
         case title
+        case durationMs = "duration_ms"
         case missionId = "mission_id"
         case language
         case diarize
@@ -114,6 +117,7 @@ public struct CreateUploadBody: Codable, Sendable, Equatable {
         byteSize: Int64,
         contentHash: String? = nil,
         title: String? = nil,
+        durationMs: Int64? = nil,
         missionId: String? = nil,
         language: String? = nil,
         diarize: Bool? = nil,
@@ -125,6 +129,7 @@ public struct CreateUploadBody: Codable, Sendable, Equatable {
         self.byteSize = byteSize
         self.contentHash = contentHash
         self.title = title
+        self.durationMs = durationMs
         self.missionId = missionId
         self.language = language
         self.diarize = diarize
