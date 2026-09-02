@@ -77,6 +77,33 @@ Pulling the list down asks the server again. That gesture is not decoration here
 arrives when a compute worker completes a job, which is not a change this app is subscribed to,
 so there is a real gap between a transcript existing and this screen knowing about it.
 
+## What the phone remembers
+
+Recording offline worked from the start; opening an old note did not, because that was a bare
+network call. Which meant the queue for corrections and citations was unreachable exactly when
+it mattered: a person on a train could record, but could not get to the screen those commands
+come from.
+
+So notes, their transcripts and the open missions are cached locally (§17.1 permits a
+"non-sensitive UI cache" and `recent_mission_summaries`; it forbids "la memoria completa"). The
+cache answers first and the server second — when both answer, the server wins; when only the
+cache does, the screen says so, which is §17.3's _"mostrar claramente que el contexto puede
+estar obsoleto"_.
+
+**Text only.** Recordings are never cached: the line §17.1 draws between a cache and an archive
+is the point, and a phone holding every recording it has seen is the archive.
+
+A correction is applied to the cached copy immediately, using the same rule the server applies —
+`applyCorrection` in `:core`, with the cases `voice-notes.test.ts` asserts against the real
+handler. That is server logic living on a client, which is the kind of duplication that drifts,
+and it is here because the alternative is worse: a line someone just fixed still reading the way
+the machine heard it, which is indistinguishable from the edit having been discarded. The
+server's answer replaces it on the next successful refresh, including when the command was
+refused.
+
+Signing out empties the cache. Queued work is deliberately kept — it belongs to whoever signs
+back in to the same server, and discarding it would delete something a person did.
+
 ## Correcting a transcript, and citing a line
 
 Open a note and every line carries its timestamp, its voice, and whether a person has been
@@ -130,10 +157,29 @@ configuration, or build it from the command line — the Gradle wrapper is commi
 A headless machine needs an SDK with `platforms/android-35` and `build-tools/34.0.0`, named in
 `local.properties` as `sdk.dir`. That file is per-machine and is not committed.
 
-`:core` is a library module with no UI, which is what makes its 44 tests runnable with no
+### Checking a Room migration before someone's phone does
+
+The database holds unsent recordings and unsent decisions, so its migrations are hand-written
+rather than destructive — and a hand-written `CREATE TABLE` that does not match what Room
+expects crashes on upgrade. A fresh install never runs the migration at all, so building and
+running the app proves nothing about it.
+
+Room will tell you what it expects. Temporarily set `exportSchema = true` on `OutboxDatabase`
+and add to `core/build.gradle.kts`:
+
+```kotlin
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+```
+
+Compile, then compare the `createSql` of each entity in `schemas/…/<version>.json` against the
+DDL in the migration, ignoring whitespace. Revert both changes afterwards. Every migration in
+this file has been checked that way.
+
+`:core` is a library module with no UI, which is what makes its 51 tests runnable with no
 device and no emulator. They cover where an interrupted upload resumes from, what happens to a
 queued decision when the server refuses one of a batch or answers for none of them, which lines
-a transcript correction actually sends, and what appears in a request body.
+a transcript correction actually sends, what a correction does to the cached copy, and what
+appears in a request body.
 
 That last group is not paranoia. `kind` once had a Kotlin default, this client encodes with
 `encodeDefaults = false`, and a property equal to its default is dropped before it leaves the

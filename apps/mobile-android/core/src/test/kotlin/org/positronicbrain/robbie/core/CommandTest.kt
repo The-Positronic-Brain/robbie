@@ -452,3 +452,118 @@ class CommandSenderTest {
         assertEquals(queued.clientCommandId, envelope.clientCommandId)
     }
 }
+
+/**
+ * Applying a correction to the cached copy (§17.1, §3.9).
+ *
+ * This is server logic living on a client, which is the kind of duplication that drifts. It
+ * exists because the alternative is worse: without it, a line someone just fixed still reads the
+ * way the machine heard it until the phone finds signal, which looks exactly like the edit
+ * having been thrown away.
+ *
+ * The cases below are the ones `tests/integration/voice-notes.test.ts` asserts against the real
+ * handler. Keeping them in step is the whole job.
+ */
+class CachedCorrectionTest {
+
+    private fun line(
+        id: String,
+        content: String,
+        speaker: String? = null,
+        original: String? = null,
+        originalSpeaker: String? = null,
+        editedAt: String? = null,
+    ) = TranscriptSegment(
+        id = id,
+        ordinal = 0,
+        content = content,
+        speaker = speaker,
+        originalContent = original,
+        originalSpeaker = originalSpeaker,
+        editedAt = editedAt,
+    )
+
+    @Test
+    fun `changes the words and keeps what the model produced`() {
+        val after = applyCorrection(
+            listOf(line("seg-1", "rob easy will need the column")),
+            listOf(TranscriptPatch(id = "seg-1", content = "Robbie will need the column")),
+        )
+
+        assertEquals("Robbie will need the column", after[0].content)
+        assertEquals("rob easy will need the column", after[0].originalContent)
+        assertTrue(after[0].corrected)
+    }
+
+    @Test
+    fun `leaves the lines it was not given alone`() {
+        val before = listOf(line("seg-1", "one"), line("seg-2", "two"))
+        val after = applyCorrection(before, listOf(TranscriptPatch(id = "seg-2", content = "TWO")))
+
+        assertEquals(before[0], after[0])
+        assertEquals("TWO", after[1].content)
+    }
+
+    @Test
+    fun `a second revision still compares against the model`() {
+        var lines = applyCorrection(
+            listOf(line("seg-1", "as heard")),
+            listOf(TranscriptPatch(id = "seg-1", content = "first attempt")),
+        )
+        lines = applyCorrection(
+            lines,
+            listOf(TranscriptPatch(id = "seg-1", content = "second attempt")),
+        )
+
+        assertEquals("second attempt", lines[0].content)
+        // Not "first attempt". The machine's reading is captured once and never overwritten.
+        assertEquals("as heard", lines[0].originalContent)
+    }
+
+    @Test
+    fun `putting the model words back clears the mark`() {
+        var lines = applyCorrection(
+            listOf(line("seg-1", "as heard")),
+            listOf(TranscriptPatch(id = "seg-1", content = "a wrong guess")),
+        )
+        lines = applyCorrection(lines, listOf(TranscriptPatch(id = "seg-1", content = "as heard")))
+
+        assertEquals("as heard", lines[0].content)
+        // The line is the machine's again, and saying otherwise would leave a mark that means
+        // nothing — the same thing the server does.
+        assertNull(lines[0].editedAt)
+        assertNull(lines[0].originalContent)
+    }
+
+    @Test
+    fun `reassigning a voice keeps the words`() {
+        val after = applyCorrection(
+            listOf(line("seg-1", "i disagree", speaker = "speaker_1")),
+            listOf(TranscriptPatch(id = "seg-1", speaker = "speaker_2")),
+        )
+
+        assertEquals("speaker_2", after[0].speaker)
+        assertEquals("speaker_1", after[0].originalSpeaker)
+        assertEquals("i disagree", after[0].content)
+    }
+
+    @Test
+    fun `an empty label clears the voice`() {
+        val after = applyCorrection(
+            listOf(line("seg-1", "said", speaker = "speaker_1")),
+            listOf(TranscriptPatch(id = "seg-1", content = "said", speaker = "")),
+        )
+        assertNull(after[0].speaker)
+    }
+
+    @Test
+    fun `a patch that changes nothing changes nothing`() {
+        val before = listOf(line("seg-1", "as heard", speaker = "speaker_1"))
+        val after = applyCorrection(
+            before,
+            listOf(TranscriptPatch(id = "seg-1", content = "as heard", speaker = "speaker_1")),
+        )
+        // No mark, because nothing was corrected.
+        assertEquals(before, after)
+    }
+}

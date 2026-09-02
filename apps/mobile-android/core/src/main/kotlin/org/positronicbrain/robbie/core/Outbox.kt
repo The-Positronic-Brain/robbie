@@ -110,13 +110,20 @@ interface OutboxDao {
 }
 
 @Database(
-    entities = [OutboxNote::class, PendingCommand::class],
-    version = 2,
+    entities = [
+        OutboxNote::class,
+        PendingCommand::class,
+        CachedNote::class,
+        CachedTranscript::class,
+        CachedMission::class,
+    ],
+    version = 3,
     exportSchema = false,
 )
 abstract class OutboxDatabase : RoomDatabase() {
     abstract fun outbox(): OutboxDao
     abstract fun commands(): CommandDao
+    abstract fun cache(): CacheDao
 
     companion object {
         /**
@@ -143,6 +150,49 @@ abstract class OutboxDatabase : RoomDatabase() {
                       `lastError` TEXT,
                       `refusedReason` TEXT,
                       PRIMARY KEY(`clientCommandId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        /**
+         * Adds the read cache (§17.1), so a note can be opened with no signal.
+         *
+         * Additive like the last one, and for the same reason: everything already in this file
+         * is work a person did that has not reached the server yet.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_notes` (
+                      `id` TEXT NOT NULL,
+                      `spaceId` TEXT NOT NULL,
+                      `json` TEXT NOT NULL,
+                      `occurredAtEpochMs` INTEGER NOT NULL,
+                      `cachedAtEpochMs` INTEGER NOT NULL,
+                      PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_transcripts` (
+                      `evidenceId` TEXT NOT NULL,
+                      `json` TEXT NOT NULL,
+                      `cachedAtEpochMs` INTEGER NOT NULL,
+                      PRIMARY KEY(`evidenceId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_missions` (
+                      `id` TEXT NOT NULL,
+                      `title` TEXT NOT NULL,
+                      `state` TEXT NOT NULL,
+                      PRIMARY KEY(`id`)
                     )
                     """.trimIndent(),
                 )

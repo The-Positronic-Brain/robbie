@@ -178,6 +178,18 @@ fun NotesScreen(
                 )
             }
 
+            // §17.3 — "mostrar claramente que el contexto puede estar obsoleto". A list that is
+            // out of date and does not say so is worse than an empty one, because it looks
+            // current.
+            if (state.fromCache && state.notes.isNotEmpty()) {
+                Text(
+                    "Showing what this phone remembers. Pull down when you have a connection.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+
             /**
              * Pull down to ask the server what it has.
              *

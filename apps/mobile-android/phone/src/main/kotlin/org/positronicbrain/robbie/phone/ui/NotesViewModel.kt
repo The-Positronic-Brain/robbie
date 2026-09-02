@@ -47,6 +47,13 @@ data class NotesState(
     /** Set after a line is cited, so the screen can say where the claim went. */
     val lastProposal: String? = null,
     val savingTranscript: Boolean = false,
+    /**
+     * The screen is showing what the phone remembered, not what the server currently holds.
+     *
+     * §17.3 — "mostrar claramente que el contexto puede estar obsoleto". A stale list that does
+     * not say it is stale is worse than an empty one.
+     */
+    val fromCache: Boolean = false,
 )
 
 /**
@@ -73,7 +80,27 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
                 _state.value = _state.value.copy(queuedCommands = pending)
             }
         }
+        // What this phone already knows, before any network call — §17.1. A cold start with no
+        // signal used to show an empty list, which is indistinguishable from having no notes.
+        viewModelScope.launch { showCached() }
         refresh()
+    }
+
+    /** Fill the screen from the local cache. Returns false when there is nothing remembered. */
+    private suspend fun showCached(): Boolean {
+        val notes = app.cache.notes()
+        val missions = app.cache.missions()
+        if (notes.isEmpty() && missions.isEmpty()) return false
+        _state.value = _state.value.copy(
+            notes = if (notes.isEmpty()) _state.value.notes else notes,
+            missions = if (missions.isEmpty()) _state.value.missions else missions,
+            // Where a new recording goes when `/v1/me` cannot be reached. Taken from the last
+            // note this phone saw, so recording works on a cold start with no signal — which is
+            // the situation the whole outbox exists for.
+            spaceId = _state.value.spaceId ?: notes.firstOrNull()?.spaceId,
+            fromCache = true,
+        )
+        return true
     }
 
     fun signIn(baseUrl: String, token: String, organizationId: String) {
@@ -103,6 +130,10 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
 
     fun signOut() {
         app.credentials.clear()
+        // Nothing of the previous person is left readable on this device (§19.5). Queued work is
+        // deliberately kept: it belongs to whoever signs back in to the same server, and
+        // discarding it here would delete something they did.
+        viewModelScope.launch { app.cache.clear() }
         _state.value = NotesState(signedIn = false, queued = _state.value.queued)
     }
 
@@ -129,14 +160,21 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
                 val missions = runCatching { client.listMissions(spaces).items }.getOrDefault(
                     _state.value.missions,
                 )
+                // §17.1 — remembered so the next launch, or the next tunnel, has something to
+                // show and something to correct.
+                app.cache.putNotes(spaces, listed.items)
+                app.cache.putMissions(missions)
+
                 _state.value = _state.value.copy(
                     signedIn = true,
                     spaceId = _state.value.spaceId ?: spaces.first(),
                     notes = listed.items,
                     missions = missions,
+                    fromCache = false,
                     error = null,
                 )
             } catch (error: Exception) {
+                showCached()
                 // Offline is the normal case, not an error worth shouting about: the queue is
                 // still visible and still growing.
                 _state.value = _state.value.copy(
@@ -152,15 +190,61 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
         }
     }
 
+    /**
+     * Open one note.
+     *
+     * The cache answers first and the server second, rather than the other way round. This used
+     * to be a bare network call, which meant that with no signal a note could not be opened at
+     * all — and the whole point of queueing corrections and citations is that a person can make
+     * them from exactly that screen, on exactly that train.
+     *
+     * When both answer, the server wins. When only the cache does, the screen says so.
+     */
     fun open(evidenceId: String) {
-        val client = app.client() ?: return
         viewModelScope.launch {
-            _state.value = _state.value.copy(open = null)
+            val note = _state.value.notes.firstOrNull { it.id == evidenceId }
+            val cached = app.cache.transcript(evidenceId)
+            if (cached != null && note != null) {
+                _state.value = _state.value.copy(open = detailOf(note, cached), error = null)
+            } else {
+                _state.value = _state.value.copy(open = null)
+            }
+
+            val client = app.client() ?: return@launch
             runCatching { client.voiceNote(evidenceId) }
-                .onSuccess { _state.value = _state.value.copy(open = it) }
-                .onFailure { _state.value = _state.value.copy(error = it.message) }
+                .onSuccess {
+                    app.cache.putTranscript(it)
+                    _state.value = _state.value.copy(open = it, error = null)
+                }
+                .onFailure {
+                    // Offline with nothing remembered is the only case worth reporting: a note
+                    // this phone has opened before is on the screen already.
+                    if (cached == null) {
+                        _state.value = _state.value.copy(
+                            error = "This note has not been opened on this phone before, " +
+                                "so there is nothing to show without a connection.",
+                        )
+                    }
+                }
         }
     }
+
+    /** A list row plus a remembered transcript, in the shape the detail screen expects. */
+    private fun detailOf(note: AudioEvidence, transcript: List<TranscriptSegment>) =
+        AudioEvidenceDetail(
+            id = note.id,
+            spaceId = note.spaceId,
+            title = note.title,
+            ingestState = note.ingestState,
+            ingestError = note.ingestError,
+            durationMs = note.durationMs,
+            language = note.language,
+            speakerCount = note.speakerCount,
+            transcriptConfidence = note.transcriptConfidence,
+            transcriptEditedAt = note.transcriptEditedAt,
+            createdAt = note.createdAt,
+            transcript = transcript,
+        )
 
     fun closeDetail() {
         _state.value = _state.value.copy(open = null, lastProposal = null)
@@ -193,14 +277,22 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
             commands.insert(
                 transcriptCorrectionCommand(detail.spaceId, evidenceId, patches),
             )
+            // Show the person their own edit immediately. Without this a line they just fixed
+            // still reads the way the machine heard it until the phone finds signal, which is
+            // indistinguishable from the edit having been thrown away.
+            app.cache.applyCorrectionLocally(evidenceId, patches)
 
             val result = app.commands.drain()
-            // Re-read rather than patch locally: the server decides which lines count as
-            // corrected and which went back to the model's own words, and guessing here would
-            // put a wrong mark next to a line the person just fixed.
+
+            // The server decides which lines count as corrected and which went back to the
+            // model's own words, so its answer replaces the local one as soon as there is one.
             val fresh = runCatching { app.client()?.voiceNote(evidenceId) }.getOrNull()
+            fresh?.let { app.cache.putTranscript(it) }
+            val shown = fresh
+                ?: app.cache.transcript(evidenceId)?.let { detail.copy(transcript = it) }
+
             _state.value = _state.value.copy(
-                open = fresh ?: _state.value.open,
+                open = shown ?: _state.value.open,
                 savingTranscript = false,
                 lastProposal = if (result.deferred > 0) {
                     "Saved on this phone. It will reach the brain when there is signal."
