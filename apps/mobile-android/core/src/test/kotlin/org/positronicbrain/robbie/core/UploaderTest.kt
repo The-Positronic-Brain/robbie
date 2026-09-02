@@ -74,7 +74,11 @@ class UploaderTest {
 
             Uploader(dao) { server }.drain()
 
-            assertEquals(20_000, server.firstOffset)
+            // `20_000L`, not `20_000`. `firstOffset` is a `Long?`, so JUnit resolves to
+            // assertEquals(Object, Object) and an Integer never equals a Long — this assertion
+            // failed on every run until the literal was widened, while the behaviour it guards
+            // was correct all along.
+            assertEquals(20_000L, server.firstOffset)
             assertEquals(40_000, server.received)
         }
 

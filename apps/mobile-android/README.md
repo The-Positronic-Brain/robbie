@@ -90,29 +90,32 @@ someone is most likely to press it.
 ## Building it
 
 Open `apps/mobile-android` in Android Studio (Ladybug or newer) and run the `phone`
-configuration.
-
-**There is no `gradlew` in this directory.** The wrapper's JAR is a binary and is not committed
-here; Android Studio will offer to use its own Gradle distribution on first open, or you can
-generate the wrapper yourself:
+configuration, or build it from the command line — the Gradle wrapper is committed:
 
 ```bash
-gradle wrapper --gradle-version 8.11.1
-```
-
-Unit tests need no device and cover the parts worth covering — where an interrupted upload
-resumes from, what happens when the server refuses, and what actually appears in a request
-body:
-
-```bash
+./gradlew :phone:assembleDebug
 ./gradlew :core:testDebugUnitTest
 ```
 
-That last one is not paranoia. `kind` once had a Kotlin default, this client encodes with
+A headless machine needs an SDK with `platforms/android-35` and `build-tools/34.0.0`, named in
+`local.properties` as `sdk.dir`. That file is per-machine and is not committed.
+
+`:core` is a library module with no UI, which is what makes its 24 tests runnable with no
+device and no emulator. They cover where an interrupted upload resumes from, what happens when
+the server refuses, which lines a transcript correction actually sends, and what appears in a
+request body.
+
+That last group is not paranoia. `kind` once had a Kotlin default, this client encodes with
 `encodeDefaults = false`, and a property equal to its default is dropped before it leaves the
 phone — so every upload declaration went out without a field the server requires. The Kotlin
-looked right and the app compiled. `ContractsTest` now asserts that each required field is
-present _in the JSON_, which is not the same claim as "the object has it set".
+looked right and the app compiled. `ContractsTest` asserts that each required field is present
+_in the JSON_, which is not the same claim as "the object has it set".
+
+The same lesson applies to the assertions themselves. `firstOffset` is a `Long?`, so
+`assertEquals(20_000, …)` resolves to JUnit's `(Object, Object)` overload and compares an
+`Integer` to a `Long` — which is never equal. The test guarding server-authoritative resume,
+the single most important property of the outbox, failed on every run for that reason while the
+behaviour it guards was correct. Widen the literal: `20_000L`.
 
 ### Connecting to your server
 
