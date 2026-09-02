@@ -130,6 +130,16 @@ export const TranscribeJobOutput = Type.Object({
   language_confidence: Type.Union([Type.Number(), Type.Null()]),
   duration_seconds: Type.Union([Type.Number(), Type.Null()]),
   speaker_count: Type.Integer({ minimum: 0 }),
+  /**
+   * Set when the job asked for speaker labels and the worker had no diarizer (ADR 0018).
+   *
+   * The transcript is still here. Diarization is an enhancement — off by default, because it
+   * roughly doubles the work — and refusing to return the words because the enhancement was
+   * unavailable loses the primary artefact to protect a secondary one. So the words come back
+   * unlabelled, and this says so, because quietly dropping something a person asked for is the
+   * other way to get it wrong.
+   */
+  diarization_unavailable: Type.Optional(Type.Boolean()),
   text: Type.String(),
   segments: Type.Array(
     Type.Object({

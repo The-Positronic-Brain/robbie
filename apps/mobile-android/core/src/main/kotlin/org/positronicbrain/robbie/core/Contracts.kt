@@ -112,6 +112,8 @@ data class AudioEvidence(
     @SerialName("transcript_confidence") val transcriptConfidence: Double? = null,
     /** When a person last corrected this transcript, if anyone has. */
     @SerialName("transcript_edited_at") val transcriptEditedAt: String? = null,
+    /** Speaker labels were asked for and the worker had no diarizer (ADR 0018). */
+    @SerialName("diarization_unavailable") val diarizationUnavailable: Boolean = false,
     @SerialName("created_at") val createdAt: String,
     @SerialName("occurred_at") val occurredAt: String? = null,
     val sensitivity: String = "internal",
@@ -135,6 +137,7 @@ data class AudioEvidenceDetail(
     @SerialName("speaker_count") val speakerCount: Int? = null,
     @SerialName("transcript_confidence") val transcriptConfidence: Double? = null,
     @SerialName("transcript_edited_at") val transcriptEditedAt: String? = null,
+    @SerialName("diarization_unavailable") val diarizationUnavailable: Boolean = false,
     @SerialName("created_at") val createdAt: String,
     val transcript: List<TranscriptSegment> = emptyList(),
 )

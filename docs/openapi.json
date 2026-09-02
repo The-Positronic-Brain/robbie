@@ -3340,6 +3340,7 @@
                           "speaker_count",
                           "transcript_confidence",
                           "transcript_edited_at",
+                          "diarization_unavailable",
                           "created_at",
                           "occurred_at",
                           "sensitivity"
@@ -3491,6 +3492,9 @@
                               }
                             ]
                           },
+                          "diarization_unavailable": {
+                            "type": "boolean"
+                          },
                           "created_at": {
                             "format": "date-time",
                             "description": "ISO-8601 instant in UTC.",
@@ -3621,6 +3625,7 @@
                     "speaker_count",
                     "transcript_confidence",
                     "transcript_edited_at",
+                    "diarization_unavailable",
                     "created_at",
                     "occurred_at",
                     "sensitivity",
@@ -3772,6 +3777,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "diarization_unavailable": {
+                      "type": "boolean"
                     },
                     "created_at": {
                       "format": "date-time",

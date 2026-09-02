@@ -132,12 +132,24 @@ def handle_transcribe(job: Job, client: BrainClient) -> JobResult:
 
     payload = job.payload
     diarize = bool(payload.get("diarize", False))
-    if diarize and _diarizer is None:
-        # Permanent for this worker, and precise about why: the server can route the retry to
-        # one that has a diarizer, or accept a transcript without speakers.
-        raise PermanentJobError(
-            "diarization_unavailable",
-            "job requested diarization but ROBBIE_DIARIZATION_PROVIDER is not configured",
+    # Asked for speaker labels, and this worker has no diarizer.
+    #
+    # This used to be a permanent failure, on the theory that the server would route the retry
+    # to a worker that had one — but there is no second worker, and nothing implemented that
+    # routing. What actually happened is that ticking "more than one person" destroyed the
+    # transcript: the note came back `failed` with no words at all, because an optional
+    # enhancement was unconfigured.
+    #
+    # The job's `required_capability` is `transcribe`, and this worker announced `transcribe`
+    # (§15.2). It can do what it was asked to do. So it does it, without labels, and says so —
+    # the words are the artefact worth protecting, and the absence is reported rather than
+    # quietly passed off as a one-voice recording.
+    diarization_unavailable = diarize and _diarizer is None
+    if diarization_unavailable:
+        logger.warning(
+            "job %s asked for speaker labels; ROBBIE_DIARIZATION_PROVIDER is not configured, "
+            "so the transcript is returned without them",
+            job.id,
         )
 
     with tempfile.TemporaryDirectory(prefix="robbie-audio-") as scratch:
@@ -180,6 +192,9 @@ def handle_transcribe(job: Job, client: BrainClient) -> JobResult:
             "speaker_count": transcript.speaker_count,
             "text": transcript.text,
             "segments": segments,
+            # Only when it is true. An absent field is the normal case, and a `false` on every
+            # undiarized note would say something about diarization that was never asked.
+            **({"diarization_unavailable": True} if diarization_unavailable else {}),
         },
         model_id=model_id,
         confidence=_overall_confidence(transcript),

@@ -164,6 +164,18 @@ survives a fresh token is a revoked credential (§7.5) rather than an expiry, an
 a loop would turn an operator's mistake into a denial of service against their own token
 endpoint.
 
+**Asking for speaker labels destroyed the transcript.** A job with `diarize` on a worker with no
+diarizer raised a permanent failure, on the theory that the server would route the retry to one
+that had a diarizer, or accept a transcript without speakers. Neither was implemented, and there
+is no second worker — so ticking "more than one person" produced a note marked `failed` with no
+words at all. The primary artefact was destroyed to protect a secondary one.
+
+The job's `required_capability` is `transcribe`, and the worker announced `transcribe` (§15.2):
+it can do what it was asked to do. It now does it, returns the words unlabelled, and sets
+`diarization_unavailable` on the result — which the server records on the note, and both
+interfaces show, because quietly passing a conversation off as a one-voice recording is the
+other way to get this wrong.
+
 **A note had no length until a transcript gave it one.** `duration_ms` was absent from
 `CreateUploadBody`, so every client measured the recording to stop its own clock and then threw
 the number away — leaving notes reading "0:00" while they waited, and permanently on an

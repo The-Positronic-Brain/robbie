@@ -441,6 +441,11 @@ private fun NoteRow(note: AudioEvidence, onClick: () -> Unit) {
                 if (note.transcriptEditedAt != null) {
                     AssistChip(onClick = onClick, label = { Text("Corrected") })
                 }
+                // Recorded as a conversation, transcribed as one voice. Saying so beats letting
+                // someone conclude the speaker labels are broken.
+                if (note.diarizationUnavailable) {
+                    AssistChip(onClick = onClick, label = { Text("No voices") })
+                }
             }
             note.ingestError?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -559,6 +564,15 @@ private fun TranscriptScreen(
                         modifier = Modifier.padding(16.dp),
                     )
                     return@Column
+                }
+
+                if (detail.diarizationUnavailable) {
+                    Text(
+                        "Speaker labels were asked for and could not be produced: this server " +
+                            "has no diarizer configured. The words are all here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                 }
 
                 if (editing) {

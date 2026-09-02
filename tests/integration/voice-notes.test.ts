@@ -600,6 +600,44 @@ describe('§15.2 — the worker sees only the job it leased', () => {
     expect(detail.json().transcript_confidence).toBeCloseTo(0.77);
   });
 
+  it('returns the words when speaker labels were asked for and cannot be produced', async () => {
+    /**
+     * The failure this replaces destroyed the transcript. Ticking "more than one person" on an
+     * installation with no diarizer marked the note `failed` with no words at all — the primary
+     * artefact lost to protect a secondary one.
+     */
+    const { evidenceId } = await captureNote({ diarize: true });
+    await enqueueTranscribe(evidenceId);
+    const job = await leaseTranscribeJob(evidenceId);
+
+    const completed = await app.inject({
+      method: 'POST',
+      url: `/v1/workers/jobs/${job.id}/complete`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: {
+        model_id: 'faster-whisper/small',
+        output: {
+          language: 'es',
+          language_confidence: 0.9,
+          duration_seconds: 3,
+          speaker_count: 0,
+          diarization_unavailable: true,
+          text: 'todo esto se escuchó',
+          segments: [{ start: 0, end: 3, text: 'todo esto se escuchó' }],
+        },
+      },
+    });
+    expect(completed.json().accepted).toBe(true);
+
+    const note = (await readNote(evidenceId)).json();
+    expect(note.ingest_state).not.toBe('failed');
+    expect(note.transcript).toHaveLength(1);
+    expect(note.transcript[0].speaker).toBeNull();
+    // Said on the note, not only in the job log: someone reading a conversation that came back
+    // as one voice is owed the reason months later.
+    expect(note.diarization_unavailable).toBe(true);
+  });
+
   it('a transcript that will never arrive stops the note saying it is in progress', async () => {
     const { evidenceId } = await captureNote({ diarize: true });
     await enqueueTranscribe(evidenceId);

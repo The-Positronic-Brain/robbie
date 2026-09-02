@@ -117,6 +117,14 @@ export const AudioEvidence = Type.Object({
   transcript_confidence: Type.Union([Type.Number(), Type.Null()]),
   /** When a person last corrected this transcript, if anyone has. */
   transcript_edited_at: Type.Union([Timestamp, Type.Null()]),
+  /**
+   * Speaker labels were asked for and could not be produced (ADR 0018).
+   *
+   * The transcript is present and complete; only the voices are missing. Said explicitly so an
+   * interface can explain why a note recorded as a conversation reads as one voice, instead of
+   * leaving someone to conclude diarization is broken.
+   */
+  diarization_unavailable: Type.Boolean(),
   created_at: Timestamp,
   occurred_at: Type.Union([Timestamp, Type.Null()]),
   sensitivity: Sensitivity,

@@ -377,6 +377,14 @@ function Note({
         {note.speaker_count && note.speaker_count > 1 ? (
           <span className="chip chip--quiet">{note.speaker_count} voices</span>
         ) : null}
+        {note.diarization_unavailable ? (
+          <span
+            className="chip chip--attention"
+            title="This note was recorded as a conversation, but the compute worker has no diarizer configured. The words are all here; only the voices are missing."
+          >
+            No voices
+          </span>
+        ) : null}
         {note.transcript_edited_at ? (
           <span className="chip chip--quiet" title="Someone has corrected this transcript">
             Corrected
@@ -405,6 +413,13 @@ function Note({
 
           <ErrorNote error={error} />
           {note.ingest_error ? <p className="error">{note.ingest_error}</p> : null}
+          {note.diarization_unavailable ? (
+            <p className="muted measure">
+              Speaker labels were asked for and could not be produced — this installation has no
+              diarizer configured (<code className="mono">ROBBIE_DIARIZATION_PROVIDER</code>). The
+              transcript below is complete; only the voices are missing.
+            </p>
+          ) : null}
 
           {detail === null ? (
             <Loading rows={2} />

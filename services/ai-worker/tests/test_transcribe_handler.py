@@ -111,16 +111,40 @@ def test_missing_audio_is_permanent(monkeypatch: pytest.MonkeyPatch) -> None:
     assert caught.value.error_code == "missing_input"
 
 
-def test_requesting_diarization_without_a_diarizer_is_permanent_and_says_so(
-    monkeypatch: pytest.MonkeyPatch,
+def test_requesting_diarization_without_a_diarizer_still_returns_the_words(
+    monkeypatch: pytest.MonkeyPatch, seen_paths: list[Path]
 ) -> None:
-    # Permanent for *this* worker, and named precisely, so the server can route the retry to
-    # one that has a diarizer instead of burning the budget here.
+    """Ticking "more than one person" must not cost someone their transcript.
+
+    This was a `PermanentJobError`, on the theory that the server would route the retry to a
+    worker that had a diarizer. There is no second worker and nothing implemented that routing,
+    so what actually happened on a real installation was that the note came back `failed` with
+    no words at all — the primary artefact destroyed to protect a secondary one.
+
+    The job's `required_capability` is `transcribe`, and this worker announced `transcribe`
+    (§15.2). It can do what it was asked to do, so it does it.
+    """
     monkeypatch.setattr(main, "_transcriber", StubTranscriptionProvider())
     monkeypatch.setattr(main, "_diarizer", None)
-    with pytest.raises(main.PermanentJobError) as caught:
-        main.handle_transcribe(job(diarize=True), FakeClient())
-    assert caught.value.error_code == "diarization_unavailable"
+
+    result = main.handle_transcribe(job(diarize=True), FakeClient())
+
+    assert result.output["text"]
+    assert all("speaker" not in segment for segment in result.output["segments"])
+    # Reported rather than quietly passed off as a one-voice recording.
+    assert result.output["diarization_unavailable"] is True
+
+
+def test_says_nothing_about_diarization_when_none_was_asked_for(
+    monkeypatch: pytest.MonkeyPatch, seen_paths: list[Path]
+) -> None:
+    monkeypatch.setattr(main, "_transcriber", StubTranscriptionProvider())
+    monkeypatch.setattr(main, "_diarizer", None)
+
+    result = main.handle_transcribe(job(), FakeClient())
+
+    # A `false` on every undiarized note would answer a question nobody asked.
+    assert "diarization_unavailable" not in result.output
 
 
 def test_undecodable_audio_is_permanent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -218,3 +242,4 @@ def test_the_audio_does_not_outlive_the_job(
     assert seen_paths, "the handler never decoded anything"
     for path in seen_paths:
         assert not path.exists(), f"{path} survived the job"
+

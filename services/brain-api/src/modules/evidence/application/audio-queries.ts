@@ -151,6 +151,7 @@ function toAudioEvidence(row: EvidenceRow) {
     speaker_count: numberOrNull(meta.speaker_count),
     transcript_confidence: numberOrNull(meta.transcript_confidence),
     transcript_edited_at: row.transcript_edited_at,
+    diarization_unavailable: meta.diarization_unavailable === true,
     created_at: row.created_at,
     occurred_at: row.valid_from,
     sensitivity: row.sensitivity as AudioEvidenceDetail['sensitivity'],

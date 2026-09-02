@@ -576,6 +576,10 @@ async function applyTranscribeResult(
           JSON.stringify({
             ...(output.language !== null ? { language: output.language } : {}),
             speaker_count: output.speaker_count,
+            // Kept on the note rather than only in the job's log: a person reading a
+            // conversation that came back as one voice is owed the reason months later, and
+            // `ai_jobs` is not where anyone looks (ADR 0018).
+            ...(output.diarization_unavailable ? { diarization_unavailable: true } : {}),
             ...(output.duration_seconds !== null
               ? { duration_ms: Math.round(output.duration_seconds * 1000) }
               : {}),
