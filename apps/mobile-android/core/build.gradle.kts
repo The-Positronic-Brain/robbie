@@ -27,7 +27,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.okhttp)
+    api(libs.okhttp)
     implementation(libs.androidx.security.crypto)
 
     implementation(libs.androidx.room.runtime)

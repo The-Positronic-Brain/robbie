@@ -4,6 +4,7 @@ import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -256,5 +257,22 @@ class HashTest {
             "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
             sha256Of(file),
         )
+    }
+}
+
+class ContractSerializationTest {
+    @Test
+    fun `upload declaration includes the required kind`() {
+        val payload = Json { encodeDefaults = false }.encodeToString(
+            CreateUploadBody.serializer(),
+            CreateUploadBody(
+                spaceId = "space-1",
+                kind = "audio",
+                mediaType = "audio/ogg",
+                byteSize = 42,
+            ),
+        )
+
+        assertTrue(payload.contains("\"kind\":\"audio\""))
     }
 }

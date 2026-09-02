@@ -125,6 +125,7 @@ class Uploader(
         val session = client.createUpload(
             CreateUploadBody(
                 spaceId = note.spaceId,
+                kind = "audio",
                 mediaType = note.mediaType,
                 byteSize = note.byteSize,
                 contentHash = note.contentHash,

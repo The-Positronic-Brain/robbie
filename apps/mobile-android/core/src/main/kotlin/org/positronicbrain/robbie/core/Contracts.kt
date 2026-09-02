@@ -44,7 +44,7 @@ data class MeResponse(
 @Serializable
 data class CreateUploadBody(
     @SerialName("space_id") val spaceId: String,
-    val kind: String = "audio",
+    val kind: String,
     @SerialName("media_type") val mediaType: String,
     @SerialName("byte_size") val byteSize: Long,
     @SerialName("content_hash") val contentHash: String? = null,
