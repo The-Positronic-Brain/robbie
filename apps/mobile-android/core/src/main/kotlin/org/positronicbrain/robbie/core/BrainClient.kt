@@ -32,9 +32,14 @@ class BrainError(val problem: ProblemDetails) : IOException(problem.detail ?: pr
 /**
  * The Brain Server, as this app sees it (spec §20).
  *
- * Nine endpoints and nothing else. Not minimalism for its own sake: every method here is a
+ * Eight endpoints and nothing else. Not minimalism for its own sake: every method here is a
  * capability this app has, and a client that exposes the whole API gives a future screen a way
  * to reach past what it was built to do.
+ *
+ * There is deliberately no method for correcting a transcript or proposing a claim directly,
+ * even though both endpoints exist. This app performs those through the queue in
+ * [CommandSender], so that they work with the server unreachable (§17.3) — and a second,
+ * synchronous path to the same writes would be a way to bypass that by accident.
  *
  * Authentication is the same development stopgap as every other client — §7.5 specifies OIDC
  * with PKCE and that provider does not exist yet. Get a token with `pnpm dev:token alice`.
@@ -44,7 +49,7 @@ class BrainClient(
     private val token: String,
     private val organizationId: String,
     private val http: OkHttpClient = defaultHttp(),
-) : UploadApi {
+) : UploadApi, CommandApi {
     private val base: HttpUrl = requireNotNull(baseUrl.trimEnd('/').toHttpUrlOrNull()) {
         "That is not a valid server address."
     }
@@ -67,7 +72,7 @@ class BrainClient(
         return builder.build()
     }
 
-    suspend fun me(): MeResponse = withContext(Dispatchers.IO) {
+    override suspend fun me(): MeResponse = withContext(Dispatchers.IO) {
         decode(execute(Request.Builder().url(url("v1", "me")).headers(headers()).get().build()),
             MeResponse.serializer())
     }
@@ -136,29 +141,6 @@ class BrainClient(
         decode(execute(request), AudioEvidenceDetail.serializer())
     }
 
-    /**
-     * Correct a transcript (spec §3.9).
-     *
-     * A recording is unreachable from here: this changes the system's reading of what was
-     * said, never what was said. The server keeps the model's own words, so a correction can
-     * be seen for what it is and undone.
-     */
-    suspend fun correctTranscript(
-        evidenceId: String,
-        segments: List<TranscriptPatch>,
-    ): TranscriptCorrectionResult = withContext(Dispatchers.IO) {
-        val payload = json.encodeToString(
-            CorrectTranscriptBody.serializer(),
-            CorrectTranscriptBody(clientCommandId = UUID.randomUUID().toString(), segments = segments),
-        )
-        val request = Request.Builder()
-            .url(url("v1", "evidence", evidenceId, "transcript"))
-            .headers(headers())
-            .patch(payload.toRequestBody("application/json".toMediaType()))
-            .build()
-        decode(execute(request), TranscriptCorrectionResult.serializer())
-    }
-
     /** Open missions, for choosing where a cited line goes (§9.5). */
     suspend fun listMissions(spaceIds: List<String>): MissionList = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -179,24 +161,26 @@ class BrainClient(
     }
 
     /**
-     * Propose a claim from a line of a transcript (§3.4, §11.3).
+     * Drain a batch of queued commands (spec §17.2, §17.3).
      *
-     * This is how something said out loud reaches a mission's context pack: packs are compiled
-     * from claims and the evidence those claims cite, so a recording nobody cites stays
-     * searchable and is never part of what an agent is told.
-     *
-     * It lands in `proposed` and waits for a person to accept it — from this phone or anywhere
-     * else. Nothing here can skip that step.
+     * Ordered and not atomic: the server applies them in the order given and answers for each
+     * one separately, so a single refusal does not hold up a week of queued work.
      */
-    suspend fun proposeClaim(body: ProposeClaimBody): ProposeClaimResult = withContext(Dispatchers.IO) {
-        val payload = json.encodeToString(ProposeClaimBody.serializer(), body)
-        val request = Request.Builder()
-            .url(url("v1", "claims", "proposals"))
-            .headers(headers())
-            .post(payload.toRequestBody("application/json".toMediaType()))
-            .build()
-        decode(execute(request), ProposeClaimResult.serializer())
-    }
+    override suspend fun submitClientCommands(
+        commands: List<CommandEnvelope>,
+    ): ClientCommandBatchResult =
+        withContext(Dispatchers.IO) {
+            val payload = json.encodeToString(
+                ClientCommandBatch.serializer(),
+                ClientCommandBatch(commands),
+            )
+            val request = Request.Builder()
+                .url(url("v1", "client-commands", "batch"))
+                .headers(headers())
+                .post(payload.toRequestBody("application/json".toMediaType()))
+                .build()
+            decode(execute(request), ClientCommandBatchResult.serializer())
+        }
 
     /** The recording itself, for playback. */
     suspend fun voiceNoteContent(evidenceId: String): ByteArray = withContext(Dispatchers.IO) {

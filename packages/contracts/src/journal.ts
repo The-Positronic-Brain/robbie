@@ -101,3 +101,55 @@ export const RealtimeTicketResponse = Type.Object({
   expires_in: Type.Integer(),
 });
 export type RealtimeTicketResponse = Static<typeof RealtimeTicketResponse>;
+
+/**
+ * Spec §17.2, §17.3 — draining an offline outbox.
+ *
+ * The counterpart to resumable uploads. Uploads move bytes that could not be sent; this moves
+ * *decisions* that could not be sent: a note typed on a train, a transcript corrected in a
+ * basement, a line cited where there was no signal. Without it §17.3's "crear comandos
+ * pendientes" has nowhere to drain to, and a client's only offline-capable write is the one
+ * that happens to carry a file.
+ *
+ * Ordered, and not atomic. Both matter:
+ *
+ *   - **Ordered**, because queued commands depend on each other — proposing a claim and then
+ *     accepting it is two commands, and the second is meaningless first.
+ *   - **Not atomic**, because a phone that has been offline for a week must make progress. One
+ *     command the server refuses cannot be allowed to hold the other nineteen hostage, which
+ *     is what a single transaction around the batch would do.
+ */
+export const ClientCommandBatch = Type.Object({
+  commands: Type.Array(CommandEnvelope, { minItems: 1, maxItems: 100 }),
+});
+export type ClientCommandBatch = Static<typeof ClientCommandBatch>;
+
+export const BatchedCommandResult = Type.Object({
+  client_command_id: Uuid,
+  status: CommandStatus,
+  /** Null when the command was rejected — nothing was recorded. */
+  command_id: Type.Union([Uuid, Type.Null()]),
+  /** Whatever the single-command endpoint for this type would have returned. */
+  result: Type.Unknown(),
+  /** RFC 9457, on rejection only. Its `detail` is written to be shown to a person. */
+  problem: Type.Union([Type.Unknown(), Type.Null()]),
+  /**
+   * Whether sending this again could ever work.
+   *
+   * Derivable from the problem's status, and sent anyway: every client otherwise reimplements
+   * the same rule, and a client that gets it wrong either retries a refusal until the battery
+   * dies or discards a command the server merely could not reach a database for. One rule, on
+   * the side that knows.
+   */
+  retryable: Type.Boolean(),
+});
+export type BatchedCommandResult = Static<typeof BatchedCommandResult>;
+
+export const ClientCommandBatchResult = Type.Object({
+  /** One per submitted command, in the order they were sent. */
+  results: Type.Array(BatchedCommandResult),
+  accepted: Type.Integer(),
+  replayed: Type.Integer(),
+  rejected: Type.Integer(),
+});
+export type ClientCommandBatchResult = Static<typeof ClientCommandBatchResult>;

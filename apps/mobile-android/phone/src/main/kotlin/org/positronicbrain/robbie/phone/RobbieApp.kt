@@ -3,6 +3,7 @@ package org.positronicbrain.robbie.phone
 import android.app.Application
 import androidx.room.Room
 import org.positronicbrain.robbie.core.BrainClient
+import org.positronicbrain.robbie.core.CommandSender
 import org.positronicbrain.robbie.core.Credentials
 import org.positronicbrain.robbie.core.OutboxDatabase
 import org.positronicbrain.robbie.core.Uploader
@@ -10,7 +11,7 @@ import org.positronicbrain.robbie.core.Uploader
 /**
  * What the app owns for its whole life.
  *
- * Hand-wired rather than injected. The graph is four objects and one of them is a database;
+ * Hand-wired rather than injected. The graph is five objects and one of them is a database;
  * a dependency-injection framework here would be more machinery than the thing it wires.
  */
 class RobbieApp : Application() {
@@ -18,7 +19,9 @@ class RobbieApp : Application() {
     val credentials: Credentials by lazy { Credentials(this) }
 
     val database: OutboxDatabase by lazy {
-        Room.databaseBuilder(this, OutboxDatabase::class.java, "robbie-outbox.db").build()
+        Room.databaseBuilder(this, OutboxDatabase::class.java, "robbie-outbox.db")
+            .addMigrations(OutboxDatabase.MIGRATION_1_2)
+            .build()
     }
 
     /**
@@ -32,4 +35,7 @@ class RobbieApp : Application() {
     }
 
     val uploader: Uploader by lazy { Uploader(database.outbox()) { client() } }
+
+    /** The other half of the outbox: decisions, not bytes (§17.3). */
+    val commands: CommandSender by lazy { CommandSender(database.commands()) { client() } }
 }

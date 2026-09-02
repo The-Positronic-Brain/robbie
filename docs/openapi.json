@@ -1635,6 +1635,259 @@
         }
       }
     },
+    "/v1/client-commands/batch": {
+      "post": {
+        "operationId": "submitClientCommands",
+        "summary": "Drain a client offline outbox (spec §17.2, §17.3). Commands are applied in order and reported individually — one refusal does not hold up the rest. Each payload is the body of the matching single-command endpoint without its envelope fields. Allowed command_type values: capture.create, claim.accept, claim.correct, claim.propose, claim.retract, open_loop.answer, transcript.correct.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "commands"
+                ],
+                "properties": {
+                  "commands": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "client_command_id",
+                        "device_id",
+                        "issued_at",
+                        "space_id",
+                        "command_type",
+                        "payload_hash",
+                        "payload"
+                      ],
+                      "properties": {
+                        "client_command_id": {
+                          "format": "uuid",
+                          "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                          "type": "string"
+                        },
+                        "device_id": {
+                          "format": "uuid",
+                          "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                          "type": "string"
+                        },
+                        "issued_at": {
+                          "format": "date-time",
+                          "description": "ISO-8601 instant in UTC.",
+                          "type": "string"
+                        },
+                        "space_id": {
+                          "format": "uuid",
+                          "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                          "type": "string"
+                        },
+                        "command_type": {
+                          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+                          "type": "string"
+                        },
+                        "payload_hash": {
+                          "pattern": "^[a-f0-9]{64}$",
+                          "description": "Lowercase hex SHA-256 digest.",
+                          "type": "string"
+                        },
+                        "payload": {},
+                        "expected_version": {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "results",
+                    "accepted",
+                    "replayed",
+                    "rejected"
+                  ],
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "client_command_id",
+                          "status",
+                          "command_id",
+                          "result",
+                          "problem",
+                          "retryable"
+                        ],
+                        "properties": {
+                          "client_command_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "status": {
+                            "anyOf": [
+                              {
+                                "const": "accepted",
+                                "type": "string"
+                              },
+                              {
+                                "const": "rejected",
+                                "type": "string"
+                              },
+                              {
+                                "const": "replayed",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "command_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "result": {},
+                          "problem": {
+                            "anyOf": [
+                              {},
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "retryable": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "accepted": {
+                      "type": "integer"
+                    },
+                    "replayed": {
+                      "type": "integer"
+                    },
+                    "rejected": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/context/compile": {
       "post": {
         "operationId": "compileContext",

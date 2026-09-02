@@ -30,6 +30,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -58,6 +59,7 @@ import org.positronicbrain.robbie.core.AudioEvidence
 import org.positronicbrain.robbie.core.AudioEvidenceDetail
 import org.positronicbrain.robbie.core.MissionListItem
 import org.positronicbrain.robbie.core.OutboxNote
+import org.positronicbrain.robbie.core.PendingCommand
 import org.positronicbrain.robbie.core.TranscriptEdit
 import org.positronicbrain.robbie.core.TranscriptSegment
 import org.positronicbrain.robbie.core.emptied
@@ -204,6 +206,24 @@ fun NotesScreen(
                         }
                     }
 
+                    /**
+                     * Decisions still on this phone (§17.3).
+                     *
+                     * Shown, and shown separately from recordings, because they are a different
+                     * promise: the recording is safe, and this is a correction or a citation
+                     * that the brain has not been told about yet. Someone who fixed a transcript
+                     * in a basement should be able to see that it is still here.
+                     */
+                    val waitingCommands = state.queuedCommands.filter {
+                        it.state != PendingCommand.STATE_SENT
+                    }
+                    if (waitingCommands.isNotEmpty()) {
+                        item { SectionLabel("Decisions waiting to send — ${waitingCommands.size}") }
+                        items(waitingCommands, key = { it.clientCommandId }) { pending ->
+                            PendingCommandRow(pending)
+                        }
+                    }
+
                     if (state.notes.isNotEmpty()) {
                         item { SectionLabel("In the brain") }
                         items(state.notes, key = { it.id }) { note ->
@@ -340,6 +360,34 @@ private fun describe(note: OutboxNote): String = when (note.state) {
     OutboxNote.STATE_SENDING -> "Sending"
     OutboxNote.STATE_REFUSED -> "The server refused this"
     else -> "Sent"
+}
+
+@Composable
+private fun PendingCommandRow(command: PendingCommand) {
+    Card(shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(describeCommand(command.commandType), style = MaterialTheme.typography.titleSmall)
+            // A refusal is the server's considered answer and will not change on its own, so it
+            // is shown as such rather than as "still waiting".
+            command.refusedReason?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } ?: Text(
+                "Waiting for a connection",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+/** What a queued command is, in the words the rest of the app uses. */
+private fun describeCommand(commandType: String): String = when (commandType) {
+    "transcript.correct" -> "A transcript you corrected"
+    "claim.propose" -> "A line you cited"
+    else -> commandType
 }
 
 @Composable
@@ -699,7 +747,7 @@ private fun <T> Picker(
             readOnly = true,
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(),
+            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { option ->

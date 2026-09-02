@@ -20,8 +20,9 @@ without allowing models to become the authority.
 ## Status
 
 **Fase 5, partial.** Fases 0–4 are complete and their gates met. Fase 5 has delivered the web
-workspace, the Tauri desktop app and the filesystem bridge; its gate is **not** met, and what
-is still missing is listed below the table.
+workspace, the Tauri desktop app, the filesystem bridge and the Android client; **its gate is
+met in tests and has never been run from a phone**, which is the distinction the table keeps.
+What is still missing is listed below it.
 
 What runs today is one complete path through the architecture, so that the load-bearing parts
 are proven by executing code rather than by a diagram:
@@ -35,32 +36,41 @@ authenticated user → explicit space scope → POST /v1/captures
   → and a user in another organization cannot see any of it
 ```
 
-| Area                                                       | State                                                      | Proven by                                       |
-| ---------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------- |
-| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                    | `infra/migrations/0005_rls`                     |
-| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS**                             | `pnpm test:rls` — 57 tests                      |
-| Journal: commands, events, idempotency, outbox, audit      | Working                                                    | `tests/integration/journal.test.ts`             |
-| Evidence: text, audio, versions, segments                  | Working; resumable upload sessions (§17.2) for audio       | `tests/integration/voice-notes.test.ts`         |
-| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer    | ADR: §7.5 provider deferred                     |
-| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`               | `tests/integration/`                            |
-| Missions, claims, contradictions, truth maintenance        | Working                                                    | `tests/integration/cognition.test.ts`           |
-| Compute worker protocol                                    | Client and server endpoints                                | `tests/integration/worker-protocol.test.ts`     |
-| Embeddings and hybrid retrieval                            | Lexical + vector, fused by RRF (k=60), with citations      | `tests/integration/retrieval-benchmark.test.ts` |
-| Context compiler                                           | ContextIR, budgeting, manifest hash, deltas                | `packages/domain/src/context-budget`            |
-| MCP server and CLI                                         | 8 tools over stdio; `brain` CLI                            | `packages/mcp-server/src/server.test.ts`        |
-| Web workspace                                              | Missions, review, search, audit, voice notes               | `apps/web/e2e` — 10 tests                       |
-| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git | `cargo test` — 33; `apps/desktop/e2e` — 17      |
-| Voice notes, web and desktop                               | Record, resumable upload, playback, timed transcript       | `tests/integration/voice-notes.test.ts` — 16    |
-| Transcription and speaker diarization                      | Worker handler; off unless configured (§18)                | `services/ai-worker/tests/` — 17                |
-| Android app: voice capture and offline outbox              | Records offline, resumes uploads, shows transcripts        | `:core:testDebugUnitTest` — 9                   |
-| Watch apps, device auth, notifications, iOS                | **Not yet — the rest of Fase 5**                           | ADR 0017; blocked on `client-commands/batch`    |
-| Actions and connectors                                     | Not yet — Fase 6                                           | —                                               |
+| Area                                                       | State                                                      | Proven by                                        |
+| ---------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------ |
+| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                    | `infra/migrations/0005_rls`                      |
+| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS**                             | `pnpm test:rls` — 57 tests                       |
+| Journal: commands, events, idempotency, outbox, audit      | Working                                                    | `tests/integration/journal.test.ts`              |
+| Evidence: text, audio, versions, segments                  | Working; resumable upload sessions (§17.2) for audio       | `tests/integration/voice-notes.test.ts`          |
+| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer    | ADR: §7.5 provider deferred                      |
+| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`               | `tests/integration/`                             |
+| Missions, claims, contradictions, truth maintenance        | Working                                                    | `tests/integration/cognition.test.ts`            |
+| Compute worker protocol                                    | Client and server endpoints                                | `tests/integration/worker-protocol.test.ts`      |
+| Embeddings and hybrid retrieval                            | Lexical + vector, fused by RRF (k=60), with citations      | `tests/integration/retrieval-benchmark.test.ts`  |
+| Context compiler                                           | ContextIR, budgeting, manifest hash, deltas                | `packages/domain/src/context-budget`             |
+| MCP server and CLI                                         | 8 tools over stdio; `brain` CLI                            | `packages/mcp-server/src/server.test.ts`         |
+| Web workspace                                              | Missions, review, search, audit, voice notes               | `apps/web/e2e` — 10 tests                        |
+| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git | `cargo test` — 33; `apps/desktop/e2e` — 20       |
+| Voice notes: record, upload, play, timed transcript        | Web, desktop and Android                                   | `tests/integration/voice-notes.test.ts` — 31     |
+| Transcription and speaker diarization                      | Worker handler; off unless configured (§18)                | `services/ai-worker/tests/`                      |
+| Correcting a transcript, and citing a line as a claim      | Keeps what the model produced; citation reaches the pack   | `tests/integration/voice-notes.test.ts`          |
+| Offline outbox: recordings **and** decisions               | `POST /v1/client-commands/batch`, ordered, not atomic      | `tests/integration/client-commands.test.ts` — 12 |
+| Android app                                                | Capture, correct and cite — all three survive no signal    | `:core:testDebugUnitTest` — 44                   |
+| Watch apps, device auth, notifications, iOS parity         | **Not yet — the rest of Fase 5**                           | ADR 0017                                         |
+| Actions and connectors                                     | Not yet — Fase 6                                           | —                                                |
 
 Fase 5's gate is _"a voice capture made offline syncs, becomes reviewable evidence, and appears
-in a context pack"_ (§27). A voice capture now becomes reviewable evidence and is findable with
-a citation — from the web and desktop apps. What the gate still asks for is the _offline_ half:
-`POST /v1/client-commands/batch`, an outbox that survives a force-quit, device registration and
-notifications, and a mobile client to do all of it from ([ADR 0017](adr/0017-mobile-and-watch-clients.md)).
+in a context pack"_ (§27). All three clauses now hold, and each is covered by a test that walks
+the whole chain: a recording queued with no network, uploaded resumably, transcribed, corrected
+by a person, cited as a claim, accepted in review, and rendered as a citation in a compiled
+context pack.
+
+**It has never been run from a real phone.** That is the honest remaining step, and it is
+deliberately not claimed by any test above.
+
+Still missing from Fase 5: device registration (§7.5 — the `devices` table exists, per-device
+credentials do not), push notifications, iOS parity with Android, and the two watch apps
+([ADR 0017](adr/0017-mobile-and-watch-clients.md)).
 
 Roadmap: [`docs/plan-tecnico-v0.2.md`](docs/plan-tecnico-v0.2.md) §27.
 

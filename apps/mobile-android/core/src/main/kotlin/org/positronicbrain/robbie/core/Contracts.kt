@@ -2,6 +2,7 @@ package org.positronicbrain.robbie.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 /**
  * The wire shapes this app uses, mirroring `packages/contracts` (spec §20.3).
@@ -223,6 +224,51 @@ data class ProposeClaimResult(
 )
 
 /**
+ * The §10.4 command envelope: one decision, waiting for a network.
+ *
+ * `deviceId` is carried because §10.4 specifies it. The server does not read it — it takes the
+ * device from the authenticated principal — and it stays here rather than being dropped because
+ * §7.5 device registration is the thing that will make it authoritative, and a field that
+ * quietly went missing in the meantime would be one more thing to rediscover then.
+ */
+@Serializable
+data class CommandEnvelope(
+    @SerialName("client_command_id") val clientCommandId: String,
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("issued_at") val issuedAt: String,
+    @SerialName("space_id") val spaceId: String,
+    @SerialName("command_type") val commandType: String,
+    @SerialName("payload_hash") val payloadHash: String,
+    val payload: JsonElement,
+)
+
+@Serializable
+data class ClientCommandBatch(val commands: List<CommandEnvelope>)
+
+@Serializable
+data class BatchedCommandResult(
+    @SerialName("client_command_id") val clientCommandId: String,
+    val status: String,
+    @SerialName("command_id") val commandId: String? = null,
+    val problem: ProblemDetails? = null,
+    /**
+     * Whether sending this again could ever work.
+     *
+     * Sent by the server rather than derived here. The same distinction the uploader draws
+     * between a dropped socket and a refusal, decided once on the side that knows which it was.
+     */
+    val retryable: Boolean = false,
+)
+
+@Serializable
+data class ClientCommandBatchResult(
+    val results: List<BatchedCommandResult> = emptyList(),
+    val accepted: Int = 0,
+    val replayed: Int = 0,
+    val rejected: Int = 0,
+)
+
+/**
  * The three calls the outbox needs.
  *
  * An interface rather than the concrete client, because the resume logic is the part of this
@@ -233,4 +279,19 @@ interface UploadApi {
     suspend fun createUpload(body: CreateUploadBody): UploadSession
     suspend fun uploadStatus(uploadId: String): UploadSession
     suspend fun uploadChunk(uploadId: String, offset: Long, chunk: ByteArray, length: Int): UploadSession
+}
+
+/**
+ * The two calls the command queue needs, for the same reason [UploadApi] exists.
+ *
+ * Draining is the part of this app hardest to reach through a real socket and most worth being
+ * sure of: what happens to a queued decision when the server refuses one of a batch, answers for
+ * none of them, or cannot be reached at all. A test supplies a server that does each.
+ *
+ * `me()` is here because the envelope needs a device id (§10.4) — and because asking for it is
+ * what makes the drain's first act a connectivity check.
+ */
+interface CommandApi {
+    suspend fun me(): MeResponse
+    suspend fun submitClientCommands(commands: List<CommandEnvelope>): ClientCommandBatchResult
 }

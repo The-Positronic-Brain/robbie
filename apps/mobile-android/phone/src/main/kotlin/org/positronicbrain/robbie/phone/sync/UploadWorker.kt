@@ -13,7 +13,10 @@ import java.time.Duration
 import org.positronicbrain.robbie.phone.RobbieApp
 
 /**
- * Draining the outbox when the network allows (spec §17.3).
+ * Draining both outboxes when the network allows (spec §17.3).
+ *
+ * Recordings and the decisions made about them — a transcript corrected, a line cited — are two
+ * queues drained by one worker, in that order.
  *
  * WorkManager rather than a coroutine in the app's own scope, for one reason: the person who
  * recorded the note will close the app. Work scheduled here survives that, survives a reboot,
@@ -27,10 +30,20 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val uploader = app.uploader
 
         return try {
-            val result = uploader.drain()
+            val uploads = uploader.drain()
+            /**
+             * Recordings first, then the decisions about them.
+             *
+             * Order matters between the two queues, not only inside them: a citation of a
+             * transcript can only be applied once the recording it cites has arrived and been
+             * transcribed. Sending it first would be a claim about evidence the server does not
+             * have, refused on arrival and lost.
+             */
+            val commands = app.commands.drain()
+
             // `deferred` means something is still waiting on the network. Asking WorkManager to
             // retry lets its backoff handle the wait, rather than this worker sleeping through it.
-            if (result.deferred > 0) Result.retry() else Result.success()
+            if (uploads.deferred > 0 || commands.deferred > 0) Result.retry() else Result.success()
         } catch (error: Exception) {
             Result.retry()
         }

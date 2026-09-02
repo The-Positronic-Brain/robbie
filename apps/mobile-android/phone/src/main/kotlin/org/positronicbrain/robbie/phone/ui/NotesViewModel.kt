@@ -10,15 +10,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.positronicbrain.robbie.core.AudioEvidence
 import org.positronicbrain.robbie.core.AudioEvidenceDetail
-import org.positronicbrain.robbie.core.ClaimSupport
+import org.positronicbrain.robbie.core.CommandDao
 import org.positronicbrain.robbie.core.Credentials
 import org.positronicbrain.robbie.core.MissionListItem
 import org.positronicbrain.robbie.core.OutboxDao
 import org.positronicbrain.robbie.core.OutboxNote
-import org.positronicbrain.robbie.core.ProposeClaimBody
+import org.positronicbrain.robbie.core.PendingCommand
 import org.positronicbrain.robbie.core.TranscriptEdit
 import org.positronicbrain.robbie.core.TranscriptSegment
+import org.positronicbrain.robbie.core.claimProposalCommand
 import org.positronicbrain.robbie.core.sha256Of
+import org.positronicbrain.robbie.core.transcriptCorrectionCommand
 import org.positronicbrain.robbie.core.transcriptPatches
 import org.positronicbrain.robbie.phone.RobbieApp
 import org.positronicbrain.robbie.phone.audio.RecordingService
@@ -27,6 +29,8 @@ data class NotesState(
     val signedIn: Boolean = false,
     val spaceId: String? = null,
     val queued: List<OutboxNote> = emptyList(),
+    /** Decisions waiting for a network: corrections and citations (§17.3). */
+    val queuedCommands: List<PendingCommand> = emptyList(),
     val notes: List<AudioEvidence> = emptyList(),
     val open: AudioEvidenceDetail? = null,
     val missions: List<MissionListItem> = emptyList(),
@@ -55,6 +59,7 @@ data class NotesState(
 class NotesViewModel(private val app: RobbieApp) : ViewModel() {
 
     private val dao: OutboxDao = app.database.outbox()
+    private val commands: CommandDao = app.database.commands()
     private val _state = MutableStateFlow(NotesState())
     val state: StateFlow<NotesState> = _state.asStateFlow()
 
@@ -62,6 +67,11 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
         _state.value = _state.value.copy(signedIn = app.credentials.load() != null)
         viewModelScope.launch {
             dao.watchAll().collect { queued -> _state.value = _state.value.copy(queued = queued) }
+        }
+        viewModelScope.launch {
+            commands.watchAll().collect { pending ->
+                _state.value = _state.value.copy(queuedCommands = pending)
+            }
         }
         refresh()
     }
@@ -157,93 +167,93 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
     }
 
     /**
-     * Save a pass of transcript corrections (spec §3.9).
+     * Save a pass of transcript corrections (spec §3.9, §17.3).
      *
-     * Only the lines that actually changed are sent. The rest would be a no-op on the server,
-     * but they would also be a longer request from a phone whose connection is the reason this
-     * app has an outbox at all.
+     * Queued first, sent second — the same ordering a recording gets, and for the same reason.
+     * §17.3 requires this to work with the server unreachable, and the only way to guarantee
+     * that is for the path never to depend on reaching it. The drain that follows is an
+     * optimisation for the common case where there *is* signal, not the mechanism.
      *
-     * Unlike a recording, this is not queued when offline. A correction is an edit of something
-     * the server already holds and it needs the current text to merge against; queueing one for
-     * later means holding an opinion about a transcript that may have been re-transcribed since.
-     * `POST /v1/client-commands/batch` (§17.3) is where that belongs when it exists.
+     * Doing it in this order also survives the nastiest failure: a request that arrived and
+     * whose response was lost. The row already holds its `client_command_id`, so the retry is
+     * recognised as the same command and returns the first result (§10.4) rather than
+     * correcting the same line twice.
+     *
+     * Only the lines that actually changed are sent; the rule is `transcriptPatches` in :core,
+     * so what the screen counts and what the request carries cannot disagree.
      */
     fun saveTranscript(evidenceId: String, edits: Map<String, TranscriptEdit>) {
-        val client = app.client() ?: return
         val detail = _state.value.open ?: return
-        // The rule lives in :core, where it is testable without a device — and where it is one
-        // rule rather than one per screen.
         val patches = transcriptPatches(detail.transcript, edits)
         if (patches.isEmpty()) return
 
         viewModelScope.launch {
             _state.value = _state.value.copy(savingTranscript = true, error = null)
-            runCatching { client.correctTranscript(evidenceId, patches) }
-                .onSuccess {
-                    // Re-read rather than patch locally: the server decides which lines count as
-                    // corrected and which went back to the model's own words, and guessing here
-                    // would put a wrong mark next to a line the person just fixed.
-                    val fresh = runCatching { client.voiceNote(evidenceId) }.getOrNull()
-                    _state.value = _state.value.copy(
-                        open = fresh ?: _state.value.open,
-                        savingTranscript = false,
-                    )
-                    refresh()
-                }
-                .onFailure {
-                    _state.value = _state.value.copy(
-                        savingTranscript = false,
-                        error = it.message ?: "The correction was not saved.",
-                    )
-                }
+
+            commands.insert(
+                transcriptCorrectionCommand(detail.spaceId, evidenceId, patches),
+            )
+
+            val result = app.commands.drain()
+            // Re-read rather than patch locally: the server decides which lines count as
+            // corrected and which went back to the model's own words, and guessing here would
+            // put a wrong mark next to a line the person just fixed.
+            val fresh = runCatching { app.client()?.voiceNote(evidenceId) }.getOrNull()
+            _state.value = _state.value.copy(
+                open = fresh ?: _state.value.open,
+                savingTranscript = false,
+                lastProposal = if (result.deferred > 0) {
+                    "Saved on this phone. It will reach the brain when there is signal."
+                } else {
+                    null
+                },
+            )
+            if (result.sent > 0) refresh()
         }
     }
 
     /**
-     * Turn a line of a transcript into a proposed claim (§3.4, §11.3).
+     * Turn a line of a transcript into a proposed claim (§3.4, §11.3, §17.3).
      *
      * This is the step that gets something said out loud into a mission's context pack: a pack
      * is compiled from claims and the evidence they cite, so a recording nobody cites stays
      * searchable and is never part of what an agent is told.
      *
-     * It lands in `proposed`. Nothing on this phone can accept a claim, and that is §3.4 rather
-     * than a screen still to be built.
+     * Queued like a correction, and for the same reason — someone reviewing a recording on a
+     * train is exactly the person this is for. It lands as `proposed` whenever it arrives;
+     * nothing on this phone can accept a claim, and that is §3.4 rather than a missing screen.
      */
     fun cite(line: TranscriptSegment, statement: String, missionId: String?, claimType: String) {
-        val client = app.client() ?: return
         val detail = _state.value.open ?: return
-        val spaceId = detail.spaceId
 
         viewModelScope.launch {
-            runCatching {
-                client.proposeClaim(
-                    ProposeClaimBody(
-                        clientCommandId = UUID.randomUUID().toString(),
-                        spaceId = spaceId,
-                        statement = statement.trim(),
-                        missionId = missionId,
-                        claimType = claimType,
-                        support = listOf(
-                            // Both, always: the recording is what can be played back, and the
-                            // segment is the seconds of it the claim actually came from.
-                            ClaimSupport(
-                                evidenceId = detail.id,
-                                segmentId = line.id,
-                                excerpt = line.content,
-                            ),
-                        ),
-                    ),
-                )
-            }
-                .onSuccess {
-                    _state.value = _state.value.copy(
-                        lastProposal = "Proposed. Accept it in review and it joins the context pack.",
-                        error = null,
-                    )
-                }
-                .onFailure {
-                    _state.value = _state.value.copy(error = it.message ?: "That claim was refused.")
-                }
+            commands.insert(
+                claimProposalCommand(
+                    spaceId = detail.spaceId,
+                    statement = statement,
+                    claimType = claimType,
+                    missionId = missionId,
+                    evidenceId = detail.id,
+                    segmentId = line.id,
+                    excerpt = line.content,
+                ),
+            )
+
+            val result = app.commands.drain()
+            _state.value = _state.value.copy(
+                lastProposal = when {
+                    result.sent > 0 -> "Proposed. Accept it in review and it joins the context pack."
+                    result.refused > 0 -> null
+                    else -> "Queued on this phone. It will be proposed when there is signal."
+                },
+                error = if (result.refused > 0) {
+                    _state.value.queuedCommands.firstOrNull { it.refusedReason != null }
+                        ?.refusedReason
+                        ?: "That claim was refused."
+                } else {
+                    null
+                },
+            )
         }
     }
 

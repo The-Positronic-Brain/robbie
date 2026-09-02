@@ -5,6 +5,8 @@ import type {
   AuditEntry,
   ContextPack,
   CreateUploadBody,
+  ClientCommandBatchResult,
+  CommandEnvelope,
   ContextRequest,
   CorrectTranscriptBody,
   MeResponse,
@@ -313,6 +315,20 @@ export class RobbieClient {
 
   compileContext(request: ContextRequest): Promise<ContextPack> {
     return this.#request('POST', '/v1/context/compile', request);
+  }
+
+  /**
+   * Drain an offline outbox (spec §17.2, §17.3).
+   *
+   * Takes fully-formed envelopes rather than building them: `payload_hash` is SHA-256 over the
+   * canonical JSON of the payload — keys sorted recursively, no whitespace — and the function
+   * that produces that form is `canonicalize` in `@robbie/domain`, which is where a client that
+   * queues commands should get it. No TypeScript client queues any yet; the mobile clients do.
+   *
+   * The response answers for each command separately. A rejection is not a failure of the call.
+   */
+  submitClientCommands(commands: readonly CommandEnvelope[]): Promise<ClientCommandBatchResult> {
+    return this.#request('POST', '/v1/client-commands/batch', { commands });
   }
 
   audit(limit = 100) {

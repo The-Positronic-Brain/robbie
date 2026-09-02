@@ -16,6 +16,7 @@ import { registerRoutes } from './routes/index.js';
 import { registerMissionRoutes } from './routes/missions.js';
 import { registerWorkerRoutes } from './routes/workers.js';
 import { registerVoiceRoutes } from './routes/voice.js';
+import { registerClientCommandRoutes } from './routes/client-commands.js';
 import { FilesystemObjectStore, type ObjectStore } from './platform/object-store.js';
 
 export interface BuildOptions {
@@ -151,6 +152,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       await registerMissionRoutes(scoped, { pool, broadcaster });
       await registerRealtimeTickets(scoped, { pool, realtimeTickets });
       await registerVoiceRoutes(scoped, { pool, store, broadcaster });
+      await registerClientCommandRoutes(scoped, { pool, broadcaster });
     },
     { prefix: '' },
   );

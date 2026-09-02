@@ -7,6 +7,8 @@ import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -107,7 +109,44 @@ interface OutboxDao {
     suspend fun delete(id: String)
 }
 
-@Database(entities = [OutboxNote::class], version = 1, exportSchema = false)
+@Database(
+    entities = [OutboxNote::class, PendingCommand::class],
+    version = 2,
+    exportSchema = false,
+)
 abstract class OutboxDatabase : RoomDatabase() {
     abstract fun outbox(): OutboxDao
+    abstract fun commands(): CommandDao
+
+    companion object {
+        /**
+         * Adds `pending_commands` (§17.3), leaving `outbox_notes` alone.
+         *
+         * Written out rather than falling back to a destructive migration. This database is the
+         * only copy of a note recorded where there was no signal — the one thing the whole
+         * design exists to protect — and "recreate the schema" would delete exactly that, on
+         * upgrade, silently.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_commands` (
+                      `clientCommandId` TEXT NOT NULL,
+                      `spaceId` TEXT NOT NULL,
+                      `commandType` TEXT NOT NULL,
+                      `payload` TEXT NOT NULL,
+                      `payloadHash` TEXT NOT NULL,
+                      `issuedAtEpochMs` INTEGER NOT NULL,
+                      `state` TEXT NOT NULL,
+                      `attempts` INTEGER NOT NULL,
+                      `lastError` TEXT,
+                      `refusedReason` TEXT,
+                      PRIMARY KEY(`clientCommandId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+    }
 }
