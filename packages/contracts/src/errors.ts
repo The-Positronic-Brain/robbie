@@ -16,6 +16,12 @@ export const ProblemDetails = Type.Object({
   instance: Type.Optional(Type.String({ format: 'uri-reference' })),
   /** Echoed for support correlation; safe because it identifies the request, not the data. */
   request_id: Type.Optional(Uuid),
+  /**
+   * How long to wait, on a 429. In the body as well as the `Retry-After` header because a
+   * mobile client deciding when to try again should not have to read headers to find out —
+   * and because the outbox that schedules the retry only ever sees the parsed problem.
+   */
+  retry_after_seconds: Type.Optional(Type.Integer({ minimum: 0 })),
 });
 export type ProblemDetails = Static<typeof ProblemDetails>;
 

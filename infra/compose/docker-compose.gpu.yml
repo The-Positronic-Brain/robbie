@@ -1,0 +1,41 @@
+# GPU transcription — an overlay, not a replacement.
+#
+#   pnpm up:gpu
+#
+# or, spelled out:
+#
+#   docker compose --env-file .env \
+#     -f infra/compose/docker-compose.yml \
+#     -f infra/compose/docker-compose.gpu.yml up -d --build
+#
+# `--env-file` is not optional. Compose resolves `.env` from the compose file's directory, so
+# running these from the repository root finds nothing in `infra/compose/` and every variable
+# comes out empty.
+#
+# Kept separate because the default install must not require a GPU, or a driver, or a three
+# gigabyte image. Everything here applies to one service; the rest of the stack is untouched.
+#
+# Needs the NVIDIA Container Toolkit on the host. `docker run --rm --gpus all
+# nvidia/cuda:12.8.1-base-ubuntu24.04 nvidia-smi` is the one-line check that it is installed and
+# that the driver is new enough — if that fails, nothing below will work either.
+services:
+  ai-worker:
+    build:
+      dockerfile: infra/compose/Dockerfile.python-cuda
+      args:
+        EXTRAS: ${ROBBIE_AI_WORKER_EXTRAS:-transcription}
+    environment:
+      # `auto` would also land on the GPU, and falls back to CPU if it cannot (ADR 0018). Named
+      # explicitly here because someone who went to the trouble of this overlay wants to be told
+      # when the GPU is not being used, not to have it quietly work anyway.
+      ROBBIE_TRANSCRIPTION_DEVICE: ${ROBBIE_TRANSCRIPTION_DEVICE:-cuda}
+      # The base file defaults to `small` because a CPU container cannot keep up with anything
+      # larger. That constraint is gone here.
+      ROBBIE_TRANSCRIPTION_MODEL: ${ROBBIE_TRANSCRIPTION_MODEL:-large-v3-turbo}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

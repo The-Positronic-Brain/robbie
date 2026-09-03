@@ -51,8 +51,32 @@ HANDLERS: dict[str, JobHandler] = {}
 #: Built once at import: every provider that loads a model would otherwise pay that cost per
 #: job, and for a Whisper model that dominates the runtime by an order of magnitude.
 _provider = build_provider()
-_transcriber = build_transcription_provider()
-_diarizer = build_diarizer()
+
+
+def _optional(what: str, build: "Callable[[], object | None]") -> object | None:
+    """Build a provider, or announce that this machine does not have one.
+
+    A model that will not load must not take the process with it. It used to: these are
+    module-level, so a device name CTranslate2 did not recognise raised during import and the
+    container crash-looped — taking `echo` and `embed` down with it, neither of which has any
+    use for a GPU.
+
+    §15.2 already has the right answer: "capabilities describe this machine rather than this
+    codebase". A worker that cannot transcribe does not announce `transcribe`, the server routes
+    audio elsewhere or leaves it queued, and everything else this process can do keeps working.
+    The reason is logged at ERROR because it is one — just not a fatal one.
+    """
+    try:
+        return build()
+    except Exception:
+        logger.exception(
+            "%s is configured but could not be started; this worker will not announce it", what
+        )
+        return None
+
+
+_transcriber = _optional("transcription", build_transcription_provider)
+_diarizer = _optional("diarization", build_diarizer)
 
 
 class PermanentJobError(Exception):

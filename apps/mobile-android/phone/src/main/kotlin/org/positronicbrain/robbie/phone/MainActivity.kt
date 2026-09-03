@@ -1,42 +1,64 @@
 package org.positronicbrain.robbie.phone
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.positronicbrain.robbie.phone.audio.NotePlayer
 import org.positronicbrain.robbie.phone.audio.RecordingService
+import org.positronicbrain.robbie.phone.notify.Notifier
+import org.positronicbrain.robbie.phone.sync.InboxWorker
 import org.positronicbrain.robbie.phone.sync.UploadWorker
-import org.positronicbrain.robbie.phone.ui.ConnectScreen
-import org.positronicbrain.robbie.phone.ui.NotesScreen
 import org.positronicbrain.robbie.phone.ui.NotesViewModel
+import org.positronicbrain.robbie.phone.ui.PairScreen
+import org.positronicbrain.robbie.phone.ui.RobbieNavHost
+import org.positronicbrain.robbie.phone.ui.RobbieTheme
+import org.positronicbrain.robbie.phone.ui.Routes
 
 class MainActivity : ComponentActivity() {
 
+    private val player = NotePlayer()
+    private var permissionAsked by mutableStateOf(0)
+
     private val askForPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { /* the record button re-checks; a refusal is not an error to report here */ }
+    ) {
+        // Recomposes the screens that show whether notifications are allowed. The record
+        // button re-checks for itself, so a refusal is not an error to report here.
+        permissionAsked += 1
+    }
+
+    /** A note to open, handed over by a notification the person tapped. */
+    private var pendingNote by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        pendingNote = intent?.getStringExtra(Notifier.EXTRA_OPEN_NOTE)
 
         setContent {
-            MaterialTheme {
+            RobbieTheme {
                 val app = application as RobbieApp
                 val model: NotesViewModel = viewModel(
                     factory = object : ViewModelProvider.Factory {
@@ -47,8 +69,11 @@ class MainActivity : ComponentActivity() {
                 )
                 val state by model.state.collectAsState()
                 val recorder by RecordingService.recordingState.collectAsState()
+                val navController = rememberNavController()
+                val scope = rememberCoroutineScope()
 
                 var elapsed by remember { mutableLongStateOf(0L) }
+                var amplitude by remember { mutableIntStateOf(0) }
                 var pendingTitle by remember { mutableStateOf("") }
                 var pendingDiarize by remember { mutableStateOf(false) }
 
@@ -56,13 +81,28 @@ class MainActivity : ComponentActivity() {
                  * The elapsed time is measured from the service's own start point, not from
                  * when this screen noticed. A rotation, or coming back to a recording already
                  * in progress, must not restart the clock.
+                 *
+                 * The level is read on the same loop, and only here: `getMaxAmplitude` resets
+                 * its own counter on every call, so a second reader would halve both.
                  */
                 LaunchedEffect(recorder.recording) {
                     while (recorder.recording) {
                         elapsed = SystemClock.elapsedRealtime() - recorder.startedAtElapsed
-                        delay(200)
+                        amplitude = RecordingService.currentAmplitude()
+                        delay(100)
                     }
                     elapsed = 0
+                    amplitude = 0
+                }
+
+                // MediaPlayer has no position callback, so the playhead is polled — but only
+                // while something is actually playing, so an idle screen costs nothing.
+                val playback by player.state.collectAsState()
+                LaunchedEffect(playback.playing) {
+                    while (playback.playing) {
+                        player.tick()
+                        delay(200)
+                    }
                 }
 
                 // A finished recording arrives here rather than as a return value, because the
@@ -80,17 +120,40 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (!state.signedIn) {
-                    ConnectScreen(
+                if (!state.paired) {
+                    PairScreen(
                         loading = state.loading,
                         error = state.error,
-                        onConnect = model::signIn,
+                        defaultName = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                        onPair = { baseUrl, code, name ->
+                            model.pair(baseUrl, code, name)
+                            // Asked here rather than on first launch: a permission prompt
+                            // before the app has done anything is one people refuse.
+                            ensureNotificationPermission()
+                        },
                     )
                 } else {
-                    NotesScreen(
+                    // A tapped notification lands on the note it was about, not on the list.
+                    // Consumed once, so rotating the screen does not navigate again.
+                    LaunchedEffect(pendingNote) {
+                        pendingNote?.let {
+                            navController.navigate(Routes.note(it))
+                            pendingNote = null
+                        }
+                    }
+
+                    RobbieNavHost(
+                        navController = navController,
                         state = state,
+                        model = model,
+                        player = player,
                         recording = recorder.recording,
                         elapsedMs = elapsed,
+                        amplitude = amplitude,
+                        // Read through a counter that changes when the dialog returns, so the
+                        // banner in Settings disappears the moment the person grants it.
+                        notificationsPermitted = permissionAsked.let { app.notifier.permitted() },
+                        serverAddress = app.credentials.load()?.baseUrl,
                         onToggleRecording = { title, diarize ->
                             if (recorder.recording) {
                                 RecordingService.stop(this@MainActivity)
@@ -99,21 +162,27 @@ class MainActivity : ComponentActivity() {
                                 // knows nothing about titles and should not have to.
                                 pendingTitle = title
                                 pendingDiarize = diarize
-                                RecordingService.start(this@MainActivity, model.newRecordingFile())
+                                RecordingService.start(
+                                    this@MainActivity,
+                                    model.newRecordingFile(),
+                                )
                             }
                         },
-                        onRefresh = { model.refresh(userInitiated = true) },
-                        onOpen = model::open,
-                        onCloseDetail = model::closeDetail,
-                        onDiscard = model::discard,
-                        onSaveTranscript = model::saveTranscript,
-                        onCite = model::cite,
-                        onDismissProposal = model::dismissProposal,
-                        onSignOut = model::signOut,
+                        onRequestNotificationPermission = { ensureNotificationPermission() },
+                        onLoadPlayback = { evidenceId ->
+                            scope.launch { player.load(evidenceId, app.client(), cacheDir) }
+                        },
                     )
                 }
             }
         }
+    }
+
+    /** A notification tapped while the app is already open arrives here rather than in onCreate. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingNote = intent.getStringExtra(Notifier.EXTRA_OPEN_NOTE)
     }
 
     override fun onStart() {
@@ -121,6 +190,17 @@ class MainActivity : ComponentActivity() {
         // Anything left over from a previous run gets another chance whenever the app opens,
         // not only when a new note is recorded.
         UploadWorker.enqueue(this)
+        if ((application as RobbieApp).credentials.load() != null) {
+            InboxWorker.schedule(this)
+            // Closes the fifteen-minute polling gap at the one moment it is visible: the person
+            // has the phone in their hand.
+            InboxWorker.checkNow(this)
+        }
+    }
+
+    override fun onDestroy() {
+        player.release()
+        super.onDestroy()
     }
 
     /** True when recording may start now; otherwise asks and returns false. */
@@ -135,5 +215,15 @@ class MainActivity : ComponentActivity() {
         if (needed.isEmpty()) return true
         askForPermissions.launch(needed.toTypedArray())
         return false
+    }
+
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        askForPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
     }
 }

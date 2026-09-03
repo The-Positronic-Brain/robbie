@@ -17,6 +17,9 @@ import { registerMissionRoutes } from './routes/missions.js';
 import { registerWorkerRoutes } from './routes/workers.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { registerClientCommandRoutes } from './routes/client-commands.js';
+import { registerDeviceAuthRoutes, registerDeviceRoutes } from './routes/devices.js';
+import { registerNotificationRoutes } from './routes/notifications.js';
+import { DeviceSessions } from './modules/identity/application/device-sessions.js';
 import { FilesystemObjectStore, type ObjectStore } from './platform/object-store.js';
 
 export interface BuildOptions {
@@ -38,6 +41,8 @@ export interface BuiltApp {
   identityProvider: IdentityProvider;
   realtimeTickets: RealtimeTickets;
   store: ObjectStore;
+  /** Present when device credentials are configured (spec §7.5); tests mint tokens with it. */
+  deviceSessions: DeviceSessions | null;
 }
 
 export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
@@ -92,7 +97,27 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   // profile, and nothing above this line knows which is in use.
   const store: ObjectStore = new FilesystemObjectStore(config.objectStoreRoot);
   const principalResolver = new SqlPrincipalResolver(pool);
-  const authenticate = createAuthHook({ identityProvider, principalResolver, pool });
+
+  /*
+   * Device credentials are opt-in only in the sense that they need a signing secret, and the
+   * local profile already has one. An installation without either secret gets no device routes
+   * rather than a half-working pairing screen — a phone that can enroll and then cannot mint a
+   * token is a worse failure than one that is told device auth is unavailable.
+   */
+  const deviceSessions = config.deviceTokenSecret
+    ? new DeviceSessions({
+        secret: config.deviceTokenSecret,
+        audience: config.oidcAudience,
+        ttlSeconds: config.deviceTokenTtlSeconds,
+      })
+    : null;
+
+  const authenticate = createAuthHook({
+    identityProvider,
+    principalResolver,
+    pool,
+    ...(deviceSessions ? { deviceSessions } : {}),
+  });
 
   app.addHook('onRequest', async (request, reply) => {
     initRequestContext(request, reply);
@@ -153,17 +178,25 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       await registerRealtimeTickets(scoped, { pool, realtimeTickets });
       await registerVoiceRoutes(scoped, { pool, store, broadcaster });
       await registerClientCommandRoutes(scoped, { pool, broadcaster });
+      await registerNotificationRoutes(scoped, { pool });
+      await registerDeviceRoutes(scoped, { pool });
     },
     { prefix: '' },
   );
 
   // Registered outside the user-auth scope: worker endpoints authenticate their own client
   // credentials and must never accept a human session (§7.5).
-  await registerWorkerRoutes(app, { pool, config, store });
+  await registerWorkerRoutes(app, { pool, config, store, broadcaster });
+
+  // Also outside it, and for the mirror-image reason: enrolling a device and minting its token
+  // happen before any session exists. They authenticate a private key against a nonce instead.
+  if (deviceSessions) {
+    await registerDeviceAuthRoutes(app, { pool, deviceSessions });
+  }
 
   await registerRealtime(app, { broadcaster, realtimeTickets });
 
-  return { app, broadcaster, identityProvider, realtimeTickets, store };
+  return { app, broadcaster, identityProvider, realtimeTickets, store, deviceSessions };
 }
 
 /**
@@ -270,6 +303,9 @@ async function registerRealtime(
 
     const unsubscribe = deps.broadcaster.subscribe(crypto.randomUUID(), {
       organizationId,
+      // Carried so a change addressed to one person — a notification (§5.1) — reaches only
+      // their own sockets, and not everyone who can read the space it happens to mention.
+      userId: scope.userId,
       spaceIds: permitted,
       send: (change) => socket.send(JSON.stringify({ type: 'change', ...change })),
     });

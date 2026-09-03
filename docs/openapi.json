@@ -42,6 +42,290 @@
     }
   ],
   "paths": {
+    "/v1/attention/preferences": {
+      "get": {
+        "operationId": "getAttentionPreferences",
+        "summary": "The interruption budget (spec §5.1). Defaults are returned when unset.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "quiet_from",
+                    "quiet_to",
+                    "time_zone",
+                    "max_interruptions_per_hour",
+                    "min_priority",
+                    "urgent_overrides_quiet"
+                  ],
+                  "properties": {
+                    "quiet_from": {
+                      "anyOf": [
+                        {
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "quiet_to": {
+                      "anyOf": [
+                        {
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "time_zone": {
+                      "maxLength": 64,
+                      "type": "string"
+                    },
+                    "max_interruptions_per_hour": {
+                      "minimum": 0,
+                      "maximum": 120,
+                      "type": "integer"
+                    },
+                    "min_priority": {
+                      "anyOf": [
+                        {
+                          "const": "low",
+                          "type": "string"
+                        },
+                        {
+                          "const": "normal",
+                          "type": "string"
+                        },
+                        {
+                          "const": "high",
+                          "type": "string"
+                        },
+                        {
+                          "const": "urgent",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "urgent_overrides_quiet": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateAttentionPreferences",
+        "summary": "Change the interruption budget. Partial: omitted fields keep their current value.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "quiet_from": {
+                    "anyOf": [
+                      {
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "quiet_to": {
+                    "anyOf": [
+                      {
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "time_zone": {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "max_interruptions_per_hour": {
+                    "minimum": 0,
+                    "maximum": 120,
+                    "type": "integer"
+                  },
+                  "min_priority": {
+                    "anyOf": [
+                      {
+                        "const": "low",
+                        "type": "string"
+                      },
+                      {
+                        "const": "normal",
+                        "type": "string"
+                      },
+                      {
+                        "const": "high",
+                        "type": "string"
+                      },
+                      {
+                        "const": "urgent",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "urgent_overrides_quiet": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "quiet_from",
+                    "quiet_to",
+                    "time_zone",
+                    "max_interruptions_per_hour",
+                    "min_priority",
+                    "urgent_overrides_quiet"
+                  ],
+                  "properties": {
+                    "quiet_from": {
+                      "anyOf": [
+                        {
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "quiet_to": {
+                      "anyOf": [
+                        {
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "time_zone": {
+                      "maxLength": 64,
+                      "type": "string"
+                    },
+                    "max_interruptions_per_hour": {
+                      "minimum": 0,
+                      "maximum": 120,
+                      "type": "integer"
+                    },
+                    "min_priority": {
+                      "anyOf": [
+                        {
+                          "const": "low",
+                          "type": "string"
+                        },
+                        {
+                          "const": "normal",
+                          "type": "string"
+                        },
+                        {
+                          "const": "high",
+                          "type": "string"
+                        },
+                        {
+                          "const": "urgent",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "urgent_overrides_quiet": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/audit": {
       "get": {
         "operationId": "getAudit",
@@ -106,6 +390,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -217,6 +505,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -569,6 +861,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -611,6 +907,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -694,6 +994,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -907,6 +1211,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -989,6 +1297,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1078,6 +1390,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1120,6 +1436,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1294,6 +1614,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1336,6 +1660,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1399,6 +1727,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1441,6 +1773,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1584,6 +1920,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1626,6 +1966,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1837,6 +2181,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -1879,6 +2227,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -2689,6 +3041,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -2731,6 +3087,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -2794,6 +3154,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -2836,6 +3200,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -2942,6 +3310,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -2984,6 +3356,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -3077,6 +3453,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -3119,6 +3499,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -3264,6 +3648,871 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices": {
+      "get": {
+        "operationId": "listDevices",
+        "summary": "Devices enrolled to the authenticated user.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "platform",
+                          "key_algorithm",
+                          "created_at",
+                          "enrolled_at",
+                          "last_seen_at",
+                          "revoked_at",
+                          "current"
+                        ],
+                        "properties": {
+                          "id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "platform": {
+                            "anyOf": [
+                              {
+                                "const": "web",
+                                "type": "string"
+                              },
+                              {
+                                "const": "desktop",
+                                "type": "string"
+                              },
+                              {
+                                "const": "mobile",
+                                "type": "string"
+                              },
+                              {
+                                "const": "cli",
+                                "type": "string"
+                              },
+                              {
+                                "const": "edge",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "key_algorithm": {
+                            "anyOf": [
+                              {
+                                "description": "SPKI DER public key, base64. Signatures are DER ECDSA over SHA-256.",
+                                "const": "ecdsa-p256",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "enrolled_at": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "last_seen_at": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "revoked_at": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "current": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "next_cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/challenges": {
+      "post": {
+        "operationId": "createDeviceChallenge",
+        "summary": "Ask for a nonce to sign. Single-use and short-lived; see spec §7.5 and migration 0020 for why this is a challenge rather than a self-signed assertion.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "device_id"
+                ],
+                "properties": {
+                  "device_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "nonce",
+                    "expires_in"
+                  ],
+                  "properties": {
+                    "nonce": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/enroll": {
+      "post": {
+        "operationId": "enrollDevice",
+        "summary": "Redeem a pairing code and register a device public key (spec §7.5). Unauthenticated: the code is the proof, and it is single-use.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "name",
+                  "platform",
+                  "public_key",
+                  "key_algorithm"
+                ],
+                "properties": {
+                  "code": {
+                    "minLength": 8,
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "type": "string"
+                  },
+                  "platform": {
+                    "anyOf": [
+                      {
+                        "const": "web",
+                        "type": "string"
+                      },
+                      {
+                        "const": "desktop",
+                        "type": "string"
+                      },
+                      {
+                        "const": "mobile",
+                        "type": "string"
+                      },
+                      {
+                        "const": "cli",
+                        "type": "string"
+                      },
+                      {
+                        "const": "edge",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "public_key": {
+                    "minLength": 32,
+                    "maxLength": 4096,
+                    "type": "string"
+                  },
+                  "key_algorithm": {
+                    "description": "SPKI DER public key, base64. Signatures are DER ECDSA over SHA-256.",
+                    "const": "ecdsa-p256",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "device_id",
+                    "organization_id",
+                    "access_token",
+                    "expires_in",
+                    "token_type"
+                  ],
+                  "properties": {
+                    "device_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "organization_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "token_type": {
+                      "const": "Bearer",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/enrollments": {
+      "post": {
+        "operationId": "createDeviceEnrollment",
+        "summary": "Mint a single-use pairing code for a new device (spec §7.5). The code is shown once and only its digest is stored.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "maxLength": 120,
+                    "type": "string"
+                  },
+                  "expires_in_minutes": {
+                    "minimum": 1,
+                    "maximum": 60,
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "enrollment_id",
+                    "code",
+                    "organization_id",
+                    "expires_at"
+                  ],
+                  "properties": {
+                    "enrollment_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "organization_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "format": "date-time",
+                      "description": "ISO-8601 instant in UTC.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/tokens": {
+      "post": {
+        "operationId": "createDeviceToken",
+        "summary": "Exchange a signed challenge for a short-lived access token (spec §7.5).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "device_id",
+                  "nonce",
+                  "signature"
+                ],
+                "properties": {
+                  "device_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  },
+                  "nonce": {
+                    "minLength": 16,
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "minLength": 32,
+                    "maxLength": 512,
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "device_id",
+                    "organization_id",
+                    "access_token",
+                    "expires_in",
+                    "token_type"
+                  ],
+                  "properties": {
+                    "device_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "organization_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "token_type": {
+                      "const": "Bearer",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/{deviceId}": {
+      "delete": {
+        "operationId": "revokeDevice",
+        "summary": "Revoke a device. Its key stops being accepted immediately; any token already issued to it expires within the session lifetime.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -3587,6 +4836,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -3952,6 +5205,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -4007,6 +5264,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -4164,6 +5425,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -4206,6 +5471,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -4248,6 +5517,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -4520,6 +5793,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -4665,6 +5942,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -4748,6 +6029,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5235,6 +6520,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5277,6 +6566,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5358,6 +6651,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5400,6 +6697,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5519,6 +6820,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5561,6 +6866,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5603,6 +6912,382 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications": {
+      "get": {
+        "operationId": "listNotifications",
+        "summary": "The signed-in person’s inbox. `interrupt` says whether each one earned an interruption when it arrived (spec §5.1); clients obey it rather than deciding.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Default `unread`. Dismissed notifications are never listed.",
+              "anyOf": [
+                {
+                  "const": "unread",
+                  "type": "string"
+                },
+                {
+                  "const": "all",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Default `unread`. Dismissed notifications are never listed."
+          },
+          {
+            "name": "undelivered",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "unread_count",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "space_id",
+                          "kind",
+                          "priority",
+                          "title",
+                          "body",
+                          "subject_type",
+                          "subject_id",
+                          "interrupt",
+                          "interrupt_reason",
+                          "created_at",
+                          "read_at"
+                        ],
+                        "properties": {
+                          "id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "space_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "priority": {
+                            "anyOf": [
+                              {
+                                "const": "low",
+                                "type": "string"
+                              },
+                              {
+                                "const": "normal",
+                                "type": "string"
+                              },
+                              {
+                                "const": "high",
+                                "type": "string"
+                              },
+                              {
+                                "const": "urgent",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "subject_type": {
+                            "anyOf": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "const": "evidence",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "mission",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "claim",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "open_loop",
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "subject_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "interrupt": {
+                            "type": "boolean"
+                          },
+                          "interrupt_reason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "read_at": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "unread_count": {
+                      "type": "integer"
+                    },
+                    "next_cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications/read": {
+      "post": {
+        "operationId": "markNotificationsRead",
+        "summary": "Mark specific notifications read, or all of them when `ids` is omitted.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "marked",
+                    "unread_count"
+                  ],
+                  "properties": {
+                    "marked": {
+                      "type": "integer"
+                    },
+                    "unread_count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5738,6 +7423,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5826,6 +7515,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5868,6 +7561,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -5923,6 +7620,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -6075,6 +7776,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -6399,6 +8104,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -6454,6 +8163,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -6730,6 +8443,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -6772,6 +8489,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -6941,6 +8662,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7117,6 +8842,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7159,6 +8888,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7201,6 +8934,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7286,6 +9023,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7328,6 +9069,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7478,6 +9223,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7520,6 +9269,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7614,6 +9367,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7656,6 +9413,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7747,6 +9508,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7789,6 +9554,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7844,6 +9613,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -7886,6 +9659,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -8041,6 +9818,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }
@@ -8083,6 +9864,10 @@
                       "format": "uuid",
                       "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                       "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }

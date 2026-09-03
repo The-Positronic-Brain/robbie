@@ -59,6 +59,11 @@ services:
       ROBBIE_API_PORT: 8080
       ROBBIE_OIDC_ISSUER: ${ROBBIE_OIDC_ISSUER:-https://dev-issuer.robbie.localhost}
       ROBBIE_OIDC_AUDIENCE: ${ROBBIE_OIDC_AUDIENCE:-robbie-brain-api}
+      # Device credentials (§7.5, ADR 0019). Unset, it falls back to the dev-issuer secret,
+      # from which a different signing key is derived — so a phone can pair against this stack
+      # out of the box, and a deployment that replaces the dev issuer can still keep devices.
+      ROBBIE_DEVICE_TOKEN_SECRET: ${ROBBIE_DEVICE_TOKEN_SECRET:-}
+      ROBBIE_DEVICE_TOKEN_TTL_SECONDS: ${ROBBIE_DEVICE_TOKEN_TTL_SECONDS:-3600}
       ROBBIE_OBJECT_STORE_ROOT: /var/lib/robbie/objects
       ROBBIE_LOG_LEVEL: ${ROBBIE_LOG_LEVEL:-info}
     ports:
@@ -111,8 +116,9 @@ services:
       # routed to a machine that can actually do the work (§15.2, ADR 0018). Turning it on
       # also needs ROBBIE_AI_WORKER_EXTRAS=transcription and a rebuild.
       ROBBIE_TRANSCRIPTION_PROVIDER: ${ROBBIE_TRANSCRIPTION_PROVIDER:-none}
-      # `small` rather than the `large-v3-turbo` default in .env.example: this container has no
-      # GPU, and turbo on CPU is slower than most people will wait for.
+      # `small` rather than the `large-v3-turbo` default in .env.example: this image has no CUDA
+      # in it and gets no GPU, and turbo on CPU is slower than most people will wait for.
+      # `docker-compose.gpu.yml` overlays both of these — see that file.
       ROBBIE_TRANSCRIPTION_MODEL: ${ROBBIE_TRANSCRIPTION_MODEL:-small}
       ROBBIE_TRANSCRIPTION_DEVICE: ${ROBBIE_TRANSCRIPTION_DEVICE:-cpu}
       ROBBIE_TRANSCRIPTION_COMPUTE_TYPE: ${ROBBIE_TRANSCRIPTION_COMPUTE_TYPE:-}

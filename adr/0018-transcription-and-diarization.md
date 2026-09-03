@@ -164,6 +164,38 @@ survives a fresh token is a revoked credential (§7.5) rather than an expiry, an
 a loop would turn an operator's mistake into a denial of service against their own token
 endpoint.
 
+### Running it on a GPU is an overlay, not a setting
+
+`ROBBIE_TRANSCRIPTION_DEVICE=cuda` on the default stack cannot work, and the reason is worth
+stating because the variable makes it look like it should: the default worker image is
+`python:3.12-slim` with no CUDA libraries in it, and the default compose service reserves no GPU.
+Both are deliberate — the base image is ~150 MB and a CUDA one is measured in gigabytes, and a
+self-hosted installation must not require a graphics card to transcribe a voice note.
+
+So the GPU path is `infra/compose/docker-compose.gpu.yml`, an overlay that swaps in
+`Dockerfile.python-cuda` and reserves the device. It also raises the default model, because
+`small` is a concession to CPU that no longer applies.
+
+The CUDA version in that image is load-bearing rather than incidental. A Blackwell card is
+compute capability 12.0, and a CUDA runtime older than 12.8 has no kernels for it — the failure
+is a driver or "no kernel image" error at model load, which reads like a broken installation
+rather than an unsupported one. `cudnn` rather than `base` for the same class of reason:
+CTranslate2 links cuDNN and cuBLAS when the model loads, not when the process starts.
+
+**A device name took down the whole worker.** Providers are built at import, so
+`ROBBIE_TRANSCRIPTION_DEVICE=gpu` — which CTranslate2 does not accept, though it is the obvious
+thing to type — raised during module load and crash-looped the container, taking `echo` and
+`embed` with it. Neither has any use for a GPU.
+
+Three changes. `gpu` and `nvidia` are accepted as names for `cuda`, and an unrecognised name now
+fails immediately naming the valid ones instead of surfacing from inside a third-party library.
+A CUDA device that will not load falls back to CPU with a warning — the usual cause is a host
+driver older than the container's CUDA runtime, which nothing can detect before a model is
+actually placed on the device, and a transcript arriving slowly beats no transcript. And a
+provider that cannot be built at all no longer propagates: §15.2 already says "capabilities
+describe this machine rather than this codebase", so the worker logs the reason, does not
+announce the capability, and keeps doing everything else it can.
+
 **Asking for speaker labels destroyed the transcript.** A job with `diarize` on a worker with no
 diarizer raised a permanent failure, on the theory that the server would route the retry to one
 that had a diarizer, or accept a transcript without speakers. Neither was implemented, and there

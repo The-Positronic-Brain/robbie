@@ -50,4 +50,34 @@ export class SqlPrincipalResolver implements PrincipalResolver {
       };
     });
   }
+
+  /**
+   * Resolve a device session via `resolve_device_session` (migration 0020).
+   *
+   * The user id in the token is checked against the device's owner rather than trusted. They
+   * can only disagree if a token was minted for one device and presented with another's claim,
+   * which a valid signature makes impossible — but "impossible given the signature" is the
+   * kind of reasoning that stops being true when a second token issuer is added, and the check
+   * is one comparison.
+   */
+  async resolveDevice(session: { userId: string; deviceId: string }): Promise<Principal | null> {
+    return withSystemTransaction(this.#pool, async (client) => {
+      const { rows } = await client.query<{
+        user_id: string;
+        issuer: string;
+        subject: string;
+      }>('SELECT user_id, issuer, subject FROM resolve_device_session($1)', [session.deviceId]);
+
+      const row = rows[0];
+      if (!row || row.user_id !== session.userId) return null;
+
+      return {
+        kind: 'user',
+        userId: row.user_id,
+        deviceId: session.deviceId,
+        issuer: row.issuer,
+        subject: row.subject,
+      };
+    });
+  }
 }

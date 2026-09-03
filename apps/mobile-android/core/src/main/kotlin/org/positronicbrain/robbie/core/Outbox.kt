@@ -116,8 +116,9 @@ interface OutboxDao {
         CachedNote::class,
         CachedTranscript::class,
         CachedMission::class,
+        CachedNotification::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class OutboxDatabase : RoomDatabase() {
@@ -192,6 +193,31 @@ abstract class OutboxDatabase : RoomDatabase() {
                       `id` TEXT NOT NULL,
                       `title` TEXT NOT NULL,
                       `state` TEXT NOT NULL,
+                      PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        /**
+         * Adds the notification inbox (§5.1).
+         *
+         * A hand-written migration cannot be checked by building or running the app — a fresh
+         * install creates the schema from the entities and never runs this. It was verified by
+         * temporarily setting `exportSchema = true` and diffing this DDL against the
+         * `createSql` Room generates for [CachedNotification]; do the same for the next one.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_notifications` (
+                      `id` TEXT NOT NULL,
+                      `json` TEXT NOT NULL,
+                      `createdAtEpochMs` INTEGER NOT NULL,
+                      `readAtEpochMs` INTEGER,
+                      `postedAtEpochMs` INTEGER,
                       PRIMARY KEY(`id`)
                     )
                     """.trimIndent(),

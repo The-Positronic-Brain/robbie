@@ -30,5 +30,6 @@ export { Review } from './views/Review';
 export { Search } from './views/Search';
 export { Audit } from './views/Audit';
 export { VoiceNotes } from './views/VoiceNotes';
+export { Attention } from './views/Attention';
 
-export { useReviewCount } from './hooks';
+export { useReviewCount, useUnreadCount } from './hooks';

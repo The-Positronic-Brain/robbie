@@ -29,4 +29,16 @@ export interface IdentityProvider {
 /** Resolves a verified token to a local principal. Implemented over `resolve_auth_identity`. */
 export interface PrincipalResolver {
   resolve(token: VerifiedToken): Promise<Principal | null>;
+  /**
+   * The same principal, reached by a device key instead of an OIDC token (spec §7.5).
+   *
+   * Returns the person, with the device attached — a device session acts for its owner and
+   * has no identity of its own downstream. It resolves the owner's own issuer/subject so that
+   * everything after this point, the journal and the audit trail included, cannot tell which
+   * credential was presented; the difference is recorded on the request, not on the principal.
+   *
+   * Null when the device has been revoked or its owner deleted, which is what makes revocation
+   * bite at the next request rather than at the next token.
+   */
+  resolveDevice(session: { userId: string; deviceId: string }): Promise<Principal | null>;
 }

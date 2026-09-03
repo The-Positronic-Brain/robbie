@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The status-bar mark.
+
+  A single path in one colour, because Android tints status-bar icons to the system's own
+  colour and discards everything else: a multi-colour icon here renders as a white blob. This
+  is the brand mark reduced to what survives that — a node with three connections, which is
+  what the wordmark's glyph is about.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,7.2m-2.6,0a2.6,2.6 0,1 1,5.2 0a2.6,2.6 0,1 1,-5.2 0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5.6,17.2m-2.2,0a2.2,2.2 0,1 1,4.4 0a2.2,2.2 0,1 1,-4.4 0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M18.4,17.2m-2.2,0a2.2,2.2 0,1 1,4.4 0a2.2,2.2 0,1 1,-4.4 0" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:pathData="M10.4,9.1 L7,15.3 M13.6,9.1 L17,15.3 M7.8,17.2 L16.2,17.2" />
+</vector>

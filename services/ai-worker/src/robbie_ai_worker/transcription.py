@@ -275,9 +275,32 @@ class FasterWhisperProvider(TranscriptionProvider):
             resolved_device,
             resolved_compute,
         )
-        self._model = WhisperModel(
-            model_name, device=resolved_device, compute_type=resolved_compute
-        )
+        try:
+            self._model = WhisperModel(
+                model_name, device=resolved_device, compute_type=resolved_compute
+            )
+        except Exception as error:
+            if resolved_device == "cpu":
+                raise
+            # A GPU that will not load is a reason to be slower, not a reason to do nothing.
+            #
+            # The usual cause is a host driver older than the container's CUDA runtime, which
+            # neither `torch.cuda.is_available()` nor anything else here can see in advance —
+            # it surfaces only when a model is actually placed on the device. Falling back keeps
+            # transcription working; the warning is loud because a machine quietly running an
+            # order of magnitude slower than its operator believes is its own kind of failure.
+            logger.warning(
+                "could not load faster-whisper on %s (%s); falling back to CPU. "
+                "Set ROBBIE_TRANSCRIPTION_DEVICE=cpu to make this the intended configuration.",
+                resolved_device,
+                error,
+            )
+            resolved_device = "cpu"
+            resolved_compute = compute_type or "int8"
+            self._model = WhisperModel(
+                model_name, device=resolved_device, compute_type=resolved_compute
+            )
+
         self.model_id = f"faster-whisper/{model_name}"
         self.device = resolved_device
 
@@ -400,15 +423,56 @@ def decode_to_wav(source: Path, destination: Path) -> Path:
     return destination
 
 
+#: What an operator may write, and what CTranslate2 and torch actually accept.
+#:
+#: `gpu` is here because it is the obvious thing to type and CTranslate2 does not take it —
+#: `ValueError: unsupported device gpu`, raised from inside a third-party library, is a poor
+#: answer to a reasonable guess.
+_DEVICE_ALIASES = {
+    "auto": "auto",
+    "cpu": "cpu",
+    "cuda": "cuda",
+    "gpu": "cuda",
+    "nvidia": "cuda",
+}
+
+
 def _resolve_device(device: str) -> str:
-    if device != "auto":
-        return device
+    """The device to ask for, from what the operator wrote.
+
+    Raises on a name that is neither an alias nor a real device, rather than passing it down to
+    fail somewhere less legible. `auto` probes, and probing is allowed to fail: a machine with no
+    torch, or with a driver too old for its CUDA runtime, is a CPU machine.
+    """
+    resolved = _DEVICE_ALIASES.get(device.strip().lower())
+    if resolved is None:
+        raise ValueError(
+            f"ROBBIE_TRANSCRIPTION_DEVICE={device!r} is not a device. "
+            f"Use one of: {', '.join(sorted(set(_DEVICE_ALIASES)))}."
+        )
+    if resolved != "auto":
+        return resolved
+
+    # CTranslate2 first, because it is the library that will actually run the transcription —
+    # and because it is the one that is always here. `transcription` deliberately does not pull
+    # torch (that is the `diarization` extra), so asking torch on a GPU image with only the
+    # transcription extra installed answers "no CUDA" on a machine where CUDA works fine.
+    try:
+        import ctranslate2
+
+        if ctranslate2.get_cuda_device_count() > 0:
+            return "cuda"
+    except Exception:
+        pass
+
     try:
         import torch
 
         return "cuda" if torch.cuda.is_available() else "cpu"
-    except ImportError:
-        # faster-whisper does not require torch; without it, assume CPU rather than crash.
+    except Exception:
+        # Neither library is here, or probing itself raised — `torch.cuda.is_available()` does
+        # that on some broken driver installs. Either way this is a CPU machine, and saying so
+        # is better than refusing to start.
         return "cpu"
 
 

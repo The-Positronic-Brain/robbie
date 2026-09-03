@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 import { Type } from '@sinclair/typebox';
 import { SignJWT } from 'jose';
 import type { Pool } from 'pg';
@@ -42,6 +43,11 @@ interface WorkerRouteDeps {
   pool: Pool;
   config: ApiConfig;
   store: ObjectStore;
+  /**
+   * For the notifications a completing or dying job raises (§5.1). Optional: a worker that
+   * finishes its job successfully must not be told it failed because nobody was listening.
+   */
+  broadcaster?: Broadcaster;
 }
 
 const WORKER_TOKEN_TTL_SECONDS = 3600;
@@ -50,7 +56,7 @@ export async function registerWorkerRoutes(
   app: FastifyInstance,
   deps: WorkerRouteDeps,
 ): Promise<void> {
-  const { pool, config, store } = deps;
+  const { pool, config, store, broadcaster } = deps;
 
   const secret = config.devIssuerSecret ? new TextEncoder().encode(config.devIssuerSecret) : null;
 
@@ -264,15 +270,21 @@ export async function registerWorkerRoutes(
       const principal = await workerPrincipal(request);
       const body = request.body as typeof JobCompletion.static;
       const { id } = request.params as { id: string };
-      const result = await completeJob(pool, principal, id, {
-        output: body.output,
-        ...(body.model_id !== undefined ? { modelId: body.model_id } : {}),
-        ...(body.prompt_version !== undefined ? { promptVersion: body.prompt_version } : {}),
-        ...(body.duration_ms !== undefined ? { durationMs: body.duration_ms } : {}),
-        // The model's own confidence (§11.3). Dropped here originally, which left every
-        // transcript's `transcript_confidence` null however certain the decoder had been.
-        ...(body.confidence !== undefined ? { confidence: body.confidence } : {}),
-      });
+      const result = await completeJob(
+        pool,
+        principal,
+        id,
+        {
+          output: body.output,
+          ...(body.model_id !== undefined ? { modelId: body.model_id } : {}),
+          ...(body.prompt_version !== undefined ? { promptVersion: body.prompt_version } : {}),
+          ...(body.duration_ms !== undefined ? { durationMs: body.duration_ms } : {}),
+          // The model's own confidence (§11.3). Dropped here originally, which left every
+          // transcript's `transcript_confidence` null however certain the decoder had been.
+          ...(body.confidence !== undefined ? { confidence: body.confidence } : {}),
+        },
+        broadcaster,
+      );
       return { accepted: result.accepted };
     },
   );
@@ -292,11 +304,17 @@ export async function registerWorkerRoutes(
       const principal = await workerPrincipal(request);
       const body = request.body as typeof JobFailure.static;
       const { id } = request.params as { id: string };
-      await failJob(pool, principal, id, {
-        errorCode: body.error_code,
-        message: body.message,
-        ...(body.retryable !== undefined ? { retryable: body.retryable } : {}),
-      });
+      await failJob(
+        pool,
+        principal,
+        id,
+        {
+          errorCode: body.error_code,
+          message: body.message,
+          ...(body.retryable !== undefined ? { retryable: body.retryable } : {}),
+        },
+        broadcaster,
+      );
       void reply.code(204);
       return null;
     },

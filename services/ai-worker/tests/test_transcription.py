@@ -12,6 +12,8 @@ that what a model proposes can be traced to what it actually observed.
 
 from __future__ import annotations
 
+import pytest
+
 from robbie_ai_worker.transcription import (
     SpeakerTurn,
     TranscriptSegment,
@@ -151,3 +153,99 @@ def test_labels_are_renumbered_by_first_appearance() -> None:
 def test_relabelling_an_undiarized_transcript_changes_nothing() -> None:
     segments = [TranscriptSegment(start=0.0, end=1.0, text="alone")]
     assert relabel_speakers(segments) == segments
+
+
+# ---------------------------------------------------------------------------
+# Device configuration
+# ---------------------------------------------------------------------------
+
+
+def test_gpu_is_accepted_as_a_name_for_cuda() -> None:
+    """`gpu` is the obvious thing to type, and CTranslate2 does not take it.
+
+    Passing it through produced `ValueError: unsupported device gpu` from inside a third-party
+    library — and, because providers are built at import, crash-looped the whole worker.
+    """
+    from robbie_ai_worker.transcription import _resolve_device
+
+    assert _resolve_device("gpu") == "cuda"
+    assert _resolve_device("GPU") == "cuda"
+    assert _resolve_device("nvidia") == "cuda"
+    assert _resolve_device(" cuda ") == "cuda"
+    assert _resolve_device("cpu") == "cpu"
+
+
+def test_an_unknown_device_says_what_the_options_are() -> None:
+    from robbie_ai_worker.transcription import _resolve_device
+
+    with pytest.raises(ValueError) as caught:
+        _resolve_device("metal")
+
+    message = str(caught.value)
+    # Named here rather than left to fail somewhere less legible.
+    assert "ROBBIE_TRANSCRIPTION_DEVICE" in message
+    assert "cpu" in message and "cuda" in message
+
+
+def test_auto_settles_on_cpu_when_probing_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A machine whose driver is too old for its CUDA runtime is a CPU machine.
+
+    `torch.cuda.is_available()` raises outright on some broken installs, and refusing to start
+    over it would be answering "can this use a GPU?" with "then nothing runs at all".
+    """
+    import builtins
+
+    from robbie_ai_worker.transcription import _resolve_device
+
+    real_import = builtins.__import__
+
+    def explode(name: str, *args: object, **kwargs: object) -> object:
+        if name == "torch":
+            raise RuntimeError("CUDA driver version is insufficient for CUDA runtime version")
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", explode)
+    assert _resolve_device("auto") == "cpu"
+
+
+def test_auto_asks_ctranslate2_before_torch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The GPU image has CTranslate2 and no torch, and CUDA works on it.
+
+    `transcription` does not pull torch — that is the `diarization` extra — so probing torch
+    first answered "no CUDA" on a machine where a model loads on the GPU perfectly well. Found
+    by running the built image, not by reading it.
+    """
+    import sys
+    import types
+
+    from robbie_ai_worker import transcription
+
+    fake = types.ModuleType("ctranslate2")
+    fake.get_cuda_device_count = lambda: 1  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+
+    assert transcription._resolve_device("auto") == "cuda"
+
+
+def test_auto_is_cpu_when_ctranslate2_sees_no_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    import types
+
+    from robbie_ai_worker import transcription
+
+    fake = types.ModuleType("ctranslate2")
+    fake.get_cuda_device_count = lambda: 0  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_torch(name: str, *args: object, **kwargs: object) -> object:
+        if name == "torch":
+            raise ImportError("no torch in the transcription-only image")
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", no_torch)
+    assert transcription._resolve_device("auto") == "cpu"

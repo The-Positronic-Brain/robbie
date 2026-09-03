@@ -11,6 +11,17 @@ export interface ApiConfig {
   oidcAudience: string;
   /** Dev-issuer signing secret. Absent in any deployment using a real OIDC provider. */
   devIssuerSecret: string | null;
+  /**
+   * Signs device-key sessions (spec §7.5). Null disables device credentials entirely — the
+   * routes are not registered and a device token cannot verify.
+   *
+   * Separate from the OIDC provider on purpose: a device key answers "which registered device
+   * is this, acting for that person", which no identity provider knows about, and which must
+   * keep working when the dev issuer is replaced by a real one.
+   */
+  deviceTokenSecret: string | null;
+  /** Lifetime of a device access token. Short: a device mints another whenever it likes. */
+  deviceTokenTtlSeconds: number;
   objectStoreRoot: string;
   logLevel: string;
 }
@@ -34,12 +45,24 @@ export function loadConfig(): ApiConfig {
     );
   }
 
+  /*
+   * Falls back to the dev-issuer secret so the local profile works from one setting, and is
+   * still a different signing key: `DeviceSessions` derives its own via HKDF, so a token minted
+   * for one purpose cannot be presented for the other even where the input material is shared.
+   */
+  // `|| devSecret`, not `??`: Docker Compose passes an unset variable through as the empty
+  // string, and `??` would keep it — leaving device auth quietly disabled with a variable that
+  // looks set.
+  const deviceSecret = process.env.ROBBIE_DEVICE_TOKEN_SECRET?.trim() || devSecret;
+
   return {
     host: env('ROBBIE_API_HOST', '0.0.0.0'),
     port: Number.parseInt(env('ROBBIE_API_PORT', '8080'), 10),
     oidcIssuer: env('ROBBIE_OIDC_ISSUER', 'https://dev-issuer.robbie.localhost'),
     oidcAudience: env('ROBBIE_OIDC_AUDIENCE', 'robbie-brain-api'),
     devIssuerSecret: devSecret,
+    deviceTokenSecret: deviceSecret,
+    deviceTokenTtlSeconds: Number.parseInt(env('ROBBIE_DEVICE_TOKEN_TTL_SECONDS', '3600'), 10),
     objectStoreRoot: env('ROBBIE_OBJECT_STORE_ROOT', './var/objects'),
     logLevel: env('ROBBIE_LOG_LEVEL', 'info'),
   };

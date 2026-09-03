@@ -43,6 +43,8 @@ authenticated user → explicit space scope → POST /v1/captures
 | Journal: commands, events, idempotency, outbox, audit      | Working                                                     | `tests/integration/journal.test.ts`              |
 | Evidence: text, audio, versions, segments                  | Working; resumable upload sessions (§17.2) for audio        | `tests/integration/voice-notes.test.ts`          |
 | Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer     | ADR: §7.5 provider deferred                      |
+| Device credentials                                         | Keystore key pair, single-use pairing, signed challenges    | `tests/integration/device-auth.test.ts` — 15     |
+| Attention: notifications and the interruption budget       | Server decides once and records why; inbox always complete  | `tests/integration/attention.test.ts` — 13       |
 | Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`                | `tests/integration/`                             |
 | Missions, claims, contradictions, truth maintenance        | Working                                                     | `tests/integration/cognition.test.ts`            |
 | Compute worker protocol                                    | Client and server endpoints                                 | `tests/integration/worker-protocol.test.ts`      |
@@ -55,8 +57,8 @@ authenticated user → explicit space scope → POST /v1/captures
 | Transcription and speaker diarization                      | Worker handler; off unless configured (§18)                 | `services/ai-worker/tests/`                      |
 | Correcting a transcript, and citing a line as a claim      | Keeps what the model produced; citation reaches the pack    | `tests/integration/voice-notes.test.ts`          |
 | Offline outbox: recordings **and** decisions               | `POST /v1/client-commands/batch`, ordered, not atomic       | `tests/integration/client-commands.test.ts` — 12 |
-| Android app                                                | Capture, correct and cite offline; reads from a local cache | `:core:testDebugUnitTest` — 51                   |
-| Watch apps, device auth, notifications, iOS parity         | **Not yet — the rest of Fase 5**                            | ADR 0017                                         |
+| Android app                                                | Capture, correct and cite offline; plays back; pairs by key | `:core:testDebugUnitTest` — 60                   |
+| Watch apps and iOS parity                                  | **Not yet — the rest of Fase 5**                            | ADR 0017                                         |
 | Actions and connectors                                     | Not yet — Fase 6                                            | —                                                |
 
 Fase 5's gate is _"a voice capture made offline syncs, becomes reviewable evidence, and appears
@@ -68,9 +70,17 @@ context pack.
 **It has never been run from a real phone.** That is the honest remaining step, and it is
 deliberately not claimed by any test above.
 
-Still missing from Fase 5: device registration (§7.5 — the `devices` table exists, per-device
-credentials do not), push notifications, iOS parity with Android, and the two watch apps
+Still missing from Fase 5: iOS parity with Android, and the two watch apps
 ([ADR 0017](adr/0017-mobile-and-watch-clients.md)).
+
+Device credentials ([ADR 0019](adr/0019-device-credentials.md)) and notifications
+([ADR 0020](adr/0020-attention-and-the-interruption-budget.md)) landed on 2026-09-03. A phone
+now holds a key pair in its own hardware keystore and signs a server-issued nonce for each
+session, so a lost device is revoked on its own without touching the person's other sessions —
+§7.5's rule that a device never reuses a human session is finally structural rather than
+aspirational. Notification delivery to phones is **polling, not push**: fifteen-minute
+WorkManager passes plus an immediate check when the app opens. Firebase would be faster and
+would also mean an air-gapped Brain Server could not reach its owner's phone without Google.
 
 Roadmap: [`docs/plan-tecnico-v0.2.md`](docs/plan-tecnico-v0.2.md) §27.
 
@@ -173,7 +183,8 @@ pnpm test:rls          # the multi-tenant non-interference matrix
 ### The web workspace
 
 ```bash
-docker compose -f infra/compose/docker-compose.yml up -d   # includes the web container
+pnpm up            # docker compose, with .env
+pnpm up:gpu        # the same, plus CUDA transcription — needs an NVIDIA GPU
 open http://localhost:8081
 ```
 
@@ -209,6 +220,38 @@ the brain and out of date, never taken in, or gone.
 The token is verified before it is stored, kept with owner-only permissions, and never handed
 to the WebView. See [ADR 0016](adr/0016-desktop-local-bridge.md) and
 [`apps/desktop`](apps/desktop/README.md).
+
+### The Android app
+
+```bash
+pnpm dev:pair                          # a single-use pairing code, valid ten minutes
+```
+
+Then, in the app: the server's address, that code, and a name for the phone. Nothing secret is
+typed. The phone generates a P-256 key pair in its hardware keystore, sends only the public
+half, and signs a server-issued nonce for every session after that — so the credential cannot
+be read off the device, expires within the hour, and is revoked on its own from
+`/inbox` in the web workspace ([ADR 0019](adr/0019-device-credentials.md)).
+
+Recording works with no signal. So does opening a note you have opened before, correcting its
+transcript, and citing a line — all three queue on the phone and drain in order when a
+connection returns (§17.3). Tapping a line in a transcript seeks the recording to the moment it
+was spoken, which is what makes correcting one possible: a person asked to fix a misheard word
+without hearing the word is being asked to guess.
+
+Building it needs an Android SDK; see [`apps/mobile-android`](apps/mobile-android/README.md),
+which also documents how to verify a Room migration before someone's phone runs it.
+
+### Notifications
+
+A transcript takes minutes and the person who dictated it has put their phone away. Robbie tells
+them — and decides **once, on the server**, whether that was worth an interruption, against the
+budget they set in `/inbox`: quiet hours in their own time zone, a cap per hour, a minimum
+priority. The decision and its reason are recorded on the notification, so "held during your
+quiet hours" is something a person can read afterwards rather than a silence they have to
+interpret ([ADR 0020](adr/0020-attention-and-the-interruption-budget.md)).
+
+The inbox is always complete. Only the interruption is rationed.
 
 ### Handing a mission between two agents
 

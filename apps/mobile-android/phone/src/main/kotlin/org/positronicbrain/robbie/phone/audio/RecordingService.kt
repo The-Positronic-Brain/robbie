@@ -47,6 +47,10 @@ class RecordingService : Service() {
     private var output: File? = null
     private var startedAtElapsed: Long = 0
 
+    init {
+        instance = this
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -132,6 +136,7 @@ class RecordingService : Service() {
 
     override fun onDestroy() {
         end()
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
@@ -165,9 +170,31 @@ class RecordingService : Service() {
 
     data class RecordingState(val recording: Boolean = false, val startedAtElapsed: Long = 0)
 
+    /**
+     * The microphone's current level, 0..32767.
+     *
+     * Read on demand rather than pushed, because `MediaRecorder.getMaxAmplitude` is
+     * destructive: each call returns the peak *since the last call* and resets the counter.
+     * Two readers would each see a fraction of the signal, so exactly one — the interface's
+     * animation loop — asks, and only while the screen is on.
+     *
+     * It exists to answer "is this thing hearing me", which is the question that makes people
+     * re-record a note that was recorded perfectly well.
+     */
+    fun amplitude(): Int = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+
     data class Recording(val file: File, val mediaType: String, val durationMs: Long)
 
     companion object {
+        /**
+         * The running service, for the level reader alone.
+         *
+         * A static reference to a Service is ordinarily a leak; it is safe here because it is
+         * cleared in `onDestroy` and because this service's whole lifetime is one recording.
+         */
+        @Volatile
+        private var instance: RecordingService? = null
+
         const val MEDIA_TYPE = "audio/ogg"
 
         private const val ACTION_START = "org.positronicbrain.robbie.START_RECORDING"
@@ -186,6 +213,15 @@ class RecordingService : Service() {
          */
         private val state = MutableStateFlow(RecordingState())
         val recordingState: StateFlow<RecordingState> = state.asStateFlow()
+
+        /**
+         * The live level, for whoever is drawing it.
+         *
+         * A static hook into the running service instance rather than a flow: see
+         * [RecordingService.amplitude] for why there can only be one reader, and a flow with
+         * one permitted collector would be a lie about what it is.
+         */
+        fun currentAmplitude(): Int = instance?.amplitude() ?: 0
 
         /** A finished recording, or null when nothing usable was captured. */
         private val finished = MutableSharedFlow<Recording?>(extraBufferCapacity = 4)

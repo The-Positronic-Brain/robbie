@@ -1,0 +1,45 @@
+# ai-worker, on a GPU — the CUDA counterpart of Dockerfile.python.
+#
+# A separate file rather than a build arg on that one. The two images differ in more than a
+# base: this one has no Python until apt installs it, and Ubuntu's is externally managed
+# (PEP 668) so the install goes into a virtualenv. Threading both paths through one Dockerfile
+# with conditionals hides that, and hides it in the file people read to find out what is
+# actually in the image.
+#
+# The trust boundary is unchanged (spec §2.5): no database driver, no connection string, no
+# migrations. It talks to brain-api over HTTP and nothing else.
+#
+# 12.8 rather than a 12.2-era image because that is what a Blackwell card (sm_120) needs; older
+# CUDA runtimes have no kernels for it. `cudnn` rather than `base` because CTranslate2 links
+# cuDNN and cuBLAS at load time, and a `base` image gets you as far as a driver error.
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04 AS base
+ENV PYTHONUNBUFFERED=1
+WORKDIR /app
+
+RUN apt-get update \
+ && apt-get install --no-install-recommends -y python3 python3-venv \
+ && rm -rf /var/lib/apt/lists/*
+
+# Ubuntu marks its system Python externally managed, and installing over it is how a container
+# ends up with two package managers disagreeing about the same tree.
+ENV VIRTUAL_ENV=/opt/venv
+RUN python3 -m venv "$VIRTUAL_ENV"
+ENV PATH="$VIRTUAL_ENV/bin:$PATH"
+
+# `transcription` at minimum — an image this size exists to run a model, and building it
+# without one would be paying three gigabytes for the CPU worker's job.
+ARG EXTRAS="transcription"
+
+COPY services/ai-worker/pyproject.toml ./
+COPY services/ai-worker/src ./src
+RUN pip install --no-cache-dir ".${EXTRAS:+[$EXTRAS]}"
+
+# Runs unprivileged. Access to the GPU is granted by the container runtime, not by being root.
+RUN useradd --create-home --uid 10001 worker
+
+ENV HF_HOME=/home/worker/.cache/huggingface
+RUN mkdir -p "$HF_HOME" && chown -R worker:worker /home/worker/.cache
+
+USER worker
+
+CMD ["python", "-m", "robbie_ai_worker.main"]

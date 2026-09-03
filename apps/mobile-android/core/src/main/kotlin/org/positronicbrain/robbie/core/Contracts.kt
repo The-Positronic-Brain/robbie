@@ -300,3 +300,105 @@ interface CommandApi {
     suspend fun me(): MeResponse
     suspend fun submitClientCommands(commands: List<CommandEnvelope>): ClientCommandBatchResult
 }
+
+// --- Device credentials (spec §7.5) ------------------------------------------------------
+
+/** What the phone sends to redeem a pairing code. The private key has no field here. */
+@Serializable
+data class EnrollDeviceBody(
+    val code: String,
+    val name: String,
+    val platform: String = "mobile",
+    @SerialName("public_key") val publicKey: String,
+    @SerialName("key_algorithm") val keyAlgorithm: String = "ecdsa-p256",
+)
+
+@Serializable
+data class DeviceSession(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("organization_id") val organizationId: String,
+    @SerialName("access_token") val accessToken: String,
+    /** Seconds. Short by design — the phone mints another whenever it needs one. */
+    @SerialName("expires_in") val expiresIn: Long,
+)
+
+@Serializable
+data class ChallengeBody(@SerialName("device_id") val deviceId: String)
+
+@Serializable
+data class Challenge(
+    val nonce: String,
+    @SerialName("expires_in") val expiresIn: Long,
+)
+
+@Serializable
+data class DeviceTokenBody(
+    @SerialName("device_id") val deviceId: String,
+    val nonce: String,
+    val signature: String,
+)
+
+// --- Attention (spec §5.1) ----------------------------------------------------------------
+
+/**
+ * One notification.
+ *
+ * `interrupt` is the server's decision, not a suggestion. This app posts a system notification
+ * for the ones that carry it and files the rest silently in the inbox — the interruption
+ * budget lives in one place so that a phone and a laptop cannot disagree about whether 03:00
+ * was a reasonable time to buzz.
+ */
+@Serializable
+data class Notification(
+    val id: String,
+    @SerialName("space_id") val spaceId: String? = null,
+    val kind: String,
+    val priority: String = "normal",
+    val title: String,
+    val body: String? = null,
+    @SerialName("subject_type") val subjectType: String? = null,
+    @SerialName("subject_id") val subjectId: String? = null,
+    val interrupt: Boolean = true,
+    @SerialName("interrupt_reason") val interruptReason: String? = null,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("read_at") val readAt: String? = null,
+)
+
+@Serializable
+data class NotificationList(
+    val items: List<Notification> = emptyList(),
+    @SerialName("unread_count") val unreadCount: Int = 0,
+)
+
+@Serializable
+data class MarkNotificationsReadBody(val ids: List<String>? = null)
+
+@Serializable
+data class MarkNotificationsReadResult(
+    val marked: Int = 0,
+    @SerialName("unread_count") val unreadCount: Int = 0,
+)
+
+@Serializable
+data class AttentionPreferences(
+    @SerialName("quiet_from") val quietFrom: String? = null,
+    @SerialName("quiet_to") val quietTo: String? = null,
+    @SerialName("time_zone") val timeZone: String = "UTC",
+    @SerialName("max_interruptions_per_hour") val maxInterruptionsPerHour: Int = 4,
+    @SerialName("min_priority") val minPriority: String = "normal",
+    @SerialName("urgent_overrides_quiet") val urgentOverridesQuiet: Boolean = true,
+)
+
+@Serializable
+data class DeviceSummary(
+    val id: String,
+    val name: String,
+    val platform: String,
+    @SerialName("last_seen_at") val lastSeenAt: String? = null,
+    @SerialName("revoked_at") val revokedAt: String? = null,
+    /** True for the device making the request — the one whose key signed this token. */
+    val current: Boolean = false,
+)
+
+@Serializable
+data class DeviceListResponse(val items: List<DeviceSummary> = emptyList())

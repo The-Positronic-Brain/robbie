@@ -1,5 +1,6 @@
 import { NavLink, Route, Routes } from 'react-router-dom';
 import {
+  Attention,
   Audit,
   ErrorNote,
   Loading,
@@ -11,6 +12,7 @@ import {
   VoiceNotes,
   useReviewCount,
   useSession,
+  useUnreadCount,
 } from '@robbie/ui';
 import { webSessionAdapter } from './lib/web-session';
 import { SignIn } from './views/SignIn';
@@ -54,6 +56,7 @@ function Shell() {
             <Route path="/review" element={<Review />} />
             <Route path="/voice" element={<VoiceNotes />} />
             <Route path="/search" element={<Search />} />
+            <Route path="/inbox" element={<Attention />} />
             <Route path="/audit" element={<Audit />} />
           </Routes>
         )}
@@ -65,6 +68,7 @@ function Shell() {
 function Sidebar() {
   const { me, signOut } = useSession();
   const pending = useReviewCount();
+  const unread = useUnreadCount();
 
   return (
     <nav className="sidebar" aria-label="Main">
@@ -89,6 +93,10 @@ function Sidebar() {
         </NavLink>
         <NavLink to="/search" className={link}>
           Search
+        </NavLink>
+        <NavLink to="/inbox" className={link}>
+          <span>Inbox</span>
+          {unread ? <span className="nav__count">{unread}</span> : null}
         </NavLink>
         <NavLink to="/audit" className={link}>
           Audit

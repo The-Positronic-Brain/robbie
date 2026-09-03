@@ -8,11 +8,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.positronicbrain.robbie.core.AttentionPreferences
 import org.positronicbrain.robbie.core.AudioEvidence
 import org.positronicbrain.robbie.core.AudioEvidenceDetail
 import org.positronicbrain.robbie.core.CommandDao
-import org.positronicbrain.robbie.core.Credentials
+import org.positronicbrain.robbie.core.DeviceSummary
 import org.positronicbrain.robbie.core.MissionListItem
+import org.positronicbrain.robbie.core.Notification
 import org.positronicbrain.robbie.core.OutboxDao
 import org.positronicbrain.robbie.core.OutboxNote
 import org.positronicbrain.robbie.core.PendingCommand
@@ -24,29 +26,38 @@ import org.positronicbrain.robbie.core.transcriptCorrectionCommand
 import org.positronicbrain.robbie.core.transcriptPatches
 import org.positronicbrain.robbie.phone.RobbieApp
 import org.positronicbrain.robbie.phone.audio.RecordingService
+import org.positronicbrain.robbie.phone.sync.InboxWorker
 import org.positronicbrain.robbie.phone.sync.UploadWorker
 
 data class NotesState(
-    val signedIn: Boolean = false,
+    /** True once this phone holds a device credential (spec §7.5). */
+    val paired: Boolean = false,
     val spaceId: String? = null,
     val queued: List<OutboxNote> = emptyList(),
     /** Decisions waiting for a network: corrections and citations (§17.3). */
     val queuedCommands: List<PendingCommand> = emptyList(),
     val notes: List<AudioEvidence> = emptyList(),
     val open: AudioEvidenceDetail? = null,
+    /** Set while a note is being fetched and there was nothing cached to show meanwhile. */
+    val openingNote: Boolean = false,
     val missions: List<MissionListItem> = emptyList(),
+    /** The inbox (§5.1). Cached, so it is readable with no signal. */
+    val notifications: List<Notification> = emptyList(),
+    val unreadCount: Int = 0,
+    val preferences: AttentionPreferences? = null,
+    val devices: List<DeviceSummary> = emptyList(),
     val error: String? = null,
     val loading: Boolean = false,
     /**
      * A refresh the person asked for, by pulling the list down.
      *
-     * Kept apart from [loading], which belongs to signing in. A pull-to-refresh spinner that
-     * also appears while a note uploads would be reporting the wrong thing — the person asked
-     * "is there anything new", and the honest answer is about that question only.
+     * Kept apart from [loading], which belongs to pairing. A pull-to-refresh spinner that also
+     * appeared while a note uploaded would be reporting the wrong thing — the person asked "is
+     * there anything new", and the honest answer is about that question only.
      */
     val refreshing: Boolean = false,
-    /** Set after a line is cited, so the screen can say where the claim went. */
-    val lastProposal: String? = null,
+    /** A short confirmation to show once, then dismiss. */
+    val message: String? = null,
     val savingTranscript: Boolean = false,
     /**
      * The screen is showing what the phone remembered, not what the server currently holds.
@@ -58,7 +69,7 @@ data class NotesState(
 )
 
 /**
- * State for the one screen this app has.
+ * The state behind every screen.
  *
  * The ordering that matters: a recording becomes an outbox row before any network call is
  * attempted, and the screen shows queued notes above sent ones. Someone who records on a train
@@ -72,7 +83,7 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
     val state: StateFlow<NotesState> = _state.asStateFlow()
 
     init {
-        _state.value = _state.value.copy(signedIn = app.credentials.load() != null)
+        _state.value = _state.value.copy(paired = app.credentials.load() != null)
         viewModelScope.launch {
             dao.watchAll().collect { queued -> _state.value = _state.value.copy(queued = queued) }
         }
@@ -91,10 +102,17 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
     private suspend fun showCached(): Boolean {
         val notes = app.cache.notes()
         val missions = app.cache.missions()
-        if (notes.isEmpty() && missions.isEmpty()) return false
+        val notifications = app.cache.notifications()
+        if (notes.isEmpty() && missions.isEmpty() && notifications.isEmpty()) return false
         _state.value = _state.value.copy(
             notes = if (notes.isEmpty()) _state.value.notes else notes,
             missions = if (missions.isEmpty()) _state.value.missions else missions,
+            notifications = if (notifications.isEmpty()) {
+                _state.value.notifications
+            } else {
+                notifications
+            },
+            unreadCount = app.cache.unreadCount(),
             // Where a new recording goes when `/v1/me` cannot be reached. Taken from the last
             // note this phone saw, so recording works on a cold start with no signal — which is
             // the situation the whole outbox exists for.
@@ -104,38 +122,54 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
         return true
     }
 
-    fun signIn(baseUrl: String, token: String, organizationId: String) {
+    /**
+     * Pair this phone with a Brain Server (spec §7.5).
+     *
+     * The code is single-use and short-lived, so the failure people will actually hit is a
+     * mistyped or expired one — and the message has to say which, because "not valid" sends
+     * someone to re-read a code that was correct ten minutes ago.
+     */
+    fun pair(baseUrl: String, code: String, deviceName: String) {
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = true, error = null)
-            app.credentials.save(Credentials.Session(baseUrl.trimEnd('/'), token, organizationId))
             try {
-                // Verified before it is trusted, so a bad token is rejected here rather than
-                // silently failing on the first upload hours later.
+                app.deviceAuth.pair(baseUrl, code, deviceName.ifBlank { "Phone" })
+                // Proves the whole exchange rather than just the enrollment: this is the first
+                // request that uses a device token, and if it fails the pairing is worthless.
                 val me = app.client()!!.me()
                 _state.value = _state.value.copy(
-                    signedIn = true,
+                    paired = true,
                     spaceId = me.spaces.firstOrNull()?.id,
                     loading = false,
                 )
                 refresh()
+                InboxWorker.schedule(app)
+                UploadWorker.enqueue(app)
             } catch (error: Exception) {
-                app.credentials.clear()
+                app.deviceAuth.unpair()
                 _state.value = _state.value.copy(
-                    signedIn = false,
+                    paired = false,
                     loading = false,
-                    error = error.message ?: "The Brain Server did not accept that token.",
+                    error = error.message
+                        ?: "That did not work. Check the address and ask for a new code.",
                 )
             }
         }
     }
 
-    fun signOut() {
-        app.credentials.clear()
-        // Nothing of the previous person is left readable on this device (§19.5). Queued work is
-        // deliberately kept: it belongs to whoever signs back in to the same server, and
-        // discarding it here would delete something they did.
+    /**
+     * Unpair this phone.
+     *
+     * The device row on the server is deliberately left alone — see `DeviceAuth.unpair`. Queued
+     * work is kept: it belongs to whoever pairs this phone to the same server next, and
+     * discarding it here would delete something a person did.
+     */
+    fun unpair() {
+        app.deviceAuth.unpair()
+        InboxWorker.cancel(app)
+        // Nothing of the previous person is left readable on this device (§19.5).
         viewModelScope.launch { app.cache.clear() }
-        _state.value = NotesState(signedIn = false, queued = _state.value.queued)
+        _state.value = NotesState(paired = false, queued = _state.value.queued)
     }
 
     /**
@@ -146,11 +180,6 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
      * doubling backoff, and `ExistingWorkPolicy.KEEP` drops any request to try sooner. So coming
      * back into signal could leave a recording and a correction sitting there, with the gesture
      * that should fix it doing nothing at all.
-     *
-     * The drain happens after the list call succeeds, which is the moment connectivity is
-     * proven, and it runs inline rather than through WorkManager because the person is holding
-     * the phone and waiting. The scheduled worker stays as the background path for when they
-     * are not.
      *
      * [userInitiated] also decides whether a failure is worth reporting: an automatic refresh
      * that failed in a tunnel is not news, and saying so trains people to ignore the message
@@ -176,7 +205,7 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
                 app.cache.putMissions(missions)
 
                 _state.value = _state.value.copy(
-                    signedIn = true,
+                    paired = true,
                     spaceId = _state.value.spaceId ?: spaces.first(),
                     notes = listed.items,
                     missions = missions,
@@ -184,6 +213,7 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
                     error = null,
                 )
 
+                loadInbox()
                 if (userInitiated) sendWhatIsWaiting()
             } catch (error: Exception) {
                 showCached()
@@ -203,16 +233,6 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
     }
 
     /**
-     * Open one note.
-     *
-     * The cache answers first and the server second, rather than the other way round. This used
-     * to be a bare network call, which meant that with no signal a note could not be opened at
-     * all — and the whole point of queueing corrections and citations is that a person can make
-     * them from exactly that screen, on exactly that train.
-     *
-     * When both answer, the server wins. When only the cache does, the screen says so.
-     */
-    /**
      * Send everything this phone is holding, now.
      *
      * Recordings before decisions: a citation of a transcript is a claim about evidence the
@@ -226,11 +246,11 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
         val stuck = uploads.deferred + commands.deferred
 
         _state.value = _state.value.copy(
-            lastProposal = when {
+            message = when {
                 sent > 0 && stuck == 0 -> "Sent $sent to the brain."
                 sent > 0 -> "Sent $sent. $stuck still waiting."
                 stuck > 0 -> "Could not send $stuck. It will keep trying."
-                else -> _state.value.lastProposal
+                else -> _state.value.message
             },
         )
         // Anything that did not go out gets a scheduled retry, so it does not depend on someone
@@ -247,31 +267,154 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
         }
     }
 
+    // --- The inbox (§5.1) -----------------------------------------------------------------
+
+    /**
+     * Read the inbox.
+     *
+     * The plain list, not `?undelivered=true`: opening a screen is not being interrupted, and
+     * asking for the undelivered ones here would mark them delivered and rob the background
+     * poll of the only thing that stops it buzzing about news the person already read.
+     */
+    fun loadInbox() {
+        val client = app.client() ?: return
+        viewModelScope.launch {
+            runCatching { client.notifications(all = true) }
+                .onSuccess { listed ->
+                    app.cache.putNotifications(listed.items)
+                    _state.value = _state.value.copy(
+                        notifications = listed.items,
+                        unreadCount = listed.unreadCount,
+                    )
+                }
+                .onFailure {
+                    // Whatever this phone remembers is better than an empty screen (§17.1).
+                    _state.value = _state.value.copy(
+                        notifications = app.cache.notifications(),
+                        unreadCount = app.cache.unreadCount(),
+                    )
+                }
+        }
+    }
+
+    /** Mark specific notifications read, or all of them when [ids] is null. */
+    fun markRead(ids: List<String>? = null) {
+        viewModelScope.launch {
+            // Locally first, so the badge clears under the person's thumb rather than after a
+            // round trip. The next refresh reconciles with the server's answer.
+            app.cache.markRead(ids)
+            _state.value = _state.value.copy(
+                notifications = app.cache.notifications(),
+                unreadCount = app.cache.unreadCount(),
+            )
+            val client = app.client() ?: return@launch
+            runCatching { client.markNotificationsRead(ids) }
+                .onSuccess { _state.value = _state.value.copy(unreadCount = it.unreadCount) }
+        }
+    }
+
+    fun loadPreferences() {
+        val client = app.client() ?: return
+        viewModelScope.launch {
+            runCatching { client.attentionPreferences() }
+                .onSuccess { _state.value = _state.value.copy(preferences = it) }
+        }
+    }
+
+    fun savePreferences(preferences: AttentionPreferences) {
+        val client = app.client() ?: return
+        // Shown immediately: the switches are the person's statement, and a settings screen
+        // that snaps back while a request is in flight reads as the setting not having taken.
+        _state.value = _state.value.copy(preferences = preferences)
+        viewModelScope.launch {
+            runCatching { client.updateAttentionPreferences(preferences) }
+                .onSuccess { _state.value = _state.value.copy(preferences = it) }
+                .onFailure {
+                    _state.value = _state.value.copy(
+                        error = it.message ?: "That setting did not reach the brain.",
+                    )
+                }
+        }
+    }
+
+    fun loadDevices() {
+        val client = app.client() ?: return
+        viewModelScope.launch {
+            runCatching { client.devices() }
+                .onSuccess { _state.value = _state.value.copy(devices = it.items) }
+        }
+    }
+
+    /**
+     * Revoke another device.
+     *
+     * Revoking *this* one is not offered here — it would be a "sign out" that cannot be undone
+     * from the phone in your hand. Unpairing is the local action; revoking is what you do about
+     * a device you no longer have.
+     */
+    fun revokeDevice(deviceId: String) {
+        val client = app.client() ?: return
+        viewModelScope.launch {
+            runCatching { client.revokeDevice(deviceId) }
+                .onSuccess {
+                    loadDevices()
+                    _state.value = _state.value.copy(message = "That device can no longer connect.")
+                }
+                .onFailure {
+                    _state.value = _state.value.copy(error = it.message ?: "Could not revoke it.")
+                }
+        }
+    }
+
+    // --- One note -------------------------------------------------------------------------
+
+    /**
+     * Open one note.
+     *
+     * The cache answers first and the server second, rather than the other way round. This used
+     * to be a bare network call, which meant that with no signal a note could not be opened at
+     * all — and the whole point of queueing corrections and citations is that a person can make
+     * them from exactly that screen, on exactly that train.
+     *
+     * When both answer, the server wins. When only the cache does, the screen says so.
+     */
     fun open(evidenceId: String) {
         viewModelScope.launch {
             val note = _state.value.notes.firstOrNull { it.id == evidenceId }
             val cached = app.cache.transcript(evidenceId)
             if (cached != null && note != null) {
-                _state.value = _state.value.copy(open = detailOf(note, cached), error = null)
+                _state.value = _state.value.copy(
+                    open = detailOf(note, cached),
+                    openingNote = false,
+                    error = null,
+                )
             } else {
-                _state.value = _state.value.copy(open = null)
+                // Nothing to show yet, and saying so beats a blank screen that looks broken.
+                _state.value = _state.value.copy(open = null, openingNote = true)
             }
 
-            val client = app.client() ?: return@launch
+            val client = app.client()
+            if (client == null) {
+                _state.value = _state.value.copy(openingNote = false)
+                return@launch
+            }
             runCatching { client.voiceNote(evidenceId) }
                 .onSuccess {
                     app.cache.putTranscript(it)
-                    _state.value = _state.value.copy(open = it, error = null)
+                    _state.value = _state.value.copy(open = it, openingNote = false, error = null)
                 }
                 .onFailure {
                     // Offline with nothing remembered is the only case worth reporting: a note
                     // this phone has opened before is on the screen already.
-                    if (cached == null) {
-                        _state.value = _state.value.copy(
-                            error = "This note has not been opened on this phone before, " +
-                                "so there is nothing to show without a connection.",
-                        )
-                    }
+                    _state.value = _state.value.copy(
+                        openingNote = false,
+                        error = if (cached == null) {
+                            "This note has not been opened on this phone before, so there is " +
+                                "nothing to show without a connection."
+                        } else {
+                            _state.value.error
+                        },
+                    )
                 }
         }
     }
@@ -294,7 +437,7 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
         )
 
     fun closeDetail() {
-        _state.value = _state.value.copy(open = null, lastProposal = null)
+        _state.value = _state.value.copy(open = null, openingNote = false)
     }
 
     /**
@@ -345,10 +488,10 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
             _state.value = _state.value.copy(
                 open = shown ?: _state.value.open,
                 savingTranscript = false,
-                lastProposal = if (result.deferred > 0) {
+                message = if (result.deferred > 0) {
                     "Saved on this phone. It will reach the brain when there is signal."
                 } else {
-                    null
+                    "Corrected."
                 },
             )
             if (result.sent > 0) refresh()
@@ -385,7 +528,7 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
             val result = app.commands.drain()
             if (result.deferred > 0) UploadWorker.enqueue(app)
             _state.value = _state.value.copy(
-                lastProposal = when {
+                message = when {
                     result.sent > 0 -> "Proposed. Accept it in review and it joins the context pack."
                     result.refused > 0 -> null
                     else -> "Queued on this phone. It will be proposed when there is signal."
@@ -401,8 +544,12 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
         }
     }
 
-    fun dismissProposal() {
-        _state.value = _state.value.copy(lastProposal = null)
+    fun dismissMessage() {
+        _state.value = _state.value.copy(message = null)
+    }
+
+    fun dismissError() {
+        _state.value = _state.value.copy(error = null)
     }
 
     /**
@@ -415,7 +562,9 @@ class NotesViewModel(private val app: RobbieApp) : ViewModel() {
     fun enqueue(recording: RecordingService.Recording, title: String?, diarize: Boolean) {
         val spaceId = _state.value.spaceId
         if (spaceId == null) {
-            _state.value = _state.value.copy(error = "No space to record into. Sign in first.")
+            _state.value = _state.value.copy(
+                error = "No space to record into. Pair this phone with your Brain Server first.",
+            )
             return
         }
 

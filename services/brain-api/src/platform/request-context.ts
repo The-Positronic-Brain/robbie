@@ -17,6 +17,16 @@ export interface RequestContext {
   organizationId: string | null;
   /** Explicitly requested scope for this request (§3.6). Never inferred. */
   spaceIds: string[];
+  /**
+   * True when the caller proved itself with a device key rather than an OIDC session (§7.5).
+   *
+   * The principal is the same person either way — that is the point of a device session — so
+   * this is not an authorization level. It exists for the small number of operations that a
+   * device deliberately may not perform on its own behalf, of which enrolling a second device
+   * is the load-bearing one: a credential that can mint its own successors survives the
+   * revocation of the device that holds it.
+   */
+  viaDeviceSession: boolean;
 }
 
 declare module 'fastify' {
@@ -50,6 +60,7 @@ export function initRequestContext(request: FastifyRequest, reply: FastifyReply)
     principal: null,
     organizationId: null,
     spaceIds: [],
+    viaDeviceSession: false,
   };
 
   // Echoed so a user reporting a problem can quote an ID that appears in the server logs.

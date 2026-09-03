@@ -4,6 +4,11 @@ import { withSystemTransaction, withTenantTransaction } from '@robbie/db';
 import { verifyClientSecret } from '@robbie/domain';
 import { EmbedJobOutput, TranscribeJobOutput, type LeasedJob } from '@robbie/contracts';
 import { badRequest, forbidden, notFound, unauthenticated } from '../../../platform/problem.js';
+import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';
+import {
+  notifyIngestFailed,
+  notifyTranscriptReady,
+} from '../../attention/application/evidence-notifications.js';
 
 /**
  * The server half of the compute worker protocol (spec §15.3, Epic G03/G04).
@@ -285,6 +290,8 @@ export async function completeJob(
     durationMs?: number;
     confidence?: number;
   },
+  /** For live delivery of the notifications this may raise (§5.1). Optional everywhere. */
+  broadcaster?: Broadcaster,
 ): Promise<{ accepted: boolean }> {
   const job = await withSystemTransaction(pool, async (client) => {
     const { rows } = await client.query<{
@@ -304,7 +311,7 @@ export async function completeJob(
   if (!job) throw notFound();
 
   if (job.job_type === 'transcribe') {
-    return applyTranscribeResult(pool, job, worker, completion);
+    return applyTranscribeResult(pool, job, worker, completion, broadcaster);
   }
 
   if (job.job_type !== 'embed') {
@@ -442,6 +449,7 @@ async function applyTranscribeResult(
     durationMs?: number;
     confidence?: number;
   },
+  broadcaster?: Broadcaster,
 ): Promise<{ accepted: boolean }> {
   if (!Value.Check(TranscribeJobOutput, completion.output)) {
     return recordFailure(
@@ -451,6 +459,7 @@ async function applyTranscribeResult(
       'schema_validation_failed',
       'Result did not match the schema for a transcribe job.',
       false,
+      broadcaster,
     );
   }
 
@@ -464,6 +473,7 @@ async function applyTranscribeResult(
       'missing_evidence_id',
       'The job carried no evidence_id to attach the transcript to.',
       false,
+      broadcaster,
     );
   }
 
@@ -638,6 +648,7 @@ async function applyTranscribeResult(
       'transcript_corrected',
       'This transcript has been corrected by a person; a model transcript will not replace it.',
       false,
+      broadcaster,
     );
   }
   const applied = outcome === 'applied';
@@ -658,6 +669,25 @@ async function applyTranscribeResult(
     ]);
   });
 
+  /*
+   * The person who dictated this put their phone away minutes ago (§5.1). Raised after the
+   * job is marked complete, and unable to fail it: `notifyQuietly` swallows its own errors,
+   * because a transcript that landed must not be reported as a failure because its
+   * announcement could not be filed.
+   */
+  if (applied) {
+    await notifyTranscriptReady(
+      pool,
+      {
+        organizationId: job.organization_id,
+        spaceId: job.space_id,
+        servicePrincipalId: worker.servicePrincipalId,
+      },
+      { id: evidenceId, segments: output.segments.length },
+      broadcaster,
+    );
+  }
+
   return { accepted: true };
 }
 
@@ -676,6 +706,7 @@ async function recordFailure(
   errorCode: string,
   message: string,
   retryable: boolean,
+  broadcaster?: Broadcaster,
 ): Promise<{ accepted: false }> {
   await withSystemTransaction(pool, async (client) => {
     await client.query('SELECT finish_ai_job($1,false,$2,$3,$4,NULL,NULL,NULL,NULL)', [
@@ -701,6 +732,7 @@ async function recordFailure(
    * at all and the note would silently stay stuck.
    */
   if (job.job_type === 'transcribe' && job.payload?.evidence_id && job.space_id) {
+    let dead = false;
     await withTenantTransaction(
       pool,
       {
@@ -722,8 +754,28 @@ async function recordFailure(
             WHERE id = $1 AND kind = 'audio'`,
           [job.payload!.evidence_id, `${errorCode}: ${message}`.slice(0, 500)],
         );
+        dead = true;
       },
     );
+
+    /*
+     * Say so. This is the gap that made three dead recordings take days to notice: the row
+     * said `failed`, the interface said "Transcribing" until someone refreshed, and nothing
+     * anywhere told the person who made them. Only on the final attempt — a retryable failure
+     * that will be retried is not news.
+     */
+    if (dead) {
+      await notifyIngestFailed(
+        pool,
+        {
+          organizationId: job.organization_id,
+          spaceId: job.space_id,
+          servicePrincipalId: _worker.servicePrincipalId,
+        },
+        { id: job.payload!.evidence_id!, reason: message },
+        broadcaster,
+      );
+    }
   }
 
   return { accepted: false };
@@ -734,6 +786,7 @@ export async function failJob(
   worker: AuthenticatedWorker,
   jobId: string,
   failure: { errorCode: string; message: string; retryable?: boolean },
+  broadcaster?: Broadcaster,
 ): Promise<void> {
   const job = await withSystemTransaction(pool, async (client) => {
     // require_unexpired = false: a worker reporting its own failure after a lease lapsed is
@@ -758,5 +811,6 @@ export async function failJob(
     failure.errorCode,
     failure.message,
     failure.retryable ?? true,
+    broadcaster,
   );
 }

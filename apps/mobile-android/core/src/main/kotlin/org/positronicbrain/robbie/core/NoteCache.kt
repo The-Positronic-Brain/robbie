@@ -50,6 +50,25 @@ data class CachedTranscript(
     val cachedAtEpochMs: Long,
 )
 
+/**
+ * The inbox, remembered (§5.1, §17.1).
+ *
+ * Cached for the same reason the notes are: a notification that can only be read online is
+ * useless in the moment someone actually looks at their phone. `postedAtEpochMs` is local
+ * bookkeeping and not part of the wire shape — it records when THIS phone raised a system
+ * notification for it, which is what stops the same news buzzing twice after a reinstall of
+ * the app's process.
+ */
+@Entity(tableName = "cached_notifications")
+data class CachedNotification(
+    @PrimaryKey val id: String,
+    /** The `Notification` exactly as it came off the wire. */
+    val json: String,
+    val createdAtEpochMs: Long,
+    val readAtEpochMs: Long?,
+    val postedAtEpochMs: Long?,
+)
+
 /** Just enough of a mission to file a citation into one with no signal (§17.1). */
 @Entity(tableName = "cached_missions")
 data class CachedMission(
@@ -106,6 +125,34 @@ interface CacheDao {
 
     @Query("DELETE FROM cached_transcripts")
     suspend fun clearTranscripts()
+
+    @Upsert
+    suspend fun putNotifications(notifications: List<CachedNotification>)
+
+    @Query("SELECT * FROM cached_notifications ORDER BY createdAtEpochMs DESC LIMIT :limit")
+    suspend fun notifications(limit: Int): List<CachedNotification>
+
+    @Query("UPDATE cached_notifications SET readAtEpochMs = :atEpochMs WHERE readAtEpochMs IS NULL")
+    suspend fun markAllRead(atEpochMs: Long)
+
+    @Query("UPDATE cached_notifications SET readAtEpochMs = :atEpochMs WHERE id IN (:ids)")
+    suspend fun markRead(ids: List<String>, atEpochMs: Long)
+
+    @Query("SELECT count(*) FROM cached_notifications WHERE readAtEpochMs IS NULL")
+    suspend fun unreadCount(): Int
+
+    /** Keep the inbox bounded — it is a cache of recent things, not a log (§17.1). */
+    @Query(
+        """
+        DELETE FROM cached_notifications WHERE id NOT IN (
+          SELECT id FROM cached_notifications ORDER BY createdAtEpochMs DESC LIMIT :keep
+        )
+        """,
+    )
+    suspend fun pruneNotifications(keep: Int)
+
+    @Query("DELETE FROM cached_notifications")
+    suspend fun clearNotifications()
 }
 
 /**
@@ -194,10 +241,66 @@ class NoteCache(private val dao: CacheDao) {
     suspend fun missions(): List<MissionListItem> =
         dao.missions().map { MissionListItem(it.id, it.title, it.state) }
 
+    /**
+     * Merge what the server has into what this phone remembers.
+     *
+     * `postedAtEpochMs` is preserved across the merge — a notification this phone has already
+     * shown must not be shown again because the list was refetched. Room's upsert would
+     * overwrite it with null, so it is read back and carried forward explicitly.
+     */
+    suspend fun putNotifications(notifications: List<Notification>) {
+        val alreadyPosted = dao.notifications(NOTIFICATION_LIMIT)
+            .associate { it.id to it.postedAtEpochMs }
+
+        dao.putNotifications(
+            notifications.map { notification ->
+                CachedNotification(
+                    id = notification.id,
+                    json = json.encodeToString(Notification.serializer(), notification),
+                    createdAtEpochMs = epochMillisOf(notification.createdAt),
+                    readAtEpochMs = notification.readAt?.let { epochMillisOf(it) },
+                    postedAtEpochMs = alreadyPosted[notification.id],
+                )
+            },
+        )
+        dao.pruneNotifications(NOTIFICATION_LIMIT)
+    }
+
+    /** Mark this phone as having shown these, so a later refetch does not repeat them. */
+    suspend fun markPosted(ids: List<String>) {
+        val now = System.currentTimeMillis()
+        val existing = dao.notifications(NOTIFICATION_LIMIT).associateBy { it.id }
+        dao.putNotifications(
+            ids.mapNotNull { existing[it]?.copy(postedAtEpochMs = now) },
+        )
+    }
+
+    /** Which of these this phone has not already shown out loud. */
+    suspend fun notPostedYet(notifications: List<Notification>): List<Notification> {
+        val posted = dao.notifications(NOTIFICATION_LIMIT)
+            .filter { it.postedAtEpochMs != null }
+            .map { it.id }
+            .toSet()
+        return notifications.filterNot { it.id in posted }
+    }
+
+    suspend fun notifications(limit: Int = NOTIFICATION_LIMIT): List<Notification> =
+        dao.notifications(limit).mapNotNull { row ->
+            runCatching { json.decodeFromString(Notification.serializer(), row.json) }.getOrNull()
+        }
+
+    suspend fun unreadCount(): Int = dao.unreadCount()
+
+    suspend fun markRead(ids: List<String>?) {
+        val now = System.currentTimeMillis()
+        if (ids == null) dao.markAllRead(now) else dao.markRead(ids, now)
+    }
+
     suspend fun clear() {
         dao.clearTranscripts()
         dao.clearNotes()
         dao.clearMissions()
+        dao.clearNotifications()
     }
 
     companion object {
@@ -208,6 +311,9 @@ class NoteCache(private val dao: CacheDao) {
          * list asks the server for, so what is remembered is what was last shown.
          */
         const val NOTE_LIMIT = 50
+
+        /** The inbox keeps roughly a week of an ordinary person's notifications. */
+        const val NOTIFICATION_LIMIT = 100
     }
 }
 

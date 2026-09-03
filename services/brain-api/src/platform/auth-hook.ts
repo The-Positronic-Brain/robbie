@@ -5,6 +5,7 @@ import type {
   IdentityProvider,
   PrincipalResolver,
 } from '../modules/identity/application/identity-provider.js';
+import type { DeviceSessions } from '../modules/identity/application/device-sessions.js';
 import { badRequest, forbidden, unauthenticated } from './problem.js';
 
 /**
@@ -25,6 +26,12 @@ export function createAuthHook(options: {
   identityProvider: IdentityProvider;
   principalResolver: PrincipalResolver;
   pool: Pool;
+  /**
+   * Device-key sessions (§7.5). Absent when no signing secret is configured, in which case
+   * every token takes the OIDC path — a device token then simply fails to verify, which is
+   * the correct answer for an installation that has not enabled device credentials.
+   */
+  deviceSessions?: DeviceSessions;
 }) {
   return async function authenticate(request: FastifyRequest, _reply: FastifyReply): Promise<void> {
     const header = request.headers.authorization;
@@ -32,26 +39,56 @@ export function createAuthHook(options: {
       throw unauthenticated('Expected an `Authorization: Bearer <token>` header.');
     }
 
-    let verified;
-    try {
-      verified = await options.identityProvider.verify(header.slice('Bearer '.length).trim());
-    } catch {
-      // The specific reason (bad signature, expired, wrong audience) is deliberately not
-      // echoed: it tells an attacker which half of a guess was correct.
-      throw unauthenticated('Token is not valid.');
+    const raw = header.slice('Bearer '.length).trim();
+
+    /*
+     * Two credentials reach step 1, and which one this is decided by the token's own issuer.
+     *
+     * The unverified issuer is safe to read here because nothing is trusted on the strength of
+     * it: it only chooses which verifier gets to reject the token. Both paths end at the same
+     * principal — a device session acts for its owner (§7.5) — and the only trace of the
+     * difference is `viaDeviceSession` on the request, which a handful of operations consult.
+     */
+    const viaDevice = options.deviceSessions?.owns(raw) === true;
+
+    let principal;
+    if (viaDevice) {
+      let session;
+      try {
+        session = await options.deviceSessions!.verify(raw);
+      } catch {
+        throw unauthenticated('Token is not valid.');
+      }
+      // Resolved on every request, not cached with the token: this is what makes revoking a
+      // device take effect now rather than when its current token happens to expire.
+      principal = await options.principalResolver.resolveDevice(session);
+      if (!principal) {
+        throw unauthenticated('This device is no longer able to authenticate.');
+      }
+    } else {
+      let verified;
+      try {
+        verified = await options.identityProvider.verify(raw);
+      } catch {
+        // The specific reason (bad signature, expired, wrong audience) is deliberately not
+        // echoed: it tells an attacker which half of a guess was correct.
+        throw unauthenticated('Token is not valid.');
+      }
+
+      principal = await options.principalResolver.resolve(verified);
+      if (!principal) {
+        throw unauthenticated('Token is valid but is not linked to a user on this installation.');
+      }
     }
 
-    const principal = await options.principalResolver.resolve(verified);
-    if (!principal) {
-      throw unauthenticated('Token is valid but is not linked to a user on this installation.');
-    }
     request.ctx.principal = principal;
+    request.ctx.viaDeviceSession = viaDevice;
 
     // Organization selection is explicit. A user in several organizations (§7.1 — everyone is,
     // since everyone has a personal one) has no "current" organization server-side, because a
     // server-chosen default is how work lands in the wrong tenant.
-    const raw = request.headers['x-robbie-organization'];
-    const organizationId = Array.isArray(raw) ? raw[0] : raw;
+    const orgHeader = request.headers['x-robbie-organization'];
+    const organizationId = Array.isArray(orgHeader) ? orgHeader[0] : orgHeader;
     if (!organizationId) {
       throw badRequest('An `X-Robbie-Organization` header is required on every scoped request.');
     }

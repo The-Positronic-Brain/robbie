@@ -5,17 +5,18 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 /**
- * Where the token lives (spec §17.1 `secure_tokens`).
+ * [SessionStore] on a phone (spec §7.5, §17.1 `secure_tokens`).
  *
- * `EncryptedSharedPreferences` puts the key material in the Android Keystore, so the token is
- * encrypted at rest and unreadable to another app even on a rooted device without the keystore.
+ * The private key is not here and cannot be: it never leaves the Android Keystore (see
+ * [SigningKey]), so the worst an attacker who reads this file learns is where the server is
+ * and a token that expires within the hour.
  *
- * This is weaker than the desktop's arrangement, where the credential never enters the process
- * that renders the interface at all (§17.4). On a phone there is only one process, so the best
- * available property is "encrypted at rest and scoped to this app", and it is worth being
- * clear that those are not the same guarantee.
+ * `EncryptedSharedPreferences` puts the encryption key in the keystore, so this is encrypted at
+ * rest and unreadable to another app. That is still weaker than the desktop's arrangement,
+ * where the credential never enters the process that renders the interface (§17.4); on a phone
+ * there is one process, and it is worth being clear those are not the same guarantee.
  */
-class Credentials(context: Context) {
+class Credentials(context: Context) : SessionStore {
 
     private val prefs by lazy {
         val key = MasterKey.Builder(context)
@@ -30,37 +31,64 @@ class Credentials(context: Context) {
         )
     }
 
-    data class Session(val baseUrl: String, val token: String, val organizationId: String)
-
-    fun load(): Session? {
+    override fun load(): SessionStore.Session? {
         val baseUrl = prefs.getString(KEY_BASE_URL, null) ?: return null
-        val token = prefs.getString(KEY_TOKEN, null) ?: return null
         val organizationId = prefs.getString(KEY_ORGANIZATION, null) ?: return null
-        return Session(baseUrl, token, organizationId)
+        val deviceId = prefs.getString(KEY_DEVICE, null) ?: return null
+        return SessionStore.Session(baseUrl, organizationId, deviceId)
     }
 
-    fun save(session: Session) {
+    override fun save(session: SessionStore.Session) {
         prefs.edit()
             .putString(KEY_BASE_URL, session.baseUrl)
-            .putString(KEY_TOKEN, session.token)
             .putString(KEY_ORGANIZATION, session.organizationId)
+            .putString(KEY_DEVICE, session.deviceId)
             .apply()
     }
 
+    override fun token(): SessionStore.Token? {
+        val value = prefs.getString(KEY_TOKEN, null) ?: return null
+        return SessionStore.Token(value, prefs.getLong(KEY_TOKEN_EXPIRES, 0L))
+    }
+
+    override fun saveToken(token: SessionStore.Token) {
+        prefs.edit()
+            .putString(KEY_TOKEN, token.value)
+            .putLong(KEY_TOKEN_EXPIRES, token.expiresAtEpochMs)
+            .apply()
+    }
+
+    /** Drop the cached token without unpairing. The next request signs for a new one. */
+    override fun clearToken() {
+        prefs.edit().remove(KEY_TOKEN).remove(KEY_TOKEN_EXPIRES).apply()
+    }
+
     /**
-     * Signing out clears the credential and nothing else.
+     * Unpair. Clears the credential and nothing else.
      *
      * Unsent recordings survive on purpose: they are the person's words, not the session's, and
-     * discarding them because a token expired would lose work that was never the token's to
-     * lose. They upload when a session exists again.
+     * discarding them because a pairing ended would lose work that was never the pairing's to
+     * lose. They upload when this phone is paired again to the same server.
+     *
+     * The keystore key is discarded separately, by whoever owns it — see `DeviceAuth.unpair`.
+     * Keeping the two apart means a bug that clears preferences cannot silently strand a
+     * device row on the server with a key nothing holds.
      */
-    fun clear() {
-        prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).remove(KEY_ORGANIZATION).apply()
+    override fun clear() {
+        prefs.edit()
+            .remove(KEY_BASE_URL)
+            .remove(KEY_ORGANIZATION)
+            .remove(KEY_DEVICE)
+            .remove(KEY_TOKEN)
+            .remove(KEY_TOKEN_EXPIRES)
+            .apply()
     }
 
     private companion object {
         const val KEY_BASE_URL = "base_url"
-        const val KEY_TOKEN = "token"
         const val KEY_ORGANIZATION = "organization_id"
+        const val KEY_DEVICE = "device_id"
+        const val KEY_TOKEN = "token"
+        const val KEY_TOKEN_EXPIRES = "token_expires_at"
     }
 }

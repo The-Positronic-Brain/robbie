@@ -72,3 +72,18 @@ export const idempotencyMismatch = () =>
       'This client_command_id was already used with a different payload. Generate a new id ' +
       'for a new command, or resend the original payload to replay the result.',
   });
+
+/**
+ * Spec §19.2 — rate limiting on the unauthenticated surface.
+ *
+ * Carries `retry_after_seconds` in the body as well as the header: a mobile client that has to
+ * decide how long to sleep should not have to parse response headers to find out.
+ */
+export const rateLimited = (detail: string, retryAfterSeconds: number) =>
+  new ProblemError({
+    type: ProblemType.RATE_LIMITED,
+    title: 'Too Many Requests',
+    status: 429,
+    detail,
+    retry_after_seconds: retryAfterSeconds,
+  });

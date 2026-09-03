@@ -1,4 +1,5 @@
 import type {
+  AttentionPreferences,
   AudioEvidence,
   AudioEvidenceDetail,
   AudioEvidenceList,
@@ -9,8 +10,13 @@ import type {
   CommandEnvelope,
   ContextRequest,
   CorrectTranscriptBody,
+  Device,
+  DeviceList,
+  Enrollment,
   MeResponse,
   MissionSnapshot,
+  Notification,
+  NotificationList,
   ProblemDetails,
   SearchRequest,
   SearchResponse,
@@ -77,7 +83,7 @@ const uuid = () =>
           ).toString(16),
         );
 
-type HttpMethod = 'GET' | 'POST' | 'PATCH';
+type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 export class RobbieClient {
   readonly #options: RobbieClientOptions;
@@ -106,7 +112,10 @@ export class RobbieClient {
       headers: {
         ...(this.#options.token ? { authorization: `Bearer ${this.#options.token}` } : {}),
         'x-robbie-organization': this.#options.organizationId,
-        'content-type': 'application/json',
+        // Only when there is one. Fastify rejects a request that declares JSON and sends no
+        // body — "Body cannot be empty when content-type is set to 'application/json'" — so a
+        // header sent unconditionally turns every DELETE into a 400.
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -416,6 +425,61 @@ export class RobbieClient {
     return new Uint8Array(await response.arrayBuffer());
   }
 
+  // --- Attention (spec §5.1) --------------------------------------------------------------
+
+  /**
+   * The inbox.
+   *
+   * `interrupt` on each notification is the server's decision about whether it was worth a
+   * person's attention when it arrived, taken against their stated budget. Clients read it;
+   * none of them recomputes it, so a phone and a browser cannot disagree about whether 03:00
+   * was a reasonable time to buzz.
+   */
+  notifications(options: { all?: boolean; undelivered?: boolean } = {}) {
+    const query = new URLSearchParams();
+    if (options.all) query.set('status', 'all');
+    if (options.undelivered) query.set('undelivered', 'true');
+    const suffix = query.toString();
+    return this.#request<NotificationList>('GET', `/v1/notifications${suffix ? `?${suffix}` : ''}`);
+  }
+
+  /** Omit `ids` to clear everything. */
+  markNotificationsRead(ids?: readonly string[]) {
+    return this.#request<{ marked: number; unread_count: number }>(
+      'POST',
+      '/v1/notifications/read',
+      ids ? { ids } : {},
+    );
+  }
+
+  attentionPreferences() {
+    return this.#request<AttentionPreferences>('GET', '/v1/attention/preferences');
+  }
+
+  updateAttentionPreferences(body: Partial<AttentionPreferences>) {
+    return this.#request<AttentionPreferences>('PUT', '/v1/attention/preferences', body);
+  }
+
+  // --- Devices (spec §7.5) ----------------------------------------------------------------
+
+  /**
+   * Mint a pairing code for a new device.
+   *
+   * The code comes back once and is never retrievable again — only its digest is stored — so a
+   * caller that loses it asks for another rather than looking the first one up.
+   */
+  createDeviceEnrollment(body: { label?: string; expires_in_minutes?: number } = {}) {
+    return this.#request<Enrollment>('POST', '/v1/devices/enrollments', body);
+  }
+
+  devices() {
+    return this.#request<DeviceList>('GET', '/v1/devices');
+  }
+
+  revokeDevice(deviceId: string) {
+    return this.#request<void>('DELETE', `/v1/devices/${deviceId}`);
+  }
+
   realtimeTicket(spaceIds: readonly string[]) {
     return this.#request<{ ticket: string; expires_in: number }>('POST', '/v1/realtime/tickets', {
       space_ids: spaceIds,
@@ -496,6 +560,12 @@ export interface RetractionResultView {
 
 export type {
   MeResponse,
+  Notification,
+  NotificationList,
+  AttentionPreferences,
+  Device,
+  DeviceList,
+  Enrollment,
   MissionSnapshot,
   SearchResponse,
   TimelineEntry,

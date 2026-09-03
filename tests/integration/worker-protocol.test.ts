@@ -77,6 +77,8 @@ beforeAll(async () => {
       oidcIssuer: DEV_ISSUER,
       oidcAudience: 'robbie-brain-api',
       devIssuerSecret: 'integration-test-secret-at-least-16',
+      deviceTokenSecret: 'integration-test-secret-at-least-16',
+      deviceTokenTtlSeconds: 3600,
       objectStoreRoot: './var/objects',
       logLevel: 'silent',
     },

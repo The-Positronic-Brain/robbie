@@ -164,6 +164,8 @@ beforeAll(async () => {
       oidcIssuer: DEV_ISSUER,
       oidcAudience: 'robbie-brain-api',
       devIssuerSecret: SECRET,
+      deviceTokenSecret: SECRET,
+      deviceTokenTtlSeconds: 3600,
       objectStoreRoot: storeRoot,
       logLevel: 'silent',
     },

@@ -16,10 +16,51 @@ the evidence those claims cite, so a recording nobody cites is searchable and ne
 what an agent is told.
 
 ```
-:core    the wire client, the outbox and sync. No UI, so it is testable on the JVM.
-:phone   the app: connect, record, queue, watch transcripts arrive.
+:core    the wire client, the device credential, the outbox and sync. No UI, so it is
+         testable on the JVM.
+:phone   the app: pair, record, queue, listen, correct, cite.
 :wear    not built yet — the Galaxy Watch app (ADR 0017).
 ```
+
+## This phone has a credential of its own
+
+The app used to ask for a bearer token minted for a _person_ and an organization UUID, both
+typed in by hand. §7.5 forbids exactly that — _"nunca sesiones humanas reutilizadas"_ — and it
+had every problem the rule exists to prevent: revoking a lost phone meant revoking the person,
+the token did not meaningfully expire, and it sat in preferences as the whole credential.
+
+Now the phone generates a **P-256 key pair in the Android Keystore** and sends only the public
+half, redeeming a single-use pairing code from `pnpm dev:pair` or the web workspace's Inbox
+page. Every session after that is a signature over a nonce the server chose. The private key
+cannot be read out of the process, the access token lasts an hour, and the device is revoked on
+its own without touching anything else the person is signed in to.
+
+P-256 rather than Ed25519 is not a cryptographic preference — Ed25519 is the better curve. It
+is that the key has to be _in hardware_ to be worth anything, and P-256 is what the Android
+Keystore holds in hardware across every version this app runs on.
+
+`DeviceAuth` refreshes a minute before expiry rather than after a 401, and holds a mutex while
+it does: each challenge is single-use, so two coroutines waking together on a new connection
+would otherwise spend a signature on a nonce the other had already redeemed — at exactly the
+moment the connection is worst.
+
+## Notifications are polled, not pushed
+
+No Firebase. A push service would deliver a transcript's arrival faster and would also mean
+that a self-hosted, air-gapped Brain Server could not notify its owner's phone without routing
+every notification through Google, which is the opposite of what this project is.
+
+`InboxWorker` asks every fifteen minutes — WorkManager's floor, not a tuning choice — plus
+immediately whenever the app comes to the foreground. It fetches
+`GET /v1/notifications?undelivered=true`, which the server marks as delivered in the same
+request, and posts only what this phone has not already shown. Two filters, not one: the
+server's mark stops a _second device_ repeating the news, and a local `postedAtEpochMs` stops a
+_restarted poll on this phone_ repeating it before the server's mark arrived.
+
+Whether something is allowed to interrupt at all is the server's decision, taken once when the
+notification was created and carried on the row as `interrupt` (ADR 0020). This app obeys it
+and never recomputes it — a phone and a laptop applying the same rule at different moments
+disagree, and the person is then interrupted by whichever is more permissive.
 
 ## Capture never touches the network
 
@@ -187,11 +228,18 @@ Compile, then compare the `createSql` of each entity in `schemas/…/<version>.j
 DDL in the migration, ignoring whitespace. Revert both changes afterwards. Every migration in
 this file has been checked that way.
 
-`:core` is a library module with no UI, which is what makes its 51 tests runnable with no
+`:core` is a library module with no UI, which is what makes its 60 tests runnable with no
 device and no emulator. They cover where an interrupted upload resumes from, what happens to a
 queued decision when the server refuses one of a batch or answers for none of them, which lines
-a transcript correction actually sends, what a correction does to the cached copy, and what
-appears in a request body.
+a transcript correction actually sends, what a correction does to the cached copy, what appears
+in a request body, and — since the credential moved into the keystore — a cached token used
+without a round trip, one refreshed a minute early, a forced refresh after a 401, two
+coroutines racing for one nonce, and a failed pairing that must leave nothing behind.
+
+`SessionStore` and `SigningKey` are interfaces for that last group. Their only production
+implementations are `Credentials` (EncryptedSharedPreferences) and `KeystoreSigningKey`, both
+of which need a device; the interfaces are what let the interesting behaviour be tested on an
+ordinary JVM.
 
 That last group is not paranoia. `kind` once had a Kotlin default, this client encodes with
 `encodeDefaults = false`, and a property equal to its default is dropped before it leaves the

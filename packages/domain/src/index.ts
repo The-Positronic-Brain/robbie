@@ -59,3 +59,11 @@ export {
   type OrganizationRole,
   type PermissionVerb,
 } from './permissions.js';
+export {
+  decideInterruption,
+  inQuietHours,
+  type AttentionBudget,
+  type InterruptionDecision,
+  type InterruptionRefusal,
+  type NotificationPriority,
+} from './attention.js';
