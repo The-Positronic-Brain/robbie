@@ -249,17 +249,25 @@ class NoteCache(private val dao: CacheDao) {
      * overwrite it with null, so it is read back and carried forward explicitly.
      */
     suspend fun putNotifications(notifications: List<Notification>) {
-        val alreadyPosted = dao.notifications(NOTIFICATION_LIMIT)
-            .associate { it.id to it.postedAtEpochMs }
+        val known = dao.notifications(NOTIFICATION_LIMIT).associateBy { it.id }
 
         dao.putNotifications(
             notifications.map { notification ->
+                val local = known[notification.id]
                 CachedNotification(
                     id = notification.id,
                     json = json.encodeToString(Notification.serializer(), notification),
                     createdAtEpochMs = epochMillisOf(notification.createdAt),
-                    readAtEpochMs = notification.readAt?.let { epochMillisOf(it) },
-                    postedAtEpochMs = alreadyPosted[notification.id],
+                    // The server's mark wins, and a local one survives its absence. Someone who
+                    // read a notification in a tunnel has read it; the request saying so has
+                    // not arrived yet, and letting the refresh mark it unread again would
+                    // resurrect a badge for something they are looking at.
+                    readAtEpochMs = notification.readAt?.let { epochMillisOf(it) }
+                        ?: local?.readAtEpochMs,
+                    // Preserved for the same reason in the other direction: a notification this
+                    // phone has already shown must not be shown again because the list was
+                    // refetched.
+                    postedAtEpochMs = local?.postedAtEpochMs,
                 )
             },
         )
@@ -284,9 +292,23 @@ class NoteCache(private val dao: CacheDao) {
         return notifications.filterNot { it.id in posted }
     }
 
+    /**
+     * The inbox, with this phone's own read marks applied over the stored wire shape.
+     *
+     * The overlay is the point. `markRead` writes `readAtEpochMs` on the row and leaves the
+     * stored JSON alone — it is a verbatim copy of what the server sent — so decoding the blob
+     * on its own gives back a notification that is still unread. The count would drop and the
+     * row would keep looking unread, which is exactly how "I opened it and it stayed bold"
+     * happens.
+     */
     suspend fun notifications(limit: Int = NOTIFICATION_LIMIT): List<Notification> =
         dao.notifications(limit).mapNotNull { row ->
-            runCatching { json.decodeFromString(Notification.serializer(), row.json) }.getOrNull()
+            runCatching { json.decodeFromString(Notification.serializer(), row.json) }
+                .getOrNull()
+                ?.let { notification ->
+                    val readAt = row.readAtEpochMs ?: return@let notification
+                    notification.copy(readAt = Instant.ofEpochMilli(readAt).toString())
+                }
         }
 
     suspend fun unreadCount(): Int = dao.unreadCount()

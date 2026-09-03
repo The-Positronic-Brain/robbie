@@ -52,10 +52,20 @@ class MainActivity : ComponentActivity() {
     /** A note to open, handed over by a notification the person tapped. */
     private var pendingNote by mutableStateOf<String?>(null)
 
+    /**
+     * The notification that was tapped, so it can be marked read.
+     *
+     * Separate from [pendingNote] because they are separate facts: a notification with nothing
+     * to open has still been read, and dismissing the system notification (`setAutoCancel`)
+     * only clears the shade — the server still counts it as unread, so the badge keeps it.
+     */
+    private var pendingNotificationId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingNote = intent?.getStringExtra(Notifier.EXTRA_OPEN_NOTE)
+        pendingNotificationId = intent?.getStringExtra(Notifier.EXTRA_NOTIFICATION_ID)
 
         setContent {
             RobbieTheme {
@@ -133,6 +143,15 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 } else {
+                    // Tapping the notification in the shade is reading it. Consumed once, so
+                    // rotating the screen does not send the same mark twice.
+                    LaunchedEffect(pendingNotificationId) {
+                        pendingNotificationId?.let {
+                            model.markRead(listOf(it))
+                            pendingNotificationId = null
+                        }
+                    }
+
                     // A tapped notification lands on the note it was about, not on the list.
                     // Consumed once, so rotating the screen does not navigate again.
                     LaunchedEffect(pendingNote) {
@@ -183,6 +202,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingNote = intent.getStringExtra(Notifier.EXTRA_OPEN_NOTE)
+        pendingNotificationId = intent.getStringExtra(Notifier.EXTRA_NOTIFICATION_ID)
     }
 
     override fun onStart() {

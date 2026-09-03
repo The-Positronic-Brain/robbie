@@ -138,7 +138,15 @@ function NotificationRow({
 }) {
   const unread = notification.read_at === null;
   return (
-    <div className="timeline__entry">
+    // Reading one is what makes it read. The button stays for keyboard reach and for the
+    // discoverability of saying so out loud, but a person who has plainly read the thing should
+    // not then have to tell the system twice — and "Mark all read" is the wrong instrument,
+    // because it also clears what they have *not* read.
+    <div
+      className="timeline__entry"
+      onClick={unread ? onRead : undefined}
+      style={unread ? { cursor: 'pointer' } : undefined}
+    >
       <span className="mono muted">{new Date(notification.created_at).toLocaleTimeString()}</span>
       <div>
         <strong style={{ fontWeight: unread ? 600 : 400 }}>{notification.title}</strong>

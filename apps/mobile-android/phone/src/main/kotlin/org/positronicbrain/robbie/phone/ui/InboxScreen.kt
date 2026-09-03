@@ -47,7 +47,15 @@ fun InboxScreen(
     notifications: List<Notification>,
     unreadCount: Int,
     onBack: () -> Unit,
-    onOpenNote: (String) -> Unit,
+    /**
+     * Tapping one. Called for every row, including the ones with nothing to open.
+     *
+     * Reading a notification is what makes it read — the caller marks it, and only then
+     * navigates if there is somewhere to go. It used to navigate and nothing else, so the
+     * badge kept counting something the person had visibly read, and the only way to clear it
+     * was "Mark all read": a button that also clears the things they have *not* read.
+     */
+    onOpen: (Notification) -> Unit,
     onMarkAllRead: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -83,13 +91,7 @@ fun InboxScreen(
             items(notifications, key = { it.id }) { notification ->
                 NotificationRow(
                     notification = notification,
-                    onClick = {
-                        if (notification.subjectType == "evidence" &&
-                            notification.subjectId != null
-                        ) {
-                            onOpenNote(notification.subjectId!!)
-                        }
-                    },
+                    onClick = { onOpen(notification) },
                 )
                 HorizontalDivider()
             }

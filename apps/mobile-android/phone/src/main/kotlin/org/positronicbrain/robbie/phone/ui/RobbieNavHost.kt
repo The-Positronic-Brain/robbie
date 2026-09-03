@@ -117,7 +117,15 @@ fun RobbieNavHost(
                 notifications = state.notifications,
                 unreadCount = state.unreadCount,
                 onBack = { navController.popBackStack() },
-                onOpenNote = { navController.navigate(Routes.note(it)) },
+                onOpen = { notification ->
+                    // Read, then go. Marking first means a notification about a note that has
+                    // since been deleted still stops nagging when the person has read it.
+                    if (notification.readAt == null) model.markRead(listOf(notification.id))
+                    val evidenceId = notification.subjectId
+                    if (notification.subjectType == "evidence" && evidenceId != null) {
+                        navController.navigate(Routes.note(evidenceId))
+                    }
+                },
                 onMarkAllRead = { model.markRead(null) },
                 onRefresh = model::loadInbox,
             )
