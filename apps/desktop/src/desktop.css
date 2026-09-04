@@ -23,7 +23,7 @@
   font-size: 10px;
   letter-spacing: 0.11em;
   text-transform: uppercase;
-  color: rgb(247 250 252 / 0.38);
+  color: var(--on-navy-dim);
 }
 
 .zone:first-of-type {
@@ -35,7 +35,7 @@
   padding: var(--s2) var(--s4) 0;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: rgb(247 250 252 / 0.3);
+  color: var(--on-navy-ghost);
   word-break: break-all;
 }
 
@@ -93,7 +93,7 @@
   border-radius: 999px;
   border: 1px solid var(--cyan);
   background: var(--cyan-wash);
-  color: var(--navy);
+  color: var(--cyan-ink);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -101,7 +101,7 @@
 }
 
 .grant:hover {
-  background: #d3f3f7;
+  background: var(--cyan-wash-strong);
 }
 
 .grant--off {
@@ -217,12 +217,14 @@
   font-size: 11px;
   color: var(--ink-muted);
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .digest {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
 }
 
 .ledger__standing {
@@ -252,11 +254,11 @@
   gap: var(--s4);
   margin-top: var(--s4);
   padding: var(--s4) var(--s5);
-  border: 1px solid var(--navy);
+  border: 1px solid var(--emphasis-bg);
   border-radius: var(--radius-lg);
-  background: var(--navy);
-  color: var(--white);
-  box-shadow: 0 -6px 18px rgb(11 22 56 / 0.12);
+  background: var(--emphasis-bg);
+  color: var(--emphasis-ink);
+  box-shadow: var(--shadow-lift);
 }
 
 .disclose__what {
@@ -266,7 +268,7 @@
 .disclose__where {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: rgb(247 250 252 / 0.62);
+  color: var(--on-navy-muted);
 }
 
 /* On navy, the shared button palette puts a solid white Clear beside a Capture that has no
@@ -274,12 +276,12 @@
    the button that sends something to it. */
 .disclose .btn {
   background: transparent;
-  color: var(--white);
-  border-color: rgb(247 250 252 / 0.28);
+  color: var(--emphasis-ink);
+  border-color: var(--on-navy-edge);
 }
 
 .disclose .btn:hover {
-  background: rgb(247 250 252 / 0.08);
+  background: var(--on-navy-hover);
 }
 
 .disclose .btn--primary {
@@ -290,7 +292,7 @@
 }
 
 .disclose .btn--primary:hover {
-  background: #3ad6e6;
+  background: var(--cyan-bright);
 }
 
 /* The promise §17.4 makes, stated where it is relevant and derived from the bridge itself. */
@@ -318,8 +320,8 @@
 .git__branch {
   padding: 2px var(--s3);
   border-radius: var(--radius);
-  background: var(--navy);
-  color: var(--white);
+  background: var(--emphasis-bg);
+  color: var(--emphasis-ink);
 }
 
 .git__log {
@@ -342,6 +344,7 @@
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
 }
 
 .preview {

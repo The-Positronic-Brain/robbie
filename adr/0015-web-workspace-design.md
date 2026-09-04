@@ -48,6 +48,35 @@ person acted, so the apparatus under each claim distinguishes three cases: a mod
 its own authority, a person submitting something a model drafted, and a person asserting it
 themselves.
 
+### One scheme system, three clients, no switch
+
+The Android app was built after this one and made a decision this one had not: dark is the
+primary case, not an afterthought, because a voice note is most often recorded in the evening,
+in bed, or in a car. Its palette deepens Positronic Navy rather than desaturating it, so the
+product still looks like itself at night.
+
+The web and desktop workspaces now resolve the same scheme from the same values
+(`packages/ui/src/styles.css` mirrors `phone/ui/Theme.kt`), which makes the design line one
+thing rather than three. Two consequences are worth naming because they are not cosmetic:
+
+**Navy and gold change job between the schemes, and that is the point.** In light, navy is the
+emphasis colour — the primary button, the sign-in ground — and Memory Gold has to be darkened
+to `#8a6100` to be legible as text. In dark the page _is_ navy, so emphasis moves to Synapse
+Cyan, and gold is finally used neat, which is the colour it was chosen to be. Both clients
+resolve those two through one token each (`--emphasis-bg`, `--gold-ink`; `humanAuthorityColor`
+on the phone), so a corrected transcript is the same colour on a phone and on a laptop.
+
+**There is no theme switch.** The phone follows the system and offers none, and a preference
+that has to be set separately in three places is a preference that disagrees with itself. The
+cost is that someone who wants the workspace dark on a light desktop cannot have it; the
+alternative is a stored setting per client, which is the shape of the problem it claims to
+solve.
+
+The horizontal lockup needed an inverse (`brand/horizontal_logo_inverse.svg`): the wordmark and
+the cognitive loop are drawn in Positronic Navy, and on the dark card navy is the ground. It
+exchanges the two structural colours and leaves cyan and gold alone, because those two carry
+meaning rather than contrast.
+
 **The only animation is the cascade.** When a correction flags dependents, their rails pulse
 gold once. It makes ADR 0012's central behaviour visible — a retraction spreads doubt, not
 falsehood, and here is exactly how far. Everything else is still.

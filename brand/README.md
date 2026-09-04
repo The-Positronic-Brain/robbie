@@ -44,6 +44,12 @@ Keep clear space around the logo equal to the diameter of the positron. Do not r
 stretch, or add 3D effects. No gradients in the primary mark. No robot heads, no anatomical
 brains, no visual references to film or television adaptations.
 
+On a dark ground use `horizontal_logo_inverse.svg`. It exchanges the two structural colours —
+Positronic Navy becomes Signal White, and the Signal White inside the memory nodes becomes
+Navy — and leaves Synapse Cyan and Memory Gold untouched, because those two carry meaning
+rather than contrast and must read the same on either ground. Recolouring the mark any other
+way is not an inverse; it is a different mark.
+
 ## Voice
 
 Intellectual, clear, human, lightly literary. Use _continuity_, _evidence_, _mission_,

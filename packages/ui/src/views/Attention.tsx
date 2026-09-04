@@ -265,6 +265,7 @@ function Budget({
         <div className="row">
           <span>At most</span>
           <select
+            className="select select--inline"
             value={preferences.max_interruptions_per_hour}
             onChange={(event) =>
               onChange({ max_interruptions_per_hour: Number(event.target.value) })
@@ -284,6 +285,7 @@ function Budget({
         <div className="row">
           <span>Interrupt me about</span>
           <select
+            className="select select--inline"
             value={preferences.min_priority}
             onChange={(event) =>
               onChange({
@@ -314,7 +316,11 @@ function HourSelect({
   return (
     <label className="row">
       <span className="muted">{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
+      <select
+        className="select select--inline"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
         {Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`).map(
           (hour) => (
             <option key={hour} value={hour}>

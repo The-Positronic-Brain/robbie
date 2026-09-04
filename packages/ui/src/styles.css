@@ -12,7 +12,13 @@
  */
 
 :root {
-  /* Brand (§0.4). These five are the whole palette. */
+  /* Native controls — scrollbars, checkboxes, the caret — follow the scheme too. Without
+     this a dark page keeps a white scrollbar and a light checkbox, which is the detail that
+     makes a themed page read as a themed page rather than as the app. */
+  color-scheme: light dark;
+
+  /* Brand (§0.4). These five are fixed, and they are the same five the Android app resolves
+     its Material scheme from (`phone/ui/Theme.kt`) — one palette, three clients. */
   --navy: #0b1638;
   --cyan: #16c7d9;
   --gold: #f4b942;
@@ -24,16 +30,70 @@
   --surface: #ffffff;
   --surface-sunken: var(--white);
   --surface-raised: #ffffff;
+  --surface-hover: var(--white);
   --line: #dfe5ee;
   --line-strong: #c3cddd;
   --ink: var(--navy);
   --ink-muted: var(--slate);
   --ink-faint: #8593a8;
 
+  /*
+   * Each accent has three values, and which one you reach for depends on the job: the accent
+   * itself for a rail or a fill, `-wash` for a tinted ground, `-ink` for text on that ground.
+   *
+   * The `-ink` pair is the part that used to be open-coded, and it is the part that inverts.
+   * Memory Gold means human authority, and #f4b942 as *text* on white is a contrast failure —
+   * the Android theme already solved this by darkening gold to #8a6100 in light and using it
+   * neat in dark (`humanAuthorityColor`). These tokens are the same two values, so a corrected
+   * transcript is the same colour on a phone and on a laptop.
+   */
   --cyan-wash: #e6f9fb;
+  --cyan-wash-strong: #d3f3f7;
+  /* Cyan lifted, for a hover on a control that is cyan in both schemes. */
+  --cyan-bright: #3ad6e6;
+  --cyan-ink: #0a6a75;
   --gold-wash: #fdf3dd;
+  --gold-ink: #8a6100;
   --danger: #b3261e;
   --danger-wash: #fbeae9;
+  --danger-ink: #7d1a15;
+  --danger-line: #e6bcb9;
+
+  /* Live, and unmistakable across a room. Separate from --danger because a recording in
+     progress is not an error, and Android gives it its own colour for the same reason. */
+  --recording: #e5484d;
+  --recording-wash: var(--danger-wash);
+
+  /*
+   * High emphasis: the sign-in ground, the disclosure bar, a branch chip. Navy against a pale
+   * page. In dark the page is already navy, so emphasis moves up into the raised surface
+   * instead of down into the brand colour — the same inversion Material does with elevation.
+   */
+  --emphasis-bg: var(--navy);
+  --emphasis-ink: var(--white);
+  --btn-primary-bg: var(--navy);
+  --btn-primary-bg-hover: #16255a;
+  --btn-primary-ink: var(--white);
+
+  /*
+   * The ladder for text on navy. The sidebar stays navy in both schemes — in light it is the
+   * darkest thing on the page, in dark it is a surface lifted off a deeper ground — so this
+   * ladder is scheme-independent and lives here rather than being retyped at each use.
+   */
+  --on-navy: var(--white);
+  --on-navy-muted: rgb(247 250 252 / 0.72);
+  --on-navy-soft: rgb(247 250 252 / 0.66);
+  --on-navy-faint: rgb(247 250 252 / 0.5);
+  --on-navy-quiet: rgb(247 250 252 / 0.45);
+  --on-navy-dim: rgb(247 250 252 / 0.38);
+  --on-navy-ghost: rgb(247 250 252 / 0.3);
+  --on-navy-edge: rgb(247 250 252 / 0.28);
+  --on-navy-line: rgb(247 250 252 / 0.1);
+  --on-navy-hover: rgb(247 250 252 / 0.08);
+  --on-navy-hover-soft: rgb(247 250 252 / 0.07);
+
+  --skeleton-base: var(--white);
+  --skeleton-shine: #eef2f7;
 
   --font-body: Inter, 'Avenir Next', 'Segoe UI', Arial, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
@@ -56,7 +116,68 @@
   --rail-width: 3px;
   --rail-gap: 14px;
 
+  /* Reading measure for transcribed speech. Looser than the interface line-height because a
+     transcript is the one long-form thing in this product, which is the same call the Android
+     theme makes when it sets bodyLarge to 26sp over 16sp. */
+  --leading-read: 1.65;
+
   --shadow-raised: 0 1px 2px rgb(11 22 56 / 0.06), 0 4px 12px rgb(11 22 56 / 0.04);
+  --shadow-lift: 0 -6px 18px rgb(11 22 56 / 0.12);
+}
+
+/*
+ * Dark.
+ *
+ * Not an inversion of the light theme and not a grey theme with brand colour on it: the values
+ * below are the Android app's dark scheme, which deepens navy rather than desaturating it, so
+ * the product still looks like itself at night. It follows the system and offers no switch of
+ * its own, because the phone does not have one either and a preference that has to be set
+ * twice is a preference that disagrees with itself.
+ *
+ * Two things flip, and both are the same idea: what was dark-on-light becomes light-on-dark.
+ * Navy stops being the emphasis colour, because the page is navy — cyan takes over as the
+ * thing you press. And gold stops needing to be darkened for legibility, so human authority
+ * reads as Memory Gold itself, which is the colour it was chosen to be.
+ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #0b1638;
+    --surface-sunken: #070e20;
+    --surface-raised: #12204a;
+    --surface-hover: #16224a;
+    --line: #2c3757;
+    --line-strong: #3d4a70;
+    --ink: #e3e8f0;
+    --ink-muted: #a9b4c7;
+    --ink-faint: #8c99ae;
+
+    --cyan-wash: #0a3f47;
+    --cyan-wash-strong: #0e5560;
+    --cyan-ink: #b6eef5;
+    --gold-wash: #33280e;
+    --gold-ink: var(--gold);
+    --danger: #ff8a8d;
+    --danger-wash: #3a1416;
+    --danger-ink: #ffdad9;
+    --danger-line: #7d3033;
+
+    --recording: #ff8a8d;
+
+    --emphasis-bg: #1b2646;
+    --emphasis-ink: #e3e8f0;
+    --btn-primary-bg: var(--cyan);
+    --btn-primary-bg-hover: var(--cyan-bright);
+    --btn-primary-ink: #00272c;
+
+    --skeleton-base: #101c3c;
+    --skeleton-shine: #1b2646;
+
+    /* Shadow does almost nothing on a dark ground — Material lifts a surface with colour
+       instead, which is what --surface-raised above is for. What is left here is only enough
+       to separate a sticky bar from what scrolls under it. */
+    --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.5);
+    --shadow-lift: 0 -6px 18px rgb(0 0 0 / 0.45);
+  }
 }
 
 *,
@@ -67,6 +188,12 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+}
+
+html {
+  /* Painted here as well as on body so a dark window has no white flash before the
+     stylesheet applies — visible in the desktop WebView, where the shell is already dark. */
+  background: var(--surface-sunken);
 }
 
 body {
@@ -136,6 +263,7 @@ select {
   font-family: var(--font-mono);
   font-size: 12px;
   letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
 }
 
 .eyebrow {
@@ -145,6 +273,7 @@ select {
   letter-spacing: 0.09em;
   color: var(--ink-faint);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .muted {
@@ -269,7 +398,7 @@ select {
 
 .sidebar {
   background: var(--navy);
-  color: var(--white);
+  color: var(--on-navy);
   padding: var(--s5) var(--s4);
   display: flex;
   flex-direction: column;
@@ -301,7 +430,7 @@ select {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.09em;
-  color: rgb(247 250 252 / 0.5);
+  color: var(--on-navy-faint);
 }
 
 .nav {
@@ -317,7 +446,7 @@ select {
   gap: var(--s2);
   padding: var(--s2) var(--s3);
   border-radius: var(--radius);
-  color: rgb(247 250 252 / 0.72);
+  color: var(--on-navy-muted);
   font-size: 14px;
   transition:
     background 120ms ease,
@@ -325,13 +454,13 @@ select {
 }
 
 .nav__link:hover {
-  background: rgb(247 250 252 / 0.07);
-  color: var(--white);
+  background: var(--on-navy-hover-soft);
+  color: var(--on-navy);
 }
 
 .nav__link--active {
   background: rgb(22 199 217 / 0.14);
-  color: var(--white);
+  color: var(--on-navy);
   font-weight: 500;
 }
 
@@ -348,7 +477,7 @@ select {
 }
 
 .sidebar__scope {
-  border-top: 1px solid rgb(247 250 252 / 0.1);
+  border-top: 1px solid var(--on-navy-line);
   padding-top: var(--s4);
 }
 
@@ -360,7 +489,7 @@ select {
   flex-direction: column;
   gap: var(--s1);
   font-size: 13px;
-  color: rgb(247 250 252 / 0.66);
+  color: var(--on-navy-soft);
 }
 
 .sidebar__spaces li::before {
@@ -377,7 +506,7 @@ select {
 .sidebar__foot {
   margin-top: auto;
   font-size: 12px;
-  color: rgb(247 250 252 / 0.45);
+  color: var(--on-navy-quiet);
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -466,6 +595,9 @@ select {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--ink-faint);
+  /* Ids, revisions and counts sit in columns; tabular figures stop them shifting about.
+     Same reason the Android theme sets `tnum` on labelSmall. */
+  font-variant-numeric: tabular-nums;
 }
 
 .review-note {
@@ -474,7 +606,7 @@ select {
   background: var(--gold-wash);
   border-radius: var(--radius);
   font-size: 13px;
-  color: #6b4a06;
+  color: var(--gold-ink);
 }
 
 .contradiction {
@@ -512,8 +644,8 @@ select {
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--white);
-  border-color: var(--slate);
+  background: var(--surface-hover);
+  border-color: var(--ink-faint);
 }
 
 .btn:disabled {
@@ -522,19 +654,19 @@ select {
 }
 
 .btn--primary {
-  background: var(--navy);
-  border-color: var(--navy);
-  color: var(--white);
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
 }
 
 .btn--primary:hover:not(:disabled) {
-  background: #16255a;
-  border-color: #16255a;
+  background: var(--btn-primary-bg-hover);
+  border-color: var(--btn-primary-bg-hover);
 }
 
 .btn--danger {
   color: var(--danger);
-  border-color: #e6bcb9;
+  border-color: var(--danger-line);
 }
 
 .btn--danger:hover:not(:disabled) {
@@ -564,6 +696,27 @@ select {
   font-family: inherit;
 }
 
+/*
+ * A select that sits inside a sentence rather than under a label. The full-width form control
+ * is right for a field; "At most [8 an hour]" is a word in a line and has to be sized like one.
+ */
+.select--inline {
+  width: auto;
+  padding: 5px var(--s2);
+  font-size: 13.5px;
+}
+
+/*
+ * Checkboxes and radios in the interaction colour rather than the browser's blue. It is the
+ * one place the UA still paints something of its own, and a stock blue tick is the detail that
+ * makes a themed page read as a themed page. The colour follows the scheme for the same reason
+ * the primary button does: navy is the emphasis colour on a pale ground, cyan on a dark one.
+ */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--btn-primary-bg);
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -589,18 +742,19 @@ select {
   border: 1px solid var(--line-strong);
   color: var(--ink-muted);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .chip--active {
   border-color: var(--cyan);
   background: var(--cyan-wash);
-  color: #0a6a75;
+  color: var(--cyan-ink);
 }
 
 .chip--attention {
   border-color: var(--gold);
   background: var(--gold-wash);
-  color: #6b4a06;
+  color: var(--gold-ink);
 }
 
 .chip--quiet {
@@ -627,9 +781,9 @@ select {
 }
 
 .error {
-  border: 1px solid #e6bcb9;
+  border: 1px solid var(--danger-line);
   background: var(--danger-wash);
-  color: #7d1a15;
+  color: var(--danger-ink);
   border-radius: var(--radius);
   padding: var(--s3) var(--s4);
   font-size: 14px;
@@ -638,7 +792,12 @@ select {
 .skeleton {
   height: 14px;
   border-radius: 3px;
-  background: linear-gradient(90deg, var(--white) 25%, #eef2f7 50%, var(--white) 75%);
+  background: linear-gradient(
+    90deg,
+    var(--skeleton-base) 25%,
+    var(--skeleton-shine) 50%,
+    var(--skeleton-base) 75%
+  );
   background-size: 200% 100%;
   animation: shimmer 1.3s linear infinite;
 }
@@ -696,7 +855,7 @@ select {
   display: grid;
   place-items: center;
   padding: var(--s5);
-  background: var(--navy);
+  background: var(--emphasis-bg);
 }
 
 .signin__card {
@@ -708,6 +867,7 @@ select {
 }
 
 .signin__logo {
+  display: block;
   width: 190px;
   margin-bottom: var(--s5);
 }
@@ -733,7 +893,7 @@ select {
 
   .sidebar__tagline,
   .sidebar__scope {
-    border-top: 1px solid rgb(247 250 252 / 0.1);
+    border-top: 1px solid var(--on-navy-line);
     padding-top: var(--s4);
   }
 
@@ -745,7 +905,7 @@ select {
     flex-direction: column;
     gap: var(--s1);
     font-size: 13px;
-    color: rgb(247 250 252 / 0.66);
+    color: var(--on-navy-soft);
   }
 
   .sidebar__spaces li::before {
@@ -829,7 +989,7 @@ select {
 .recorder__dot {
   width: 20px;
   height: 20px;
-  background: var(--danger);
+  background: var(--recording);
   border-radius: 50%;
   transition:
     border-radius 160ms ease,
@@ -840,8 +1000,8 @@ select {
 /* Live, the dot becomes a stop square — the control says what pressing it does next, which
    is the one thing a person needs from it mid-sentence. */
 .recorder__key--live {
-  border-color: var(--danger);
-  background: var(--danger-wash);
+  border-color: var(--recording);
+  background: var(--recording-wash);
 }
 
 .recorder__key--live .recorder__dot {
@@ -1001,7 +1161,7 @@ select {
   padding: 1px var(--s2);
   border-radius: 999px;
   background: var(--gold-wash);
-  color: var(--slate);
+  color: var(--gold-ink);
   font-size: 0.6875rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1038,16 +1198,21 @@ select {
   letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
+  /* The label and the words are adjacent inline spans with no whitespace between them in the
+     markup, so without this the transcript reads "VOICE 1Hello?". Set here rather than as a
+     space in the JSX because a space between elements is the kind of thing a formatter
+     removes. */
+  margin-right: 0.45em;
 }
 
 .transcript__who--1 {
   color: var(--cyan);
 }
 .transcript__who--2 {
-  color: var(--gold);
+  color: var(--gold-ink);
 }
 .transcript__who--3 {
-  color: var(--slate);
+  color: var(--ink-muted);
 }
 .transcript__who--4 {
   color: var(--danger);
@@ -1055,6 +1220,7 @@ select {
 
 .transcript__text {
   color: var(--ink);
+  line-height: var(--leading-read);
 }
 
 /* ---------------------------------------------------------------------------

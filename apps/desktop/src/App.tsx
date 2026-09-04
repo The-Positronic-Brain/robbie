@@ -117,7 +117,7 @@ function Sidebar() {
 
       {me && me.spaces.length > 0 ? (
         <div className="sidebar__scope">
-          <p className="eyebrow" style={{ color: 'rgb(247 250 252 / .38)' }}>
+          <p className="eyebrow" style={{ color: 'var(--on-navy-dim)' }}>
             Reading from
           </p>
           <ul className="sidebar__spaces">
@@ -137,7 +137,7 @@ function Sidebar() {
           style={{
             background: 'transparent',
             color: 'inherit',
-            borderColor: 'rgb(247 250 252 / .2)',
+            borderColor: 'var(--on-navy-edge)',
           }}
         >
           Disconnect

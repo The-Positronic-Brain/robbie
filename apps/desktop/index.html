@@ -5,6 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Robbie</title>
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <style>
+      /* The ground, before the stylesheet arrives. Kept to two values on purpose: this is a
+         flash-of-white guard, not a second place to keep the palette. */
+      :root {
+        color-scheme: light dark;
+      }
+      html,
+      body {
+        margin: 0;
+        background: #f7fafc;
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background: #070e20;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

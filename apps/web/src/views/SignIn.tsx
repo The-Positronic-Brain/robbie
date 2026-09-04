@@ -18,7 +18,16 @@ export function SignIn() {
   return (
     <div className="signin">
       <div className="signin__card">
-        <img className="signin__logo" src="/horizontal_logo.svg" alt="The Positronic Brain" />
+        {/*
+          Two lockups, one per scheme. The wordmark and the cognitive loop are drawn in
+          Positronic Navy, and the dark card *is* navy — an <img> cannot be recoloured from
+          CSS, so the swap happens here. <picture> resolves it before the request, so only one
+          file is ever fetched.
+        */}
+        <picture>
+          <source srcSet="/horizontal_logo_inverse.svg" media="(prefers-color-scheme: dark)" />
+          <img className="signin__logo" src="/horizontal_logo.svg" alt="The Positronic Brain" />
+        </picture>
 
         <h1 style={{ marginBottom: 'var(--s2)' }}>Sign in</h1>
         <p className="muted measure" style={{ marginBottom: 'var(--s5)' }}>
@@ -87,7 +96,7 @@ export function SignIn() {
             style={{
               margin: 0,
               padding: 'var(--s3)',
-              background: 'var(--white)',
+              background: 'var(--surface-sunken)',
               borderRadius: 'var(--radius)',
               overflowX: 'auto',
               color: 'var(--ink-muted)',

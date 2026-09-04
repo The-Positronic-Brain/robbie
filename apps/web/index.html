@@ -9,12 +9,33 @@
       content="Robbie — the reference implementation of The Positronic Brain. See what the system believes, and correct it."
     />
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <!-- The browser's own chrome, on the two grounds the app actually uses. -->
+    <meta name="theme-color" content="#f7fafc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070e20" media="(prefers-color-scheme: dark)" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
+    <style>
+      /* The ground, before the stylesheet arrives. Kept to two values on purpose: this is a
+         flash-of-white guard, not a second place to keep the palette. */
+      :root {
+        color-scheme: light dark;
+      }
+      html,
+      body {
+        margin: 0;
+        background: #f7fafc;
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background: #070e20;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
