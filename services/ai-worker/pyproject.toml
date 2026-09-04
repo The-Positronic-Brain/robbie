@@ -20,7 +20,19 @@ semantic = ["sentence-transformers>=3.0"]
 transcription = ["faster-whisper>=1.1"]
 # Who spoke when. This one does bring torch, which is why it is a separate extra: a worker
 # that only transcribes should not pay for it.
-diarization = ["pyannote.audio>=3.3"]
+#
+# Held below 4.0 deliberately. pyannote.audio 4 is a different generation of the pipeline: it
+# replaces torchaudio with torchcodec, whose build has to be matched to the exact torch version
+# *and* to FFmpeg shared libraries the CUDA runtime image does not carry, it renames the
+# `use_auth_token` argument, and it points at a new set of gated repositories. Moving to it is
+# a decision with its own ADR entry, not a version range that quietly drifts across it.
+#
+# `huggingface_hub<1` belongs to the same pin. pyannote 3.x calls `hf_hub_download` with
+# `use_auth_token`, an argument that library never had — it was translated to `token` by the
+# `@validate_hf_hub_args` decorator, and 1.0 removed the translation. Without the bound the
+# worker installs cleanly, imports pyannote cleanly, and then fails to fetch the pipeline with
+# `hf_hub_download() got an unexpected keyword argument 'use_auth_token'`.
+diarization = ["pyannote.audio>=3.3,<4", "huggingface_hub<1"]
 
 [project.scripts]
 robbie-ai-worker = "robbie_ai_worker.main:run"

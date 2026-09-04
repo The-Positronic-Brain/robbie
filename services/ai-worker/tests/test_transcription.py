@@ -249,3 +249,119 @@ def test_auto_is_cpu_when_ctranslate2_sees_no_device(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(builtins, "__import__", no_torch)
     assert transcription._resolve_device("auto") == "cpu"
+
+
+def _fake_pyannote(monkeypatch: pytest.MonkeyPatch, pipeline: object) -> list[object]:
+    """Stand in for the diarization extra, which CI does not install.
+
+    Everything worth testing about `PyannoteDiarizer` happens before any audio is read: what it
+    does when Hugging Face hands back nothing, and what it does when the GPU will not take the
+    model. Both are reachable with a fake `pyannote.audio`, and neither is reachable at all in
+    an environment with no torch in it.
+    """
+    import sys
+    import types
+
+    allowlisted: list[object] = []
+
+    torch = types.ModuleType("torch")
+    torch.device = lambda name: name  # type: ignore[attr-defined]
+    torch.torch_version = types.SimpleNamespace(TorchVersion=object)  # type: ignore[attr-defined]
+    torch.serialization = types.SimpleNamespace(  # type: ignore[attr-defined]
+        add_safe_globals=allowlisted.extend
+    )
+
+    audio = types.ModuleType("pyannote.audio")
+    audio.Pipeline = types.SimpleNamespace(  # type: ignore[attr-defined]
+        from_pretrained=lambda name, use_auth_token=None: pipeline
+    )
+    task = types.ModuleType("pyannote.audio.core.task")
+    task.Specifications = type("Specifications", (), {})  # type: ignore[attr-defined]
+    task.Problem = type("Problem", (), {})  # type: ignore[attr-defined]
+    task.Resolution = type("Resolution", (), {})  # type: ignore[attr-defined]
+    core = types.ModuleType("pyannote.audio.core")
+    core.task = task  # type: ignore[attr-defined]
+    audio.core = core  # type: ignore[attr-defined]
+    package = types.ModuleType("pyannote")
+    package.audio = audio  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "pyannote", package)
+    monkeypatch.setitem(sys.modules, "pyannote.audio", audio)
+    monkeypatch.setitem(sys.modules, "pyannote.audio.core", core)
+    monkeypatch.setitem(sys.modules, "pyannote.audio.core.task", task)
+    return allowlisted
+
+
+def test_a_pipeline_that_would_not_load_names_every_gated_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pyannote answers "no" by returning None, and the error has to say which "no" it was.
+
+    Accepting the conditions on `speaker-diarization-3.1` does not accept them on the models it
+    is assembled from, and that is the step people miss. Without this the miss surfaces as
+    `'NoneType' object is not callable`, hours later, on a recording rather than on the setup.
+    """
+    from robbie_ai_worker.transcription import PyannoteDiarizer
+
+    _fake_pyannote(monkeypatch, None)
+
+    with pytest.raises(RuntimeError) as error:
+        PyannoteDiarizer(token="hf_a_token_that_reaches_none_of_it")
+
+    message = str(error.value)
+    assert "pyannote/segmentation-3.0" in message
+    assert "pyannote/wespeaker-voxceleb-resnet34-LM" in message
+
+
+def test_a_gpu_that_will_not_take_the_pipeline_diarizes_on_the_cpu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Slower labels beat no labels — the same trade FasterWhisperProvider already makes."""
+    import sys
+    import types
+
+    from robbie_ai_worker.transcription import PyannoteDiarizer
+
+    class WillNotMove:
+        def to(self, device: object) -> None:
+            raise RuntimeError("CUDA out of memory")
+
+    _fake_pyannote(monkeypatch, WillNotMove())
+    ctranslate2 = types.ModuleType("ctranslate2")
+    ctranslate2.get_cuda_device_count = lambda: 1  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ctranslate2", ctranslate2)
+
+    diarizer = PyannoteDiarizer(token="hf_token", device="auto")
+
+    assert diarizer.device == "cpu"
+    assert diarizer.model_id == "pyannote/speaker-diarization-3.1"
+
+
+def test_the_checkpoint_allowlist_is_four_named_things_and_not_the_whole_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """torch 2.6 refuses to unpickle a pyannote checkpoint until these are named.
+
+    The shortcut is `weights_only=False`, which lets any downloaded model file run arbitrary
+    code in a process that handles other people's recordings. This pins the narrow fix: four
+    globals allowlisted, the guard still on for the fifth.
+    """
+    import sys
+    import types
+
+    from robbie_ai_worker.transcription import PyannoteDiarizer
+
+    class Pipe:
+        def to(self, device: object) -> None:
+            return None
+
+    allowlisted = _fake_pyannote(monkeypatch, Pipe())
+    ctranslate2 = types.ModuleType("ctranslate2")
+    ctranslate2.get_cuda_device_count = lambda: 0  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ctranslate2", ctranslate2)
+
+    PyannoteDiarizer(token="hf_token", device="cpu")
+
+    names = [getattr(entry, "__name__", str(entry)) for entry in allowlisted]
+    assert names == ["object", "Specifications", "Problem", "Resolution"]

@@ -188,6 +188,11 @@ pnpm up:gpu        # the same, plus CUDA transcription — needs an NVIDIA GPU
 open http://localhost:8081
 ```
 
+`up:gpu` builds whatever `ROBBIE_AI_WORKER_EXTRAS` names. `transcription` gives you words;
+`transcription,diarization` also gives you who said them, which pulls torch and needs a Hugging
+Face token for pyannote's gated models — all three of them, listed in `.env.example`. Changing
+that variable is a rebuild, not a restart.
+
 Sign in with a token from `pnpm dev:token alice` and the organization id. Robbie has no login
 provider yet — §7.5 specifies OIDC with Authorization Code + PKCE, and the screen says so
 rather than pretending otherwise.

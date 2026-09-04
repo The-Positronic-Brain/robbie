@@ -30,6 +30,34 @@ ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 # without one would be paying three gigabytes for the CPU worker's job.
 ARG EXTRAS="transcription"
 
+# torch, from the CUDA 12.8 wheel index, and only when diarization is being installed.
+#
+# Two reasons this cannot be left to `pip install .[diarization]`, and both of them fail late.
+#
+# The wheel PyPI serves as plain `torch` is built against whatever CUDA the PyTorch project
+# currently defaults to, which is now CUDA 13. This image is a CUDA 12.8 runtime, and
+# CTranslate2 — the library faster-whisper runs on — links the cuDNN 9 that comes with it. The
+# worker imports both in one process, so a default wheel puts two CUDA generations of cuDNN
+# into the same address space and leaves which one answers to load order.
+#
+# The second reason is the card. A Blackwell GPU is sm_120, and a wheel built without sm_120
+# kernels installs cleanly, reports `torch.cuda.is_available()` as true, and fails on the first
+# real operation with "no kernel image is available for execution on the device".
+#
+# Pinned rather than floated, and pinned below the newest +cu128 build (2.9.1), because 2.9 is
+# where torchaudio dropped `AudioMetaData` — which pyannote.audio 3.x imports at module scope.
+# The worker came up, announced `transcribe`, and logged an AttributeError from inside
+# `pyannote/audio/core/io.py` instead of diarizing. Raising this means checking two things: that
+# the cu128 index publishes the version, and that pyannote can still import against its
+# torchaudio.
+ARG TORCH_VERSION=2.8.0
+RUN case ",${EXTRAS}," in \
+      *,diarization,*) \
+        pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 \
+          "torch==${TORCH_VERSION}+cu128" "torchaudio==${TORCH_VERSION}+cu128" ;; \
+      *) echo "no diarization extra requested; skipping torch" ;; \
+    esac
+
 COPY services/ai-worker/pyproject.toml ./
 COPY services/ai-worker/src ./src
 RUN pip install --no-cache-dir ".${EXTRAS:+[$EXTRAS]}"

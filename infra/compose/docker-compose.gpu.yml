@@ -23,6 +23,9 @@ services:
     build:
       dockerfile: infra/compose/Dockerfile.python-cuda
       args:
+        # Add `,diarization` for speaker labels. It is what pulls torch, and on this image torch
+        # comes from the CUDA 12.8 wheel index rather than PyPI — see the Dockerfile for why the
+        # default wheel is the wrong one on a Blackwell card. Changing this needs a rebuild.
         EXTRAS: ${ROBBIE_AI_WORKER_EXTRAS:-transcription}
     environment:
       # `auto` would also land on the GPU, and falls back to CPU if it cannot (ADR 0018). Named

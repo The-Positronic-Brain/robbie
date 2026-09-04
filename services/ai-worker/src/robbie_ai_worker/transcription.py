@@ -341,6 +341,29 @@ class FasterWhisperProvider(TranscriptionProvider):
         )
 
 
+def _allow_pyannote_checkpoint_globals() -> None:
+    """Let torch unpickle a pyannote checkpoint without switching the pickle guard off.
+
+    torch 2.6 made ``weights_only=True`` the default for ``torch.load``, and pyannote 3.x
+    checkpoints are Lightning pickles that carry four non-tensor values: the torch version
+    they were saved with, and the dataclass and two enums describing what the model predicts.
+    None is on torch's default allowlist, so the load raises before a single weight is read
+    and the diarizer never starts.
+
+    The answer everywhere is ``weights_only=False``. That is not a trade worth making here:
+    this process downloads model files over the network and runs them against other people's
+    recordings, and disabling the guard would let any one of those files execute arbitrary
+    code. Naming the four keeps the guard on for everything else — a checkpoint that carries
+    a fifth thing still fails, loudly, which is the behaviour worth keeping.
+    """
+    import torch
+    from pyannote.audio.core.task import Problem, Resolution, Specifications
+
+    torch.serialization.add_safe_globals(
+        [torch.torch_version.TorchVersion, Specifications, Problem, Resolution]
+    )
+
+
 class PyannoteDiarizer(Diarizer):
     """``pyannote/speaker-diarization-3.1``. Requires a Hugging Face token; see the ADR."""
 
@@ -366,9 +389,46 @@ class PyannoteDiarizer(Diarizer):
                 "ROBBIE_HF_TOKEN. See adr/0018-transcription-and-diarization.md."
             )
 
-        self._pipeline = Pipeline.from_pretrained(model_name, use_auth_token=token)
-        if _resolve_device(device) == "cuda":
-            self._pipeline.to(torch.device("cuda"))
+        _allow_pyannote_checkpoint_globals()
+        pipeline = Pipeline.from_pretrained(model_name, use_auth_token=token)
+        # pyannote returns None when it cannot fetch the weights, having printed its own
+        # advice to stdout on the way. Left alone that surfaces as
+        # `'NoneType' object is not callable` on the first job that asks for speakers —
+        # hours later, in a different log, attached to a recording rather than to the setup
+        # step that was actually skipped.
+        #
+        # The step people skip is always the same one. A diarization pipeline is assembled
+        # from several gated repositories and accepting the top-level one does not accept
+        # the others, so the token that was just created reaches `speaker-diarization-3.1`
+        # and stops at the segmentation model underneath it.
+        if pipeline is None:
+            raise RuntimeError(
+                f"{model_name} would not load with this token. Every repository the pipeline "
+                "is built from is gated separately, so accept all of them with the account "
+                f"the token belongs to: {model_name}, pyannote/segmentation-3.0 and "
+                "pyannote/wespeaker-voxceleb-resnet34-LM. See "
+                "adr/0018-transcription-and-diarization.md."
+            )
+        self._pipeline = pipeline
+
+        resolved = _resolve_device(device)
+        if resolved == "cuda":
+            try:
+                self._pipeline.to(torch.device("cuda"))
+            except Exception as error:
+                # Same reasoning as FasterWhisperProvider: a GPU that will not take the model
+                # is a reason to be slower, not a reason to hand back a conversation with no
+                # speakers in it. Loud, because diarization on CPU is slow enough that nobody
+                # should discover this configuration by watching a queue.
+                logger.warning(
+                    "could not place %s on the GPU (%s); diarizing on CPU, which is several "
+                    "times slower than real time.",
+                    model_name,
+                    error,
+                )
+                resolved = "cpu"
+
+        self.device = resolved
         self.model_id = model_name
 
     def diarize(

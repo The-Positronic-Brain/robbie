@@ -82,10 +82,11 @@ Recommended by machine, all through `ROBBIE_TRANSCRIPTION_MODEL`:
 **Diarization: `pyannote/speaker-diarization-3.1`, off by default, requested per job.**
 
 A job sets `diarize: true`, optionally with `min_speakers` / `max_speakers`. A worker with no
-diarizer fails such a job **permanently** with `diarization_unavailable` rather than silently
-returning a transcript with no speakers — the server can then route the retry to a worker that
-has one, or decide it does not need speakers after all. Silently dropping a requested
-capability is the failure mode that gets discovered three weeks later in the data.
+diarizer returns the transcript anyway, unlabelled, and marks the result
+`diarization_unavailable` — see "Asking for speaker labels destroyed the transcript" below for
+why this is not the permanent failure it started out as. Dropping a requested capability
+_silently_ remains the thing to avoid; the fix was to report the absence rather than to destroy
+the words.
 
 pyannote's models are MIT-licensed but **gated**: using them means accepting their conditions
 on Hugging Face and supplying a read token as `ROBBIE_HF_TOKEN`. That is real friction for a
@@ -93,6 +94,15 @@ project whose promise is that you can clone it and run it, and it is the main re
 `sherpa-onnx` stays on the list — its diarization models are not gated. The diarizer refuses
 to construct without a token, so the friction lands at startup with an explanation rather than
 on the first job with a stack trace.
+
+The gate is also three gates. `speaker-diarization-3.1` is a recipe: it loads
+`pyannote/segmentation-3.0` and `pyannote/wespeaker-voxceleb-resnet34-LM`, each gated on its
+own, and accepting the conditions on the pipeline does not accept them on the models underneath
+it. Hugging Face's answer to a token that reaches the recipe and not the ingredients is to hand
+back `None` rather than to raise, which — left alone — becomes `'NoneType' object is not
+callable` on the first job that asks for speakers: hours later, in a different log, attached to
+a recording rather than to the setup step that was skipped. So a pipeline that comes back empty
+raises at startup, naming all three repositories.
 
 **Both are off by default.** A handler is registered only when its provider is configured, and
 `capabilities` is derived from the registered handlers, so a worker announces `transcribe`
@@ -213,6 +223,50 @@ other way to get this wrong.
 the number away — leaving notes reading "0:00" while they waited, and permanently on an
 installation with transcription switched off. It is now declared with the upload, and the
 transcript's own duration overwrites it on arrival, being the more accurate of the two.
+
+### Diarization on the GPU: torch is pinned, and pinned to a CUDA version
+
+The GPU image (`infra/compose/Dockerfile.python-cuda`) installs torch from the CUDA 12.8 wheel
+index rather than from PyPI, at an exact version, and only when the `diarization` extra is
+requested. Both halves of that are compatibility rather than preference.
+
+PyPI's plain `torch` is built against whatever CUDA the PyTorch project currently defaults to,
+and that default has moved on to CUDA 13. This image is a CUDA 12.8 runtime because that is
+what CTranslate2 — the library faster-whisper runs on — links its cuDNN from, and the worker
+imports both libraries into one process. A default wheel puts two CUDA generations of cuDNN in
+one address space and leaves it to load order which one answers.
+
+The exact version matters for the card rather than the image. A Blackwell GPU is `sm_120`, and
+a torch wheel built without `sm_120` kernels installs cleanly, reports `cuda.is_available()` as
+true, and then fails on the first real operation with "no kernel image is available for
+execution on the device" — a message that reads like a driver problem and is not one.
+
+The pin sits at 2.8.0 rather than at the newest `+cu128` build, and that upper bound was found
+by running the image rather than by reading anything: torchaudio 2.9 removed `AudioMetaData`,
+which pyannote.audio 3.x imports at module scope, so the worker started, announced
+`transcribe`, and logged an `AttributeError` from inside `pyannote/audio/core/io.py` where a
+diarizer should have been. Raising the pin means checking two things — that the cu128 index
+publishes the version, and that pyannote still imports against its torchaudio.
+
+For the same reason `pyannote.audio` is held below 4.0. Version 4 replaces torchaudio with
+torchcodec, whose builds are matched to an exact torch version _and_ need FFmpeg shared
+libraries this image does not carry. Adopting it is a decision that belongs here, not a range
+that drifts across a generation.
+
+`huggingface_hub<1` is part of the same pin, one layer further down. pyannote 3.x fetches its
+pipeline with `hf_hub_download(..., use_auth_token=...)`, an argument that function never
+actually had: `@validate_hf_hub_args` translated it to `token`, and huggingface_hub 1.0 removed
+the translation. So the image built, pyannote imported, and the diarizer died on
+`hf_hub_download() got an unexpected keyword argument 'use_auth_token'`.
+
+Three pins, then, and every one was found by starting the container rather than by reading a
+changelog: each failure was in a dependency the code does not name, and each one left the
+worker announcing `transcribe` and quietly not diarizing. That is the intended degradation
+(§15.2) and it is also why the failures were quiet — the log line is the only place they
+appear, which is the argument for the worker-health surface that is still unbuilt.
+
+Nothing about the CPU image changes: without `diarization` in `ROBBIE_AI_WORKER_EXTRAS` no
+torch is installed at all, which is the whole reason the extras are separate.
 
 ## Consequences
 
