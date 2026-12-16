@@ -5,7 +5,7 @@ import { hashClientSecret } from '@robbie-brain/domain';
  * Development fixture: two organizations that must never see each other.
  *
  * This is not decorative sample data — it is the fixture the RLS non-interference suite
- * (§8.4) asserts against, and the one a developer uses to check by hand that Acme's memory
+ * (§8.4) asserts against, and the one a developer uses to check by hand that an organization's memory
  * and a personal space stay separate. Two tenants is the minimum that can demonstrate
  * isolation at all; one tenant proves nothing.
  *

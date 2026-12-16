@@ -67,7 +67,7 @@ const PER_EVIDENCE_CAP = 3;
 /**
  * Chosen on LoCoMo (gains flatten from 4 to 8) and then checked on LongMemEval-S, which was not
  * used to choose it: hybrid turn MRR 0.675 -> 0.807, session recall@5 86 -> 96 (n=94). See
- * docs/review-2026-12.md for the sweep.
+ * ADR 0013 (addendum) for the sweep.
  */
 export const DEFAULT_RERANK_WEIGHT = 4;
 

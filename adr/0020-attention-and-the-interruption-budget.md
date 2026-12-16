@@ -14,7 +14,7 @@ Two concrete failures forced it. A voice note is dictated in seconds and transcr
 anything from ten seconds to several minutes, so the person who recorded it has necessarily put
 the phone away before there is anything to read — the only way to find out was to open the app
 and pull down, which is polling by hand. And when transcription failed, nothing said so at all:
-three of Pedro's recordings went to `failed` silently, the interface read "Transcribing" until
+three of the maintainer's recordings went to `failed` silently, the interface read "Transcribing" until
 someone refreshed, and they were discovered days later.
 
 ## Decision

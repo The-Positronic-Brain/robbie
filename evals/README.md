@@ -7,7 +7,7 @@ its harness inserts vectors directly rather than ingesting through the API, and 
 precision" checks that a hit carries a citation, not that the span supports an answer.
 
 What is missing before any performance claim is credible is listed in
-[`docs/review-2026-12.md`](../docs/review-2026-12.md) §3: an end-to-end chronological replay,
+the project's evaluation plan: an end-to-end chronological replay,
 a retraction/contradiction benchmark, LoCoMo / LongMemEval / MemoryAgentBench loaders, gold
 answer and evidence grading, cost accounting and multi-run statistics.
 
@@ -23,7 +23,7 @@ here (§12.3). Extracted to `calvin-research` if it grows independent consumers 
 `pnpm bench:locomo` (needs `ROBBIE_LOCOMO=/path/to/locomo10.json`; get the file from
 `snap-research/locomo`). Optional: `ROBBIE_LOCOMO_CONVERSATIONS=n`, `ROBBIE_BENCH_OUT=file.json`.
 Retrieval recall at session and turn granularity, by LoCoMo category, for lexical, vector and
-hybrid. Results and caveats: `docs/review-2026-12.md`. LongMemEval needs a loader of the same
+hybrid. Results and caveats are in ADR 0013 (addendum). LongMemEval needs a loader of the same
 shape and is not done.
 
 `pnpm bench:lme` is the same for LongMemEval-S (`ROBBIE_LME=…/longmemeval_s_cleaned.json`,

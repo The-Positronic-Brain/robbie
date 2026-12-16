@@ -11,7 +11,7 @@ import {
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 
 /**
- * Retraction benchmark v1 (docs/review-2026-12.md §3). Model-free and deterministic: it scores
+ * Retraction benchmark v1 (evals/retraction). Model-free and deterministic: it scores
  * what the memory layer tells an agent after a premise is withdrawn, against justification-based
  * ground truth. Run with `ROBBIE_BENCH_OUT=path` to also write the per-scenario rows as JSON.
  */

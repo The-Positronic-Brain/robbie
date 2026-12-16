@@ -150,7 +150,7 @@ unchanged and building iOS in the cloud through EAS. This was the recommendation
 separate iOS owner was known, and it was the right one then: it answered seven of §6.4's eight
 criteria with first-party modules and kept everything in one language. Rejected now because a
 shared codebase is a coordination cost that only pays back when one person maintains it. Its
-remaining advantage — that Pedro would not write Kotlin — is smaller than it looks, since the
+remaining advantage — that the maintainer would not write Kotlin — is smaller than it looks, since the
 Wear OS app is Kotlin regardless and the Expo route additionally needs a hand-written Kotlin
 module to bridge the Data Layer to JavaScript.
 

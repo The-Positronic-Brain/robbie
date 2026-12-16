@@ -82,7 +82,7 @@ aspirational. Notification delivery to phones is **polling, not push**: fifteen-
 WorkManager passes plus an immediate check when the app opens. Firebase would be faster and
 would also mean an air-gapped Brain Server could not reach its owner's phone without Google.
 
-Roadmap: [`docs/plan-tecnico-v0.2.md`](docs/plan-tecnico-v0.2.md) §27.
+The `§` numbers cited throughout the code and ADRs refer to the design specification, which is kept privately; what is load-bearing in it is restated in the ADRs and the threat model.
 
 ## Design commitments
 
@@ -362,7 +362,6 @@ and iOS copies are being retired in favour of their own repositories.
 
 ## Documentation
 
-- [Technical plan v0.2](docs/plan-tecnico-v0.2.md) — the full specification (Spanish)
 - [Architecture decisions](adr/) — including
   [how the desktop gets a filesystem without getting the filesystem](adr/0016-desktop-local-bridge.md),
   [how the interface encodes belief and doubt](adr/0015-web-workspace-design.md),

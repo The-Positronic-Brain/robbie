@@ -5,8 +5,8 @@
  * types for every consumer, and the generated OpenAPI 3.1 document (spec §20.3). Keeping
  * these in one place is what makes "schemas versionados" and CI contract checks possible.
  *
- * This package holds no logic and imports nothing from the server. The future
- * `the SDK package` (spec §22.3) is extracted from here.
+ * This package holds no logic and imports nothing from the server. The SDK
+ * (`@robbie-brain/sdk`) builds on it.
  */
 export * from './primitives.js';
 export * from './errors.js';

@@ -128,3 +128,10 @@ over the candidates' text (default weight 4, `rerankWeight: 0` disables). It is 
 model-free and measured: LongMemEval-S hybrid turn MRR 0.659 → 0.753 and session recall@5
 87.9 → 94.3 on a benchmark it was not tuned on. It is lexical, so it does not help a pure
 paraphrase; a cross-encoder through an endpoint would, and is not implemented.
+
+With a real embedding model (Qwen3-Embedding-0.6B truncated to 384 dimensions) the picture is
+more modest: on LoCoMo (1,536 questions) hybrid turn MRR is 0.639 without and 0.703 with the
+reranker, but on a LongMemEval-S subset (n = 94) it raises top-1 precision and slightly lowers
+session recall@5, and a dev/report split could not separate any weight from noise (every
+difference was one to three questions). The default stays at 4; a cross-encoder, not another
+weight sweep, is the next lever. Related-work numbers are deliberately not quoted here.

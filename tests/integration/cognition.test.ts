@@ -146,7 +146,7 @@ describe('§3.4 — models propose, people accept', () => {
   });
 
   it('accepts a human user assertion without evidence', async () => {
-    const id = await acceptedClaim('Pedro prefers TypeScript for the kernel.');
+    const id = await acceptedClaim('Alice prefers TypeScript for the kernel.');
     expect((await claimRow(id)).review_state).toBe('accepted');
   });
 

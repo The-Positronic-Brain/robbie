@@ -2,9 +2,8 @@
 
 ## Reporting
 
-Report vulnerabilities privately through GitHub's _Report a vulnerability_ on this repository,
-or by email to the maintainer listed on the organization profile. Please do not open a public
-issue for an unfixed vulnerability.
+Report vulnerabilities privately through GitHub's _Report a vulnerability_ on this repository
+(Security tab). Please do not open a public issue for an unfixed vulnerability.
 
 Include what you did, what happened, and what you expected. A proof of concept helps. You will
 get an acknowledgement within a few days; this is a small project and there is no paid bounty.

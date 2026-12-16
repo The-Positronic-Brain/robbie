@@ -39,5 +39,5 @@ not supported, and no requirement in §26 asks for it.
 **Pure event sourcing.** Rejected per §10.1 — the cost lands on every read for a benefit only
 a few features need.
 
-**CRUD with an audit trigger.** Rejected: triggers capture rows changed, not intent. "Pedro
+**CRUD with an audit trigger.** Rejected: triggers capture rows changed, not intent. "The maintainer
 retracted this premise because the client changed scope" is not recoverable from a row diff.
