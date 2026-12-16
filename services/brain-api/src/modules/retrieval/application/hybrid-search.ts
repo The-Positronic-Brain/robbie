@@ -412,7 +412,10 @@ export async function hybridSearch(
       ]);
 
       let fused = rrf;
-      const rerankWeight = params.rerankWeight ?? DEFAULT_RERANK_WEIGHT;
+      // Reranking is a stage of the hybrid pipeline. A single-arm strategy is an ablation
+      // baseline (or a caller asking for exactly that arm) and must stay what it says it is.
+      const rerankWeight =
+        strategy === 'hybrid' ? (params.rerankWeight ?? DEFAULT_RERANK_WEIGHT) : 0;
       if (rerankWeight > 0 && rrf.length > 1) {
         // Only the head of the list is worth reading text for.
         const head = rrf.slice(0, 60);
