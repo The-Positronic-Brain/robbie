@@ -35,11 +35,11 @@ interface RawQuestion {
   answer_session_ids: string[];
 }
 
-export function parseLongMemEval(raw: unknown, step = 1): Conversation[] {
+export function parseLongMemEval(raw: unknown, step = 1, offset = 0): Conversation[] {
   if (!Array.isArray(raw)) throw new Error('LongMemEval file must be a JSON array');
   const out: Conversation[] = [];
   (raw as RawQuestion[]).forEach((q, index) => {
-    if (index % step !== 0 || q.question_id.endsWith('_abs')) return;
+    if (index % step !== offset || q.question_id.endsWith('_abs')) return;
     const evidence: string[] = [];
     const sessions: Session[] = q.haystack_sessions.map((turns, n) => {
       const id = `S${n + 1}`;

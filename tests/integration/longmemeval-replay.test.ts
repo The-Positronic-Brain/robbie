@@ -31,24 +31,49 @@ beforeAll(async () => {
   const embedder = embedderFromEnv();
   const who = { ...SEED.alice };
   const step = Number(process.env.ROBBIE_LME_STEP ?? '1');
-  const conversations = parseLongMemEval(JSON.parse(readFileSync(path!, 'utf8')), step);
+  // `ROBBIE_LME_OFFSET` picks a disjoint slice (offset 2 of step 5 is the dev split).
+  const offset = Number(process.env.ROBBIE_LME_OFFSET ?? '0');
+  const conversations = parseLongMemEval(JSON.parse(readFileSync(path!, 'utf8')), step, offset);
+  // `ROBBIE_RERANK_SWEEP=0,1,2,4` scores hybrid once per weight on one replay.
+  const sweep = process.env.ROBBIE_RERANK_SWEEP?.split(',').map(Number);
 
   const all: QuestionResult[] = [];
   let done = 0;
   for (const conversation of conversations) {
     await db.migratorPool.query('DELETE FROM evidence');
     const replayed = await replayConversation(db.appPool, who, conversation, embedder);
-    all.push(
-      ...(await evaluateConversation(
-        db.appPool,
-        who,
-        conversation,
-        replayed,
-        ['lexical', 'vector', 'hybrid'],
-        10,
-        embedder,
-      )),
-    );
+    if (sweep) {
+      for (const weight of sweep) {
+        const scored = await evaluateConversation(
+          db.appPool,
+          who,
+          conversation,
+          replayed,
+          ['hybrid'],
+          10,
+          embedder,
+          weight,
+        );
+        all.push(
+          ...scored.map((r) => ({
+            ...r,
+            strategy: `hybrid@${weight}` as QuestionResult['strategy'],
+          })),
+        );
+      }
+    } else {
+      all.push(
+        ...(await evaluateConversation(
+          db.appPool,
+          who,
+          conversation,
+          replayed,
+          ['lexical', 'vector', 'hybrid'],
+          10,
+          embedder,
+        )),
+      );
+    }
     if (++done % 10 === 0) console.log(`LongMemEval: ${done}/${conversations.length}`);
   }
   rows = aggregate(all, lmeCategoryName);

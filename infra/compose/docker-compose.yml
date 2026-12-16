@@ -71,6 +71,7 @@ services:
       ROBBIE_EMBEDDING_ENDPOINT: ${ROBBIE_EMBEDDING_ENDPOINT:-}
       ROBBIE_EMBEDDING_MODEL: ${ROBBIE_EMBEDDING_MODEL:-}
       ROBBIE_EMBEDDING_MODEL_ID: ${ROBBIE_EMBEDDING_MODEL_ID:-}
+      ROBBIE_QUERY_PREFIX: ${ROBBIE_QUERY_PREFIX:-}
     ports:
       - '127.0.0.1:8080:8080'
     volumes:
@@ -118,6 +119,9 @@ services:
       # `sentence-transformers` (and install the `semantic` extra) for real semantic search —
       # see ADR 0013 for what that changes.
       ROBBIE_EMBEDDING_PROVIDER: ${ROBBIE_EMBEDDING_PROVIDER:-hashing}
+      ROBBIE_EMBEDDING_MODEL: ${ROBBIE_EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      ROBBIE_EMBEDDING_DIM: ${ROBBIE_EMBEDDING_DIM:-}
+      ROBBIE_EMBEDDING_MODEL_ID: ${ROBBIE_EMBEDDING_MODEL_ID:-}
       # The worker announces `extract_claims` only when both of these are set (ADR 0022).
       ROBBIE_EXTRACTION_ENDPOINT: ${ROBBIE_EXTRACTION_ENDPOINT:-}
       ROBBIE_EXTRACTION_MODEL: ${ROBBIE_EXTRACTION_MODEL:-}

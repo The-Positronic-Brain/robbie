@@ -13,6 +13,22 @@ const answer = (vector: number[], status = 200): typeof fetch =>
 const unit = (n: number) => Array.from({ length: 384 }, (_, i) => (i === 0 ? n : 0));
 
 describe('EndpointQueryEmbedder', () => {
+  it('prepends the query prefix to the query and nothing else', async () => {
+    let sent: { input: string[] } | undefined;
+    const spy = (async (_url: unknown, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ data: [{ embedding: unit(1) }] }));
+    }) as typeof fetch;
+    const embedder = new EndpointQueryEmbedder({
+      endpoint: 'http://tei',
+      model: 'm',
+      queryPrefix: 'Instruct: find it\nQuery:',
+      fetchImpl: spy,
+    });
+    await embedder.embed('where is it');
+    expect(sent?.input).toEqual(['Instruct: find it\nQuery:where is it']);
+  });
+
   it('returns the vector the server gave, normalised to unit length', async () => {
     const embedder = new EndpointQueryEmbedder({
       endpoint: 'http://tei',

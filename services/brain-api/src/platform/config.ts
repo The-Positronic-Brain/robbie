@@ -35,6 +35,7 @@ export interface ApiConfig {
     model?: string;
     modelId?: string;
     timeoutMs?: number;
+    queryPrefix?: string;
   };
 }
 
@@ -88,6 +89,7 @@ export function loadConfig(): ApiConfig {
       ...(process.env.ROBBIE_EMBEDDING_MODEL_ID
         ? { modelId: process.env.ROBBIE_EMBEDDING_MODEL_ID }
         : {}),
+      ...(process.env.ROBBIE_QUERY_PREFIX ? { queryPrefix: process.env.ROBBIE_QUERY_PREFIX } : {}),
       ...(process.env.ROBBIE_EMBEDDING_TIMEOUT_MS
         ? { timeoutMs: Number.parseInt(process.env.ROBBIE_EMBEDDING_TIMEOUT_MS, 10) }
         : {}),

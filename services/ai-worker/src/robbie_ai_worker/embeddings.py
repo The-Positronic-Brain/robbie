@@ -128,7 +128,17 @@ class SentenceTransformerProvider(EmbeddingProvider):
     installed.
     """
 
-    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> None:
+    def __init__(
+        self,
+        model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
+        truncate_dim: int | None = None,
+        model_id: str | None = None,
+    ) -> None:
+        """``truncate_dim`` keeps the first N coordinates of a Matryoshka model (Qwen3-Embedding,
+        nomic, …) so a 1024-dimensional model fits the 384-wide column; vectors are re-normalised
+        by ``encode``. ``model_id`` is what is stored with each vector and what search filters by,
+        so it must equal brain-api's ``ROBBIE_EMBEDDING_MODEL_ID`` when they differ from the name.
+        """
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError as error:  # pragma: no cover - depends on optional install
@@ -137,8 +147,8 @@ class SentenceTransformerProvider(EmbeddingProvider):
                 "extra: pip install -e '.[semantic]'"
             ) from error
 
-        self._model = SentenceTransformer(model_name)
-        self.model_id = model_name
+        self._model = SentenceTransformer(model_name, truncate_dim=truncate_dim)
+        self.model_id = model_id or model_name
         self.dimensions = int(self._model.get_sentence_embedding_dimension())
 
         if self.dimensions != DIMENSIONS:
@@ -161,5 +171,10 @@ def build_provider(name: str | None = None) -> EmbeddingProvider:
         return HashingEmbeddingProvider()
     if provider in {"sentence-transformers", "sentence_transformers", "st"}:
         model = os.environ.get("ROBBIE_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-        return SentenceTransformerProvider(model)
+        dim = os.environ.get("ROBBIE_EMBEDDING_DIM")
+        return SentenceTransformerProvider(
+            model,
+            truncate_dim=int(dim) if dim else None,
+            model_id=os.environ.get("ROBBIE_EMBEDDING_MODEL_ID") or None,
+        )
     raise RuntimeError(f"Unknown embedding provider: {provider}")

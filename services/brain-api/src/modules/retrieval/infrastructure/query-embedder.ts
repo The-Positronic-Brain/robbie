@@ -36,6 +36,12 @@ export interface EndpointEmbedderOptions {
   /** Recorded on stored vectors; must equal the compute worker's `model_id`. Defaults to `model`. */
   modelId?: string;
   timeoutMs?: number;
+  /**
+   * Prepended to the query only, never to documents. Instruction-tuned embedders such as
+   * Qwen3-Embedding and E5 are trained on `Instruct: …\nQuery:` queries; without it they lose
+   * accuracy. It is query-side because the worker embeds documents bare.
+   */
+  queryPrefix?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -48,6 +54,7 @@ export class EndpointQueryEmbedder implements QueryEmbedder {
   readonly #model: string;
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
+  readonly #prefix: string;
 
   constructor(options: EndpointEmbedderOptions) {
     this.#url = `${options.endpoint.replace(/\/+$/, '')}/v1/embeddings`;
@@ -55,6 +62,7 @@ export class EndpointQueryEmbedder implements QueryEmbedder {
     this.modelId = options.modelId ?? options.model;
     this.#timeoutMs = options.timeoutMs ?? 1_000;
     this.#fetch = options.fetchImpl ?? fetch;
+    this.#prefix = options.queryPrefix ?? '';
   }
 
   async embed(query: string): Promise<number[]> {
@@ -63,7 +71,7 @@ export class EndpointQueryEmbedder implements QueryEmbedder {
       response = await this.#fetch(this.#url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: this.#model, input: [query] }),
+        body: JSON.stringify({ model: this.#model, input: [this.#prefix + query] }),
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
     } catch (error) {
@@ -96,6 +104,7 @@ export function buildQueryEmbedder(settings: {
   model?: string | undefined;
   modelId?: string | undefined;
   timeoutMs?: number | undefined;
+  queryPrefix?: string | undefined;
 }): QueryEmbedder {
   if (settings.provider === 'hashing') return new HashingQueryEmbedder();
   if (settings.provider === 'endpoint') {
@@ -110,6 +119,7 @@ export function buildQueryEmbedder(settings: {
       model: settings.model,
       ...(settings.modelId ? { modelId: settings.modelId } : {}),
       ...(settings.timeoutMs ? { timeoutMs: settings.timeoutMs } : {}),
+      ...(settings.queryPrefix ? { queryPrefix: settings.queryPrefix } : {}),
     });
   }
   throw new Error(
