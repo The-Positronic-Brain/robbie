@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { hashClientSecret } from '@robbie/domain';
+import { hashClientSecret } from '@robbie-brain/domain';
 
 /**
  * Development fixture: two organizations that must never see each other.

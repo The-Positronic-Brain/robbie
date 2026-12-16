@@ -162,7 +162,7 @@ $$;
 
 -- Everything the interruption decision needs, in one read.
 --
--- The decision itself is a pure function in @robbie/domain rather than SQL: it is the kind of
+-- The decision itself is a pure function in @robbie-brain/domain rather than SQL: it is the kind of
 -- rule that wants a table of examples asserting what happens at 22:59 and 23:01, and a plpgsql
 -- body is a poor place to keep one.
 CREATE OR REPLACE FUNCTION attention_state(p_user_id uuid)

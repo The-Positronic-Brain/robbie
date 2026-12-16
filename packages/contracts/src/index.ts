@@ -1,5 +1,5 @@
 /**
- * @robbie/contracts — the single source of truth for wire shapes.
+ * @robbie-brain/contracts — the single source of truth for wire shapes.
  *
  * TypeBox gives one definition three uses: runtime validation in Fastify, static TypeScript
  * types for every consumer, and the generated OpenAPI 3.1 document (spec §20.3). Keeping

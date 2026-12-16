@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useSession } from '@robbie/ui';
+import { useSession } from '@robbie-brain/ui';
 
 /**
  * Development sign-in.

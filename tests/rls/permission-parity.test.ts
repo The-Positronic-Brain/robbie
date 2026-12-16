@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { permissionLevel, spaceRoleLevel } from '@robbie/domain';
+import { permissionLevel, spaceRoleLevel } from '@robbie-brain/domain';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 
 /**
@@ -7,7 +7,7 @@ import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
  * one rule is defence in depth only while they agree; the moment they drift, one layer is
  * quietly more permissive than the other and the weaker one decides.
  *
- * So the TypeScript tables in @robbie/domain and the SQL functions in migration 0005 are
+ * So the TypeScript tables in @robbie-brain/domain and the SQL functions in migration 0005 are
  * evaluated over the same matrix and required to produce identical answers.
  */
 

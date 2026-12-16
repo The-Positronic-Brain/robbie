@@ -9,7 +9,7 @@ import react from '@vitejs/plugin-react';
  */
 export default defineConfig({
   plugins: [react()],
-  // @robbie/ui is a source package linked from the workspace. React must resolve to one copy
+  // @robbie-brain/ui is a source package linked from the workspace. React must resolve to one copy
   // or hooks break at runtime with an error that points nowhere near the cause.
   resolve: { dedupe: ['react', 'react-dom', 'react-router-dom'] },
   server: { port: 5174, strictPort: true },

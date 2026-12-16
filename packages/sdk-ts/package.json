@@ -1,5 +1,5 @@
 {
-  "name": "@robbie/sdk",
+  "name": "@robbie-brain/sdk",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -16,6 +16,6 @@
     "build": "tsc --build"
   },
   "dependencies": {
-    "@robbie/contracts": "workspace:*"
+    "@robbie-brain/contracts": "workspace:*"
   }
 }

@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie/db';
+import { withSystemTransaction } from '@robbie-brain/db';
 import type {
   IdentityProvider,
   PrincipalResolver,

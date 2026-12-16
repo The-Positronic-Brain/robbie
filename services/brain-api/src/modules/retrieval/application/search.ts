@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
-import type { SearchHit, SearchResponse } from '@robbie/contracts';
+import { withTenantTransaction } from '@robbie-brain/db';
+import type { SearchHit, SearchResponse } from '@robbie-brain/contracts';
 import { scopeRequired } from '../../../platform/problem.js';
 
 /**

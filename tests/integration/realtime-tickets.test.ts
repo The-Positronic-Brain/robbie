@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { DEV_ISSUER, SEED } from '@robbie/db';
+import { DEV_ISSUER, SEED } from '@robbie-brain/db';
 import { buildApp } from '../../services/brain-api/src/app.js';
 import { DevIssuerProvider } from '../../services/brain-api/src/modules/identity/infrastructure/dev-issuer.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';

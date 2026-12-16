@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { RobbieClient, MeResponse } from '@robbie/sdk';
+import type { RobbieClient, MeResponse } from '@robbie-brain/sdk';
 import { sdkVoiceTransport, type VoiceTransport } from './voice';
 
 /**

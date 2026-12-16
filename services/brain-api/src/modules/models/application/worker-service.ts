@@ -1,13 +1,13 @@
 import type { Pool } from 'pg';
 import { Value } from '@sinclair/typebox/value';
-import { withSystemTransaction, withTenantTransaction } from '@robbie/db';
-import { verifyClientSecret } from '@robbie/domain';
+import { withSystemTransaction, withTenantTransaction } from '@robbie-brain/db';
+import { verifyClientSecret } from '@robbie-brain/domain';
 import {
   EmbedJobOutput,
   ExtractClaimsJobOutput,
   TranscribeJobOutput,
   type LeasedJob,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import { applyExtraction } from './apply-extraction.js';
 import { badRequest, forbidden, notFound, unauthenticated } from '../../../platform/problem.js';
 import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';

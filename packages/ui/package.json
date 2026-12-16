@@ -1,5 +1,5 @@
 {
-  "name": "@robbie/ui",
+  "name": "@robbie-brain/ui",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -12,8 +12,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@robbie/contracts": "workspace:*",
-    "@robbie/sdk": "workspace:*"
+    "@robbie-brain/contracts": "workspace:*",
+    "@robbie-brain/sdk": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.0.0",

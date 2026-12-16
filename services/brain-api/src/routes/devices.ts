@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Pool } from 'pg';
-import { withSystemTransaction, withTenantTransaction } from '@robbie/db';
+import { withSystemTransaction, withTenantTransaction } from '@robbie-brain/db';
 import {
   Challenge,
   ChallengeBody,
@@ -12,7 +12,7 @@ import {
   EnrollDeviceBody,
   Enrollment,
   ProblemDetails,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import {
   generateEnrollmentCode,
   generateNonce,

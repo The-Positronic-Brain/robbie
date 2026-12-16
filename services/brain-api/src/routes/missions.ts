@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie/db';
+import { withSystemTransaction } from '@robbie-brain/db';
 import {
   AcceptClaimBody,
   AnswerOpenLoopBody,
@@ -20,7 +20,7 @@ import {
   RetractClaimBody,
   RetractionResult,
   TransitionMissionBody,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import { executeCommand } from '../modules/journal/application/command-bus.js';
 import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 import {
@@ -861,7 +861,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
       const query = request.query as { space_ids: string };
       const ctx = readContext(request, spaceIdsFrom(query.space_ids));
       const { id } = request.params as { id: string };
-      const { withTenantTransaction } = await import('@robbie/db');
+      const { withTenantTransaction } = await import('@robbie-brain/db');
 
       return withTenantTransaction(pool, ctx, async (client) => {
         const { rows } = await client.query(

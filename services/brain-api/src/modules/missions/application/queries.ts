@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
-import type { MissionSnapshot, TimelineEntry } from '@robbie/contracts';
+import { withTenantTransaction } from '@robbie-brain/db';
+import type { MissionSnapshot, TimelineEntry } from '@robbie-brain/contracts';
 import { notFound } from '../../../platform/problem.js';
 
 /**
@@ -69,7 +69,7 @@ export async function getMissionSnapshot(
     );
 
     /**
-     * Believed claims. The predicate mirrors `isCurrentlyBelieved` in @robbie/domain — three
+     * Believed claims. The predicate mirrors `isCurrentlyBelieved` in @robbie-brain/domain — three
      * separate ways a claim can stop holding (retracted, superseded, out of its validity
      * window), and §28 requires a retracted premise to disappear from the next context.
      *

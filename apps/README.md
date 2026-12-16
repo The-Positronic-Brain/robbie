@@ -9,7 +9,7 @@ Client interfaces.
 | `mobile-android/` | §2.3 | Voice capture, outbox, transcript correction and citing. Kotlin + Compose; owns the Galaxy Watch app too |
 | `mobile-ios/`     | §2.3 | Voice capture and outbox. Swift + SwiftUI; owns the Apple Watch app too                                  |
 
-`web/` and `desktop/` share their views through [`@robbie/ui`](../packages/ui). The two mobile
+`web/` and `desktop/` share their views through [`@robbie-brain/ui`](../packages/ui). The two mobile
 codebases share nothing with them and nothing with each other — see
 [ADR 0017](../adr/0017-mobile-and-watch-clients.md) — beyond the wire contract in
 `docs/openapi.json`, which is CI-checked for drift.

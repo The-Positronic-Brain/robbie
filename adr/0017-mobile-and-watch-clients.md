@@ -30,7 +30,7 @@ dependency upgrades, shared merge conflicts and a shared release cadence between
 working on different platforms with different release constraints. Two codebases with one wire
 contract between them is the arrangement that lets each side move without asking.
 
-**`@robbie/sdk` turned out to be portable**, which mattered while the phone app was going to be
+**`@robbie-brain/sdk` turned out to be portable**, which mattered while the phone app was going to be
 one JavaScript codebase. It is a plain `fetch` client with no DOM dependency, so it would have
 run unchanged in React Native. With separate native codebases that advantage disappears — and
 §6.4 already anticipated the replacement: _"SDK generado desde OpenAPI"_. `docs/openapi.json`
@@ -145,7 +145,7 @@ its owner rather than nominally so. That was true of every option that shipped a
 
 ## Alternatives considered
 
-**React Native via Expo**, one TypeScript codebase for both phones, reusing `@robbie/sdk`
+**React Native via Expo**, one TypeScript codebase for both phones, reusing `@robbie-brain/sdk`
 unchanged and building iOS in the cloud through EAS. This was the recommendation before the
 separate iOS owner was known, and it was the right one then: it answered seven of §6.4's eight
 criteria with first-party modules and kept everything in one language. Rejected now because a

@@ -32,7 +32,7 @@ directory with owner-only permissions, and never sent to the interface. The WebV
 the network through one command — `brain_request(method, path, body)` — and the Rust side
 attaches the bearer token and the organization header on the way out.
 
-`@robbie/sdk` runs unchanged on top of this through its `fetchImpl` hook, so the desktop uses
+`@robbie-brain/sdk` runs unchanged on top of this through its `fetchImpl` hook, so the desktop uses
 the same typed client as the web against the same contracts.
 
 A browser tab has no equivalent option: it must hold the credential it sends. This is the one
@@ -131,7 +131,7 @@ means in the folder ledger, and is not learning two vocabularies for one questio
 ### 6. The shared surface moves to `packages/ui`
 
 Missions, review, search and audit are the same work on either client, so they moved out of
-`apps/web` into `@robbie/ui` (§22.2 reserved the package for this). The session provider takes
+`apps/web` into `@robbie-brain/ui` (§22.2 reserved the package for this). The session provider takes
 a `SessionAdapter`, because where credentials live is exactly what differs: sessionStorage and
 a same-origin proxy on the web, the Rust process on the desktop.
 
@@ -162,7 +162,7 @@ control.
 "accepted but flagged" looks like would disagree within a release, and the disagreement would
 land on a reader as a claim that looks settled in one window and unsettled in the other.
 
-**A shared source package costs a resolution rule.** `@robbie/ui` ships TypeScript, not a
+**A shared source package costs a resolution rule.** `@robbie-brain/ui` ships TypeScript, not a
 build artefact, so both apps must dedupe React or hooks break at runtime with an error that
 points nowhere near the cause. Both Vite configs do.
 

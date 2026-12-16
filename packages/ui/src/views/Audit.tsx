@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AuditEntry } from '@robbie/sdk';
+import type { AuditEntry } from '@robbie-brain/sdk';
 import { useClient } from '../session';
 import { Empty, ErrorNote, Loading, Panel } from '../components/Bits';
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SEED, withTenantTransaction } from '@robbie/db';
+import { SEED, withTenantTransaction } from '@robbie-brain/db';
 import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 

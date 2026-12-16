@@ -1,4 +1,4 @@
-import { ProblemType, type ProblemDetails } from '@robbie/contracts';
+import { ProblemType, type ProblemDetails } from '@robbie-brain/contracts';
 
 /**
  * RFC 9457 error responses (spec §20.3).

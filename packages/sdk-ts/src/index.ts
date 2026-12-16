@@ -24,12 +24,12 @@ import type {
   TranscriptCorrectionResult,
   TranscriptSegment,
   UploadSession,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 
 /**
- * @robbie/sdk — the typed client every interface shares (spec §6.4).
+ * @robbie-brain/sdk — the typed client every interface shares (spec §6.4).
  *
- * Types come from `@robbie/contracts`, the same TypeBox schemas the server validates with and
+ * Types come from `@robbie-brain/contracts`, the same TypeBox schemas the server validates with and
  * generates OpenAPI from. That is deliberate: a client generated separately drifts from the
  * server between regenerations, and the drift shows up as a runtime shape error in the
  * browser rather than a type error at build time.
@@ -331,7 +331,7 @@ export class RobbieClient {
    *
    * Takes fully-formed envelopes rather than building them: `payload_hash` is SHA-256 over the
    * canonical JSON of the payload — keys sorted recursively, no whitespace — and the function
-   * that produces that form is `canonicalize` in `@robbie/domain`, which is where a client that
+   * that produces that form is `canonicalize` in `@robbie-brain/domain`, which is where a client that
    * queues commands should get it. No TypeScript client queues any yet; the mobile clients do.
    *
    * The response answers for each command separately. A rejection is not a failure of the call.

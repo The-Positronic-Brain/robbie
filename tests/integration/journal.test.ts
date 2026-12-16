@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SEED, migrateDown, migrateUp, withTenantTransaction } from '@robbie/db';
+import { SEED, migrateDown, migrateUp, withTenantTransaction } from '@robbie-brain/db';
 import { executeCommand } from '../../services/brain-api/src/modules/journal/application/command-bus.js';
 import { createCaptureHandler } from '../../services/brain-api/src/modules/evidence/application/create-capture.js';
 import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';

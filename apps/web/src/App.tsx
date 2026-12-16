@@ -13,7 +13,7 @@ import {
   useReviewCount,
   useSession,
   useUnreadCount,
-} from '@robbie/ui';
+} from '@robbie-brain/ui';
 import { webSessionAdapter } from './lib/web-session';
 import { SignIn } from './views/SignIn';
 

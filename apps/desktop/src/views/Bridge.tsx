@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Empty, ErrorNote, Loading, useSession } from '@robbie/ui';
+import { Empty, ErrorNote, Loading, useSession } from '@robbie-brain/ui';
 import { bridge, CANCELLED, type BridgeFacts, type Folder, type Grants } from '../lib/bridge';
 
 /**

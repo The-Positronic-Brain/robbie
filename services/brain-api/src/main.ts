@@ -1,4 +1,4 @@
-import { appConfig, createPool } from '@robbie/db';
+import { appConfig, createPool } from '@robbie-brain/db';
 import { buildApp } from './app.js';
 import { loadConfig } from './platform/config.js';
 

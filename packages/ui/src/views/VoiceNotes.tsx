@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { AudioEvidence, AudioEvidenceDetail, TranscriptSegment } from '@robbie/sdk';
+import type { AudioEvidence, AudioEvidenceDetail, TranscriptSegment } from '@robbie-brain/sdk';
 import { useClient, useSession, useVoiceTransport } from '../session';
 import { Empty, ErrorNote, Loading, Panel } from '../components/Bits';
 import { formatDuration, useRecorder, type RecordedAudio } from '../voice';

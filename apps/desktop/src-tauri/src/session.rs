@@ -8,7 +8,7 @@
 //!
 //! So the WebView asks this module to make requests on its behalf. It supplies a method, a
 //! path and a body; this module attaches the bearer token and the organization header. The
-//! `RobbieClient` in `@robbie/sdk` runs unchanged on top, because its `fetchImpl` hook was
+//! `RobbieClient` in `@robbie-brain/sdk` runs unchanged on top, because its `fetchImpl` hook was
 //! built for exactly this.
 //!
 //! Two things are checked before any request goes out:

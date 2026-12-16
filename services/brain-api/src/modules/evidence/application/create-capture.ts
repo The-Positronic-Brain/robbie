@@ -1,5 +1,5 @@
-import { hashContent } from '@robbie/domain';
-import type { TenantClient } from '@robbie/db';
+import { hashContent } from '@robbie-brain/domain';
+import type { TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
 import { badRequest } from '../../../platform/problem.js';
 

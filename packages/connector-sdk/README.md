@@ -1,4 +1,4 @@
-# @robbie/connector-sdk
+# @robbie-brain/connector-sdk
 
 **Not implemented — Fase 6** (spec §16.4, Epic L).
 

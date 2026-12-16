@@ -1,6 +1,6 @@
-import type { TenantClient } from '@robbie/db';
-import { claimIsAcceptable, collectDependents, orderContradictionPair } from '@robbie/domain';
-import type { ClaimNode } from '@robbie/domain';
+import type { TenantClient } from '@robbie-brain/db';
+import { claimIsAcceptable, collectDependents, orderContradictionPair } from '@robbie-brain/domain';
+import type { ClaimNode } from '@robbie-brain/domain';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
 import { badRequest, notFound } from '../../../platform/problem.js';
 

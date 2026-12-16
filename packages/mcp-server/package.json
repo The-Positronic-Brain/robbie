@@ -1,5 +1,5 @@
 {
-  "name": "@robbie/mcp-server",
+  "name": "@robbie-brain/mcp-server",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -14,6 +14,6 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "@robbie/contracts": "workspace:*"
+    "@robbie-brain/contracts": "workspace:*"
   }
 }

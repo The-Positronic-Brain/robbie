@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Empty, ErrorNote, Loading, useSession } from '@robbie/ui';
+import { Empty, ErrorNote, Loading, useSession } from '@robbie-brain/ui';
 import {
   bridge,
   formatSize,

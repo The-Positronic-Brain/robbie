@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Pool } from 'pg';
-import { withSystemTransaction, withTenantTransaction } from '@robbie/db';
+import { withSystemTransaction, withTenantTransaction } from '@robbie-brain/db';
 import {
   CaptureAccepted,
   CreateCaptureBody,
@@ -9,7 +9,7 @@ import {
   ProblemDetails,
   SearchRequest,
   SearchResponse,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import { executeCommand } from '../modules/journal/application/command-bus.js';
 import { readChanges } from '../modules/journal/application/changes.js';
 import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';

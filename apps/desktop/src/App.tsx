@@ -11,7 +11,7 @@ import {
   VoiceNotes,
   useReviewCount,
   useSession,
-} from '@robbie/ui';
+} from '@robbie-brain/ui';
 import { desktopSessionAdapter } from './lib/desktop-session';
 import { Connect } from './views/Connect';
 import { BridgeView } from './views/Bridge';

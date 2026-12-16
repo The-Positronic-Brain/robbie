@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { DEV_CLIENT_SECRET, DEV_ISSUER, SEED, withTenantTransaction } from '@robbie/db';
-import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie/domain';
+import { DEV_CLIENT_SECRET, DEV_ISSUER, SEED, withTenantTransaction } from '@robbie-brain/db';
+import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie-brain/domain';
 import { buildApp } from '../../services/brain-api/src/app.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 

@@ -1,4 +1,4 @@
-import type { TenantClient } from '@robbie/db';
+import type { TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
 import { badRequest, forbidden, notFound } from '../../../platform/problem.js';
 

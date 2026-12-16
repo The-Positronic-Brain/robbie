@@ -1,4 +1,4 @@
-# @robbie/mcp-server
+# @robbie-brain/mcp-server
 
 **Not implemented — Fase 4** (spec §14.1, Epic J).
 

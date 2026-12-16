@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { SearchResponse } from '@robbie/sdk';
+import type { SearchResponse } from '@robbie-brain/sdk';
 import { useClient } from '../session';
 import { Empty, ErrorNote, Panel } from '../components/Bits';
 

@@ -153,7 +153,7 @@ fn session_sign_out(bridge: State<'_, Bridge>) -> SessionStatus {
 
 /// The WebView's only route to the network.
 ///
-/// `@robbie/sdk` runs on top of this through its `fetchImpl` hook, so the desktop uses the
+/// `@robbie-brain/sdk` runs on top of this through its `fetchImpl` hook, so the desktop uses the
 /// same typed client as every other interface while the credential stays on this side.
 #[tauri::command]
 async fn brain_request(

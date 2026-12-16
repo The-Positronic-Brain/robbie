@@ -1,4 +1,4 @@
-import { normaliseStatement, quoteIsGrounded } from '@robbie/domain';
+import { normaliseStatement, quoteIsGrounded } from '@robbie-brain/domain';
 
 /**
  * Scoring for claim extraction (ADR 0022). The server already refuses a claim whose quotation

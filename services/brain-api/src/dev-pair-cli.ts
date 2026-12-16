@@ -8,7 +8,7 @@
  * Development only, in the same structural sense as `dev:token` — it signs its own bearer
  * token with ROBBIE_DEV_ISSUER_SECRET, which `loadConfig` refuses under NODE_ENV=production.
  */
-import { DEV_ISSUER, SEED } from '@robbie/db';
+import { DEV_ISSUER, SEED } from '@robbie-brain/db';
 import { DevIssuerProvider } from './modules/identity/infrastructure/dev-issuer.js';
 import { loadConfig } from './platform/config.js';
 

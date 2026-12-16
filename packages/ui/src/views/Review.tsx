@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ReviewQueueClaim } from '@robbie/sdk';
+import type { ReviewQueueClaim } from '@robbie-brain/sdk';
 import { useClient } from '../session';
 import { Claim } from '../components/Claim';
 import { Empty, ErrorNote, Loading, Panel } from '../components/Bits';

@@ -3,7 +3,7 @@
 Robbie Desktop — the deep-work surface, and the bridge between the Brain Server and this
 computer (spec §2.2, §17.4). Tauri 2 + React 19.
 
-Missions, review, search and audit come from [`@robbie/ui`](../../packages/ui), the same
+Missions, review, search and audit come from [`@robbie-brain/ui`](../../packages/ui), the same
 package the web app uses. What is here is what only a desktop app can do.
 
 ## The bridge
@@ -55,7 +55,7 @@ would have been an unauthenticated content URL.
 
 The token is verified before it is stored, kept in the app's config directory with owner-only
 permissions, and never handed to the WebView. Requests go out through one Rust command that
-attaches the credentials — so `@robbie/sdk` runs unchanged, and nothing that goes wrong inside
+attaches the credentials — so `@robbie-brain/sdk` runs unchanged, and nothing that goes wrong inside
 the WebView can walk away with the token.
 
 Sign-in is the same development stopgap as everywhere else: §7.5 specifies OIDC with PKCE, and
@@ -64,10 +64,10 @@ that provider is not wired up. Get a token with `pnpm dev:token alice`.
 ## Working on it
 
 ```bash
-pnpm --filter @robbie/desktop dev        # Tauri dev window (Vite on :5174)
-pnpm --filter @robbie/desktop build      # packaged binary
-pnpm --filter @robbie/desktop test:rust  # the bridge: containment, grants, URL handling
-pnpm --filter @robbie/desktop test:e2e   # the interface, with the IPC boundary stubbed
+pnpm --filter @robbie-brain/desktop dev        # Tauri dev window (Vite on :5174)
+pnpm --filter @robbie-brain/desktop build      # packaged binary
+pnpm --filter @robbie-brain/desktop test:rust  # the bridge: containment, grants, URL handling
+pnpm --filter @robbie-brain/desktop test:e2e   # the interface, with the IPC boundary stubbed
 ```
 
 Full test guide, the manual pass against a live stack, and how to produce a Windows build:

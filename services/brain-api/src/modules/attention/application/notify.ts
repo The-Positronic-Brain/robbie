@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie/db';
-import { decideInterruption, type NotificationPriority } from '@robbie/domain';
+import { withSystemTransaction } from '@robbie-brain/db';
+import { decideInterruption, type NotificationPriority } from '@robbie-brain/domain';
 import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';
 
 /**

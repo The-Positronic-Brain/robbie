@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
-import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie/domain';
-import { withTenantTransaction } from '@robbie/db';
+import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie-brain/domain';
+import { withTenantTransaction } from '@robbie-brain/db';
 import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';
 import {
   hybridSearch,

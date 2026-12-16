@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
-import type { UploadSession } from '@robbie/contracts';
+import { withTenantTransaction } from '@robbie-brain/db';
+import type { UploadSession } from '@robbie-brain/contracts';
 import { executeCommand } from '../../journal/application/command-bus.js';
 import { badRequest, conflict, notFound } from '../../../platform/problem.js';
 import type { ObjectStore } from '../../../platform/object-store.js';

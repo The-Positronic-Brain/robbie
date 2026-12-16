@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
+import { withTenantTransaction } from '@robbie-brain/db';
 import {
   AttentionPreferences,
   MarkNotificationsReadBody,
@@ -9,7 +9,7 @@ import {
   NotificationList,
   ProblemDetails,
   UpdateAttentionPreferencesBody,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import { isUser } from '../modules/identity/domain/principal.js';
 import { badRequest, forbidden } from '../platform/problem.js';
 
@@ -22,7 +22,7 @@ import { badRequest, forbidden } from '../platform/problem.js';
  *   "what may interrupt me"      GET/PUT /v1/attention/preferences
  *
  * A client never decides the second for itself. It reads `interrupt` off each notification and
- * does what it says — see `decideInterruption` in @robbie/domain for why that decision is the
+ * does what it says — see `decideInterruption` in @robbie-brain/domain for why that decision is the
  * server's, made once, and recorded rather than recomputed.
  */
 

@@ -29,7 +29,7 @@ Retracting or correcting a claim:
 5. returns the flagged set with each claim's depth, so the caller sees the blast radius.
 
 A flagged claim is still believed. It appears in mission snapshots and will appear in context
-packs; it is simply also listed as needing review. `isCurrentlyBelieved` in `@robbie/domain`
+packs; it is simply also listed as needing review. `isCurrentlyBelieved` in `@robbie-brain/domain`
 deliberately ignores the flag.
 
 The traversal is bounded (default depth 5) and reports `truncated`, so "nothing further" is

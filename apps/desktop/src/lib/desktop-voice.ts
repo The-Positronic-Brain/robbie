@@ -1,11 +1,11 @@
-import { RobbieError, type RobbieClient } from '@robbie/sdk';
-import { sha256Hex, type VoiceTransport } from '@robbie/ui';
+import { RobbieError, type RobbieClient } from '@robbie-brain/sdk';
+import { sha256Hex, type VoiceTransport } from '@robbie-brain/ui';
 import { bridge } from './bridge';
 
 /**
  * How recordings travel on the desktop (spec §17.4, §18).
  *
- * The default transport in `@robbie/ui` sends bytes with the SDK, which works because the web
+ * The default transport in `@robbie-brain/ui` sends bytes with the SDK, which works because the web
  * app holds its own token. This one exists because the desktop deliberately does not: the
  * credential lives in the Rust process, so both directions of a recording cross the IPC
  * boundary — chunks out, bytes back — and Rust attaches the credential each way.

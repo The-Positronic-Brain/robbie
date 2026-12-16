@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
-import { normaliseStatement, quoteIsGrounded } from '@robbie/domain';
+import { withTenantTransaction } from '@robbie-brain/db';
+import { normaliseStatement, quoteIsGrounded } from '@robbie-brain/domain';
 import { executeCommand } from '../../journal/application/command-bus.js';
 import { proposeClaimHandler } from '../../cognition/application/handlers.js';
 

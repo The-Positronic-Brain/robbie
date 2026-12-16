@@ -30,7 +30,7 @@ RUN pnpm exec tsc --build
 # links, producing an image that builds cleanly and then fails at startup with
 # ERR_MODULE_NOT_FOUND. `deploy` resolves workspace dependencies into a real, self-contained
 # node_modules tree, which is exactly what a runtime image needs.
-RUN CI=true pnpm --filter "@robbie/${SERVICE}" deploy --prod --legacy /deploy
+RUN CI=true pnpm --filter "@robbie-brain/${SERVICE}" deploy --prod --legacy /deploy
 
 FROM base AS runtime
 ARG SERVICE

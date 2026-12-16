@@ -4,7 +4,7 @@ import type { FileStanding } from './bridge';
  * A file's standing, in the same vocabulary as a claim's.
  *
  * This is the desktop's one design idea, and it is a claim about the domain rather than a
- * visual convenience. The rail in `@robbie/ui` answers "what is this thing's standing in the
+ * visual convenience. The rail in `@robbie-brain/ui` answers "what is this thing's standing in the
  * brain?" — and a file on this computer has exactly the same four answers a claim does:
  *
  *   captured  the brain holds it, and the bytes on disk still hash to what was sent

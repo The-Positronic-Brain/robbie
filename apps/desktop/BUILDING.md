@@ -9,7 +9,7 @@ the boundary this app exists to enforce.
 ## 1. The bridge — `cargo test`
 
 ```bash
-pnpm --filter @robbie/desktop test:rust     # 33 tests
+pnpm --filter @robbie-brain/desktop test:rust     # 33 tests
 ```
 
 Everything the WebView cannot be trusted to get right lives in Rust and is tested there:
@@ -33,14 +33,14 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml -- --nocapture
 Lint the same way CI does — clippy denies all warnings here:
 
 ```bash
-pnpm --filter @robbie/desktop lint:rust
+pnpm --filter @robbie-brain/desktop lint:rust
 cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --all --check
 ```
 
 ## 2. The interface — Playwright
 
 ```bash
-pnpm --filter @robbie/desktop test:e2e      # 14 tests
+pnpm --filter @robbie-brain/desktop test:e2e      # 14 tests
 ```
 
 These run the real `vite build` output in Chromium with the IPC boundary stubbed:
@@ -210,7 +210,7 @@ git clone <your-remote> C:\src\robbie
 cd C:\src\robbie
 pnpm install
 pnpm build                                          # workspace packages the app imports
-pnpm --filter @robbie/desktop tauri build --bundles nsis
+pnpm --filter @robbie-brain/desktop tauri build --bundles nsis
 ```
 
 `--bundles nsis` matters: the config also lists `deb`, `appimage` and `dmg` for other hosts, and
@@ -241,7 +241,7 @@ cargo install --locked cargo-xwin
 sudo apt-get install -y nsis llvm clang
 
 pnpm build
-pnpm --filter @robbie/desktop exec tauri build \
+pnpm --filter @robbie-brain/desktop exec tauri build \
   --runner cargo-xwin \
   --target x86_64-pc-windows-msvc \
   --bundles nsis

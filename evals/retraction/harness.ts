@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
+import { withTenantTransaction } from '@robbie-brain/db';
 import { executeCommand } from '../../services/brain-api/src/modules/journal/application/command-bus.js';
 import {
   acceptClaimHandler,

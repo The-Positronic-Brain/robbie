@@ -1,5 +1,5 @@
 {
-  "name": "@robbie/db",
+  "name": "@robbie-brain/db",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -16,7 +16,7 @@
     "build": "tsc --build"
   },
   "dependencies": {
-    "@robbie/domain": "workspace:*",
+    "@robbie-brain/domain": "workspace:*",
     "pg": "^8.23.1"
   },
   "devDependencies": {

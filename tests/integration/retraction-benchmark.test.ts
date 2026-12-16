@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SEED } from '@robbie/db';
+import { SEED } from '@robbie-brain/db';
 import { buildScenarios } from '../../evals/retraction/scenarios.js';
 import {
   formatSummary,

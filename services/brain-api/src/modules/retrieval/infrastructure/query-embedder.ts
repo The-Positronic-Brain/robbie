@@ -1,4 +1,4 @@
-import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie/domain';
+import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie-brain/domain';
 
 /**
  * How a search query becomes a vector (ADR 0013, December review finding 3).

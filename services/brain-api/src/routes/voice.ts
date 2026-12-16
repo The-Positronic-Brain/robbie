@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie/db';
+import { withSystemTransaction } from '@robbie-brain/db';
 import {
   AudioEvidenceDetail,
   AudioEvidenceList,
@@ -10,7 +10,7 @@ import {
   ProblemDetails,
   TranscriptCorrectionResult,
   UploadSession,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import { badRequest, forbidden, notFound } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
 import type { ObjectStore } from '../platform/object-store.js';

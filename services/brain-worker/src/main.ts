@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createPool, workerConfig } from '@robbie/db';
+import { createPool, workerConfig } from '@robbie-brain/db';
 import { leaseJobs, runJob, type JobHandler } from './queue.js';
 import { captureIndexHandler } from './handlers/capture-index.js';
 import { audioTranscribeHandler } from './handlers/audio-transcribe.js';

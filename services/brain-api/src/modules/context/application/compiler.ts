@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction, type TenantClient } from '@robbie/db';
+import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
 import {
   canonicalize,
   contextCacheKey,
@@ -10,13 +10,13 @@ import {
   planBudget,
   type BudgetSection,
   type ManifestEntry,
-} from '@robbie/domain';
+} from '@robbie-brain/domain';
 import {
   CONTEXT_SECTIONS,
   type ContextIR,
   type ContextPack,
   type ContextRequest,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import { badRequest, notFound, scopeRequired } from '../../../platform/problem.js';
 import { renderMarkdown, renderMobile } from '../domain/render.js';
 
@@ -127,7 +127,7 @@ async function loadMissionContext(
   ];
 
   /**
-   * Believed claims. The predicate mirrors `isCurrentlyBelieved` in @robbie/domain: three
+   * Believed claims. The predicate mirrors `isCurrentlyBelieved` in @robbie-brain/domain: three
    * separate ways a claim stops holding, and §28 requires a retracted premise to be gone from
    * the next context pack.
    *

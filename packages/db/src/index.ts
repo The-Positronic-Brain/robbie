@@ -1,5 +1,5 @@
 /**
- * @robbie/db — connection management, tenant context and migrations.
+ * @robbie-brain/db — connection management, tenant context and migrations.
  *
  * Every consumer reaches tenant data through `withTenantTransaction`. That is the whole point
  * of this package: one entry point that cannot be used without declaring who is asking and

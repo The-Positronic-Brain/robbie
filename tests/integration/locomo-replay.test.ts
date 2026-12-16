@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { SEED } from '@robbie/db';
+import { SEED } from '@robbie-brain/db';
 import { parseLocomo, renderSession, goldTurns } from '../../evals/replay/locomo.js';
 import {
   aggregate,

@@ -197,7 +197,7 @@ Sign in with a token from `pnpm dev:token alice` and the organization id. Robbie
 provider yet — §7.5 specifies OIDC with Authorization Code + PKCE, and the screen says so
 rather than pretending otherwise.
 
-For development with hot reload, `pnpm --filter @robbie/web dev` serves on :5173 and proxies
+For development with hot reload, `pnpm --filter @robbie-brain/web dev` serves on :5173 and proxies
 `/v1` to the Brain Server.
 
 Every statement in the interface carries a **standing rail** down its left edge, because in
@@ -209,7 +209,7 @@ proposed, split for contradicted. See
 ### The desktop app
 
 ```bash
-pnpm --filter @robbie/desktop dev      # a Tauri window against your Brain Server
+pnpm --filter @robbie-brain/desktop dev      # a Tauri window against your Brain Server
 ```
 
 Same workspace, plus the part a browser cannot have: a bridge to this computer. Robbie can

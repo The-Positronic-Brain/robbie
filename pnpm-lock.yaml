@@ -16,16 +16,16 @@ importers:
       '@eslint/js':
         specifier: ^9.39.5
         version: 9.39.5
-      '@robbie/contracts':
+      '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:packages/contracts
-      '@robbie/db':
+      '@robbie-brain/db':
         specifier: workspace:*
         version: link:packages/db
-      '@robbie/domain':
+      '@robbie-brain/domain':
         specifier: workspace:*
         version: link:packages/domain
-      '@robbie/mcp-server':
+      '@robbie-brain/mcp-server':
         specifier: workspace:*
         version: link:packages/mcp-server
       '@types/node':
@@ -67,13 +67,13 @@ importers:
       '@fontsource/ibm-plex-mono':
         specifier: ^5.3.2
         version: 5.3.2
-      '@robbie/contracts':
+      '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@robbie/sdk':
+      '@robbie-brain/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk-ts
-      '@robbie/ui':
+      '@robbie-brain/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@tauri-apps/api':
@@ -113,13 +113,13 @@ importers:
 
   apps/web:
     dependencies:
-      '@robbie/contracts':
+      '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@robbie/sdk':
+      '@robbie-brain/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk-ts
-      '@robbie/ui':
+      '@robbie-brain/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       react:
@@ -153,7 +153,7 @@ importers:
 
   packages/cli:
     dependencies:
-      '@robbie/contracts':
+      '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:../contracts
 
@@ -165,7 +165,7 @@ importers:
 
   packages/db:
     dependencies:
-      '@robbie/domain':
+      '@robbie-brain/domain':
         specifier: workspace:*
         version: link:../domain
       pg:
@@ -180,22 +180,22 @@ importers:
 
   packages/mcp-server:
     dependencies:
-      '@robbie/contracts':
+      '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:../contracts
 
   packages/sdk-ts:
     dependencies:
-      '@robbie/contracts':
+      '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:../contracts
 
   packages/ui:
     dependencies:
-      '@robbie/contracts':
+      '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@robbie/sdk':
+      '@robbie-brain/sdk':
         specifier: workspace:*
         version: link:../sdk-ts
     devDependencies:
@@ -223,13 +223,13 @@ importers:
       '@fastify/websocket':
         specifier: ^11.3.8
         version: 11.3.8
-      '@robbie/contracts':
+      '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@robbie/db':
+      '@robbie-brain/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@robbie/domain':
+      '@robbie-brain/domain':
         specifier: workspace:*
         version: link:../../packages/domain
       '@sinclair/typebox':
@@ -251,10 +251,10 @@ importers:
 
   services/brain-worker:
     dependencies:
-      '@robbie/db':
+      '@robbie-brain/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@robbie/domain':
+      '@robbie-brain/domain':
         specifier: workspace:*
         version: link:../../packages/domain
       pg:

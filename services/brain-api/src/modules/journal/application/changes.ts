@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
-import type { ChangeItem } from '@robbie/contracts';
+import { withTenantTransaction } from '@robbie-brain/db';
+import type { ChangeItem } from '@robbie-brain/contracts';
 
 /**
  * The change feed (spec §17.2 GET /v1/changes).

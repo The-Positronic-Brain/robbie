@@ -1,5 +1,5 @@
 {
-  "name": "@robbie/web",
+  "name": "@robbie-brain/web",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -11,9 +11,9 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@robbie/contracts": "workspace:*",
-    "@robbie/sdk": "workspace:*",
-    "@robbie/ui": "workspace:*",
+    "@robbie-brain/contracts": "workspace:*",
+    "@robbie-brain/sdk": "workspace:*",
+    "@robbie-brain/ui": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7"

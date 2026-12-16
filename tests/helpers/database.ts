@@ -1,6 +1,6 @@
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import pg from 'pg';
-import { migrateUp, seed } from '@robbie/db';
+import { migrateUp, seed } from '@robbie-brain/db';
 
 /**
  * A disposable PostgreSQL with the real schema, for integration and RLS tests.

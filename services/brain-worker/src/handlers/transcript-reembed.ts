@@ -1,4 +1,4 @@
-import type { TenantClient } from '@robbie/db';
+import type { TenantClient } from '@robbie-brain/db';
 import type { Job } from '../queue.js';
 
 /**

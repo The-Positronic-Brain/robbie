@@ -136,13 +136,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @robbie/web build
+      - run: pnpm --filter @robbie-brain/web build
       # The Playwright suite skips itself without a live Brain Server, so the build is the
       # gate here. Wiring the full stack into CI is a follow-up: it needs a seeded database
       # and a token, which is a compose job rather than a step.
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: apps/web
-      - run: pnpm --filter @robbie/web test:e2e
+      - run: pnpm --filter @robbie-brain/web test:e2e
 
   desktop:
     name: Desktop (Tauri bridge and interface)
@@ -182,11 +182,11 @@ jobs:
 
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: apps/desktop
-      - run: pnpm --filter @robbie/desktop test:e2e
+      - run: pnpm --filter @robbie-brain/desktop test:e2e
 
       # The binary itself. tauri-build validates the capability manifest at compile time, so a
       # permission added without being declared fails here rather than at runtime.
-      - run: pnpm --filter @robbie/desktop exec tauri build --no-bundle
+      - run: pnpm --filter @robbie-brain/desktop exec tauri build --no-bundle
 
   build:
     name: Container images build

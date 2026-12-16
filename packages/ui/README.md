@@ -1,4 +1,4 @@
-# @robbie/ui
+# @robbie-brain/ui
 
 The workspace surface shared by every Robbie client — web today, desktop alongside it
 (spec §1, §22.2).

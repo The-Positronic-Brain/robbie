@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SEED, withTenantTransaction } from '@robbie/db';
+import { SEED, withTenantTransaction } from '@robbie-brain/db';
 import { executeCommand } from '../../services/brain-api/src/modules/journal/application/command-bus.js';
 import {
   acceptClaimHandler,

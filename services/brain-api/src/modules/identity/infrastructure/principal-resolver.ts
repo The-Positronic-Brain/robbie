@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie/db';
+import { withSystemTransaction } from '@robbie-brain/db';
 import type { PrincipalResolver, VerifiedToken } from '../application/identity-provider.js';
 import type { Principal } from '../domain/principal.js';
 

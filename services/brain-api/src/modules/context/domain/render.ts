@@ -1,4 +1,4 @@
-import type { ContextIR } from '@robbie/contracts';
+import type { ContextIR } from '@robbie-brain/contracts';
 
 /**
  * Format projections (spec §13.4).

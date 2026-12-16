@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { embedWithHashing } from '@robbie/domain';
+import { embedWithHashing } from '@robbie-brain/domain';
 
 /**
  * Cross-language parity for the `hashing-ngram-v1` embedding.

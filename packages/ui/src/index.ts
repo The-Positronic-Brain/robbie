@@ -1,5 +1,5 @@
 /**
- * @robbie/ui — the workspace surface shared by every Robbie client.
+ * @robbie-brain/ui — the workspace surface shared by every Robbie client.
  *
  * What lives here is everything that decides *how the system's state reads*: the standing
  * vocabulary, the rail that renders it, and the views built on it. What does not live here

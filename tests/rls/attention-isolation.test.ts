@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SEED, withTenantTransaction } from '@robbie/db';
+import { SEED, withTenantTransaction } from '@robbie-brain/db';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 
 /**

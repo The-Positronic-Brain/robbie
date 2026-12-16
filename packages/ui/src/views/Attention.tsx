@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AttentionPreferences, Device, Notification } from '@robbie/sdk';
+import type { AttentionPreferences, Device, Notification } from '@robbie-brain/sdk';
 import { useClient, useSession } from '../session';
 import { Empty, ErrorNote, Loading, Panel } from '../components/Bits';
 

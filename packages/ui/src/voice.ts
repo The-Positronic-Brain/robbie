@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RobbieClient } from '@robbie/sdk';
+import type { RobbieClient } from '@robbie-brain/sdk';
 
 /**
  * Recording and uploading a voice note (spec §2.2, §2.3, §18).

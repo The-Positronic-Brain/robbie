@@ -14,7 +14,7 @@ import { FormatRegistry } from '@sinclair/typebox';
  * valid UUID is.
  *
  * Registered here, as a side effect of importing the package, so any consumer of
- * `@robbie/contracts` gets consistent behaviour between the HTTP boundary and internal
+ * `@robbie-brain/contracts` gets consistent behaviour between the HTTP boundary and internal
  * validation.
  */
 

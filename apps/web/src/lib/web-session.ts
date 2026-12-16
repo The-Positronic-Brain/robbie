@@ -1,5 +1,5 @@
-import { RobbieClient } from '@robbie/sdk';
-import type { ChangeNotification, SessionAdapter, SignInInput } from '@robbie/ui';
+import { RobbieClient } from '@robbie-brain/sdk';
+import type { ChangeNotification, SessionAdapter, SignInInput } from '@robbie-brain/ui';
 
 /**
  * The browser's session adapter (spec §17.2, §7.5).

@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
-import { withSystemTransaction, withTenantTransaction, type TenantClient } from '@robbie/db';
-import { backoffDelayMs } from '@robbie/domain';
+import { withSystemTransaction, withTenantTransaction, type TenantClient } from '@robbie-brain/db';
+import { backoffDelayMs } from '@robbie-brain/domain';
 
 /**
  * The outbox consumer (spec §15.4).

@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
-import '@robbie/ui/styles.css';
+import '@robbie-brain/ui/styles.css';
 import './desktop.css';
 import { HashRouter } from 'react-router-dom';
 import { App } from './App';

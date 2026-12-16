@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import type { MissionSnapshot, TimelineEntry } from '@robbie/sdk';
+import type { MissionSnapshot, TimelineEntry } from '@robbie-brain/sdk';
 import { useClient } from '../session';
 import { Claim } from '../components/Claim';
 import { Empty, ErrorNote, Loading, MissionState, Panel, Revision } from '../components/Bits';

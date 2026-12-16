@@ -1,12 +1,12 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction, type TenantClient } from '@robbie/db';
+import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
 import {
   buildLexicalQuery,
   reciprocalRankFusion,
   rerankByCoverage,
   STOPWORDS,
-} from '@robbie/domain';
-import type { SearchHit, SearchResponse } from '@robbie/contracts';
+} from '@robbie-brain/domain';
+import type { SearchHit, SearchResponse } from '@robbie-brain/contracts';
 import { scopeRequired } from '../../../platform/problem.js';
 
 /**

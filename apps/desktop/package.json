@@ -1,5 +1,5 @@
 {
-  "name": "@robbie/desktop",
+  "name": "@robbie-brain/desktop",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -17,9 +17,9 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@robbie/contracts": "workspace:*",
-    "@robbie/sdk": "workspace:*",
-    "@robbie/ui": "workspace:*",
+    "@robbie-brain/contracts": "workspace:*",
+    "@robbie-brain/sdk": "workspace:*",
+    "@robbie-brain/ui": "workspace:*",
     "@tauri-apps/api": "^2.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

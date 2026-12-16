@@ -1,5 +1,5 @@
 {
-  "name": "@robbie/brain-worker",
+  "name": "@robbie-brain/brain-worker",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -11,8 +11,8 @@
     "dev": "tsx watch src/main.ts"
   },
   "dependencies": {
-    "@robbie/db": "workspace:*",
-    "@robbie/domain": "workspace:*",
+    "@robbie-brain/db": "workspace:*",
+    "@robbie-brain/domain": "workspace:*",
     "pg": "^8.23.1"
   },
   "devDependencies": {

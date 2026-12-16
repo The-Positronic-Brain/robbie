@@ -33,7 +33,7 @@ Clients read that field and obey it. None of them recomputes it. Two reasons:
    system notification that was never posted leaves no trace at all; a row that says
    `interrupt_reason = 'quiet_hours'` says the system did what it was asked.
 
-The rule itself is `decideInterruption` in `@robbie/domain` — a pure function, unit-tested at
+The rule itself is `decideInterruption` in `@robbie-brain/domain` — a pure function, unit-tested at
 its boundaries (22:59 against 23:01, the fourth interruption against the fifth), rather than a
 plpgsql body. Its order is the policy:
 

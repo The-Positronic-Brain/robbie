@@ -1,8 +1,8 @@
 import Fastify, { type FastifyError, type FastifyInstance, type RouteOptions } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
-import { RealtimeTicketRequest, RealtimeTicketResponse } from '@robbie/contracts';
+import { withTenantTransaction } from '@robbie-brain/db';
+import { RealtimeTicketRequest, RealtimeTicketResponse } from '@robbie-brain/contracts';
 import type { ApiConfig } from './platform/config.js';
 import { ProblemError, forbidden } from './platform/problem.js';
 import { initRequestContext } from './platform/request-context.js';

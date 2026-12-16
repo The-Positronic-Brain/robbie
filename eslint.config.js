@@ -16,7 +16,7 @@ const forbiddenInDomain = [
     message: 'Domain layer must not depend on a model provider SDK (spec §5.2).',
   },
   {
-    name: '@robbie/db',
+    name: '@robbie-brain/db',
     message: 'Domain layer must not depend on persistence (spec §5.2). Define a port instead.',
   },
 ];

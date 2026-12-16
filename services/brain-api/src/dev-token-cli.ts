@@ -6,7 +6,7 @@
  * issues tokens — a real deployment gets them from its OIDC provider via Authorization Code
  * + PKCE (spec §7.5).
  */
-import { DEV_ISSUER, SEED } from '@robbie/db';
+import { DEV_ISSUER, SEED } from '@robbie-brain/db';
 import { DevIssuerProvider } from './modules/identity/infrastructure/dev-issuer.js';
 import { loadConfig } from './platform/config.js';
 

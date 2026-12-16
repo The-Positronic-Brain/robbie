@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SEED, withTenantTransaction } from '@robbie/db';
-import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie/domain';
+import { SEED, withTenantTransaction } from '@robbie-brain/db';
+import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie-brain/domain';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 
 /**

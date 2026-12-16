@@ -1,5 +1,5 @@
 {
-  "name": "@robbie/brain-api",
+  "name": "@robbie-brain/brain-api",
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -12,9 +12,9 @@
   },
   "dependencies": {
     "@fastify/websocket": "^11.3.8",
-    "@robbie/contracts": "workspace:*",
-    "@robbie/db": "workspace:*",
-    "@robbie/domain": "workspace:*",
+    "@robbie-brain/contracts": "workspace:*",
+    "@robbie-brain/db": "workspace:*",
+    "@robbie-brain/domain": "workspace:*",
     "@sinclair/typebox": "^0.34.52",
     "fastify": "^5.12.9",
     "jose": "^5.10.0",

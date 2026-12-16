@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { SEED } from '@robbie/db';
+import { SEED } from '@robbie-brain/db';
 import { lmeCategoryName, parseLongMemEval } from '../../evals/replay/longmemeval.js';
 import {
   aggregate,

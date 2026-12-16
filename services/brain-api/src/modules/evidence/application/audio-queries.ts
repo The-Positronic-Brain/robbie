@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
-import type { AudioEvidenceDetail, AudioEvidenceList } from '@robbie/contracts';
+import { withTenantTransaction } from '@robbie-brain/db';
+import type { AudioEvidenceDetail, AudioEvidenceList } from '@robbie-brain/contracts';
 import { notFound } from '../../../platform/problem.js';
 
 /**

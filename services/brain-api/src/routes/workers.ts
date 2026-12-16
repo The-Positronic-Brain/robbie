@@ -14,7 +14,7 @@ import {
   TokenResponse,
   WorkerRegistered,
   WorkerRegistration,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import {
   authenticateClient,
   completeJob,

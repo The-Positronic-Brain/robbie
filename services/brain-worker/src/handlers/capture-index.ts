@@ -1,5 +1,5 @@
-import { segmentText } from '@robbie/domain';
-import type { TenantClient } from '@robbie/db';
+import { segmentText } from '@robbie-brain/domain';
+import type { TenantClient } from '@robbie-brain/db';
 import type { Job } from '../queue.js';
 
 /**

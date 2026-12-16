@@ -1,9 +1,9 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction, type TenantClient } from '@robbie/db';
-import { hashPayload } from '@robbie/domain';
+import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
+import { hashPayload } from '@robbie-brain/domain';
 import { idempotencyMismatch } from '../../../platform/problem.js';
 import { ProblemError } from '../../../platform/problem.js';
-import { ProblemType } from '@robbie/contracts';
+import { ProblemType } from '@robbie-brain/contracts';
 
 /**
  * The command bus — one implementation of the §10.2 write transaction, reused by every

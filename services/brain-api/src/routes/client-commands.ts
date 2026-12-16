@@ -2,8 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { Type, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie/db';
-import { hashPayload } from '@robbie/domain';
+import { withSystemTransaction } from '@robbie-brain/db';
+import { hashPayload } from '@robbie-brain/domain';
 import {
   ClientCommandBatch,
   ClientCommandBatchResult,
@@ -12,7 +12,7 @@ import {
   Sensitivity,
   Timestamp,
   Uuid,
-} from '@robbie/contracts';
+} from '@robbie-brain/contracts';
 import {
   executeCommand,
   type CommandHandler,

@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie/db';
+import { withTenantTransaction } from '@robbie-brain/db';
 import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';
 import { notifyQuietly } from './notify.js';
 

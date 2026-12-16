@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
-import { RobbieClient } from '@robbie/sdk';
-import type { ChangeNotification, SessionAdapter, SignInInput } from '@robbie/ui';
+import { RobbieClient } from '@robbie-brain/sdk';
+import type { ChangeNotification, SessionAdapter, SignInInput } from '@robbie-brain/ui';
 import { bridge } from './bridge';
 import { desktopVoiceTransport } from './desktop-voice';
 

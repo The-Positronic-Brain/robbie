@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { MissionListItem } from '@robbie/sdk';
+import type { MissionListItem } from '@robbie-brain/sdk';
 import { useClient } from '../session';
 import { Empty, ErrorNote, Loading, MissionState, Panel } from '../components/Bits';
 

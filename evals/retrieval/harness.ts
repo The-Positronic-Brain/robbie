@@ -7,8 +7,8 @@ import {
   ndcgAtK,
   percentile,
   recallAtK,
-} from '@robbie/domain';
-import { withTenantTransaction } from '@robbie/db';
+} from '@robbie-brain/domain';
+import { withTenantTransaction } from '@robbie-brain/db';
 import {
   hybridSearch,
   type RetrievalStrategy,
@@ -77,7 +77,7 @@ export async function seedCorpus(
 
   for (const doc of corpus) {
     const tenant = tenants[doc.tenant];
-    const { segmentText, hashContent } = await import('@robbie/domain');
+    const { segmentText, hashContent } = await import('@robbie-brain/domain');
 
     await withTenantTransaction(
       pool,
