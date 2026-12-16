@@ -118,6 +118,27 @@ export const EmbedJobOutput = Type.Object({
 export type EmbedJobOutput = Static<typeof EmbedJobOutput>;
 
 /**
+ * What an `extract_claims` job returns (spec §11.3, ADR 0022).
+ *
+ * Every claim names the segment it came from and quotes it. The quote is the point: the server
+ * checks it appears verbatim in the text the worker was shown, so a model cannot attach a
+ * plausible citation to a belief the text never contained. Proposals only, always.
+ */
+export const ExtractClaimsJobOutput = Type.Object({
+  claims: Type.Array(
+    Type.Object({
+      statement: Type.String({ minLength: 1, maxLength: 500 }),
+      claim_type: Type.Optional(Type.String({ maxLength: 40 })),
+      segment_id: Uuid,
+      quote: Type.String({ minLength: 1, maxLength: 600 }),
+      confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+    }),
+    { maxItems: 50 },
+  ),
+});
+export type ExtractClaimsJobOutput = Static<typeof ExtractClaimsJobOutput>;
+
+/**
  * Spec §18 — what a `transcribe` job returns.
  *
  * A proposal, like every worker result (§3.4). The confidence is the decoder's own average

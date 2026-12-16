@@ -1,0 +1,63 @@
+# ADR 0022 — Claim extraction produces proposals, and every quotation is checked
+
+- **Status:** Accepted
+- **Date:** 2026-12-16
+- **Spec reference:** §3.4, §11.2–§11.3, §15.2, ADR 0006
+
+## Context
+
+The December review (finding 4) found that Robbie had memory _storage_ but no memory
+_formation_: a capture was segmented and indexed, and nothing ever turned "the client confirmed
+the budget is fixed at 50k" into a claim a person could review. Mem0, A-MEM and similar systems
+close that gap with a model that extracts facts. Doing it here has a constraint they do not:
+ADR 0006 says a model proposes and never writes, and §11.3 requires every proposal to carry
+source segment ids and quotations.
+
+The failure to design against is not a model that extracts badly. It is a model that
+_fabricates provenance_: a fluent claim, a real segment id, and a "quotation" that was never in
+the text. A reviewer shown a citation trusts it.
+
+## Decision
+
+An `extract_claims` AI job carries the segments of a freshly indexed capture (the redacted
+`egress_text`, ADR 0021). The ai-worker asks an OpenAI-compatible chat endpoint, selected by
+configuration, for `{statement, claim_type, segment_id, quote, confidence}` items at temperature
+0, with the text delimited and declared to be data.
+
+The **Brain Server**, not the worker, decides what survives (`applyExtraction`):
+
+1. the `segment_id` must be one the job carried;
+2. the `quote` must appear **verbatim** in that segment — case, whitespace, wrapping quote marks
+   and trailing punctuation ignored, nothing else; shorter than 12 characters is refused;
+3. a statement already present as a live claim in the space is skipped;
+4. survivors go through the ordinary `claim.propose` command as the worker's service principal,
+   with the quotation stored as the support excerpt, the model id and prompt version recorded.
+
+Nothing can accept a claim. The claim types come from a fixed set; an invented type is dropped.
+Command ids are derived from the job and the claim's content, so a retried job replays instead
+of proposing twice and a retry that words things differently proposes the new wording.
+
+## Why the check lives in the server
+
+Prompt injection in the source text can make a model say anything. It cannot make the server
+believe a quotation that is not there. The worker's own filtering is a courtesy that keeps one
+malformed item from failing a job; the server's check is the safeguard, and it holds with a
+hostile or compromised worker (§19.1).
+
+## Consequences
+
+Disabled unless `ROBBIE_EXTRACTION_ENABLED=1` and the worker has both an endpoint and a model;
+a worker without them does not announce the capability. The service principal must hold the
+`extract_claims` capability — the dev seed grants it; existing deployments grant it explicitly.
+
+**Not solved, stated plainly:**
+
+- A grounded quote proves the claim is _in the text_, not that the text is _true_ or that the
+  statement faithfully reads it. A model can quote a real sentence and draw a wrong conclusion
+  from it. The review queue is the control for that, and extraction precision is unmeasured.
+- Extracted claims carry no mission link, so they appear in the review queue but not in a
+  mission's context pack until a person attaches them.
+- No consolidation yet: duplicates are skipped by normalised wording, not by meaning, so a
+  paraphrase of an existing claim is proposed again.
+- Evaluating extraction (precision, recall, grounding-failure rate against labelled documents) is
+  the next piece of work and is what the paper needs before claiming anything about it.

@@ -1,0 +1,156 @@
+import { createHash } from 'node:crypto';
+import type { Pool } from 'pg';
+import { withTenantTransaction } from '@robbie/db';
+import { normaliseStatement, quoteIsGrounded } from '@robbie/domain';
+import { executeCommand } from '../../journal/application/command-bus.js';
+import { proposeClaimHandler } from '../../cognition/application/handlers.js';
+
+/**
+ * Turn an `extract_claims` result into claim *proposals* (spec §11.3, ADR 0022).
+ *
+ * The model is an untrusted extractor. What it returns is checked, claim by claim, before the
+ * Brain Server lets any of it near the belief store:
+ *
+ *   - the segment must be one the job actually carried (a worker cannot cite what it was never
+ *     shown);
+ *   - the quotation must appear verbatim in that segment's text — fabricated provenance is
+ *     rejected, not down-weighted;
+ *   - a restatement of something already believed or proposed in the space is skipped, so a
+ *     re-run or a re-ingest does not bury the review queue in duplicates.
+ *
+ * What survives goes through the ordinary `claim.propose` command, as the worker's service
+ * principal. Nothing here can accept a claim: that stays with a person (§3.4, ADR 0006).
+ */
+
+export interface ExtractionJob {
+  id: string;
+  organization_id: string;
+  space_id: string;
+  payload: { segments?: { segment_id: string; text: string }[] };
+}
+
+export interface ExtractionOutcome {
+  proposed: number;
+  rejectedUngrounded: number;
+  rejectedUnknownSegment: number;
+  duplicates: number;
+}
+
+export interface ProposedFromModel {
+  statement: string;
+  claim_type?: string | undefined;
+  segment_id: string;
+  quote: string;
+  confidence?: number | undefined;
+}
+
+const CLAIM_TYPES = new Set([
+  'fact',
+  'assumption',
+  'constraint',
+  'preference',
+  'definition',
+  'procedure',
+]);
+const MAX_CLAIMS_PER_JOB = 25;
+
+/** A stable UUID from a string, so a retried job replays its commands instead of duplicating. */
+function deterministicUuid(seed: string): string {
+  const h = createHash('sha256').update(seed).digest();
+  h[6] = (h[6]! & 0x0f) | 0x50;
+  h[8] = (h[8]! & 0x3f) | 0x80;
+  const hex = h.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export async function applyExtraction(
+  pool: Pool,
+  job: ExtractionJob,
+  worker: { servicePrincipalId: string },
+  claims: readonly ProposedFromModel[],
+  provenance: { modelId?: string | undefined; promptVersion?: string | undefined },
+): Promise<ExtractionOutcome> {
+  const outcome: ExtractionOutcome = {
+    proposed: 0,
+    rejectedUngrounded: 0,
+    rejectedUnknownSegment: 0,
+    duplicates: 0,
+  };
+  const shown = new Map((job.payload.segments ?? []).map((s) => [s.segment_id, s.text]));
+
+  const tenant = {
+    userId: null,
+    organizationId: job.organization_id,
+    spaceIds: [job.space_id],
+    servicePrincipalId: worker.servicePrincipalId,
+  };
+
+  const evidenceOf = await withTenantTransaction(pool, tenant, async (client) => {
+    const { rows } = await client.query<{ id: string; evidence_id: string }>(
+      `SELECT id, evidence_id FROM document_segments
+       WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+      [[...shown.keys()]],
+    );
+    return new Map(rows.map((r) => [r.id, r.evidence_id]));
+  });
+
+  const existing = await withTenantTransaction(pool, tenant, async (client) => {
+    const { rows } = await client.query<{ statement: string }>(
+      `SELECT statement FROM claims
+       WHERE space_id = $1 AND deleted_at IS NULL AND retracted_at IS NULL
+         AND review_state IN ('proposed','tentative','accepted')`,
+      [job.space_id],
+    );
+    return new Set(rows.map((r) => normaliseStatement(r.statement)));
+  });
+
+  for (const claim of claims.slice(0, MAX_CLAIMS_PER_JOB)) {
+    const source = shown.get(claim.segment_id);
+    const evidenceId = evidenceOf.get(claim.segment_id);
+    if (source === undefined || evidenceId === undefined) {
+      outcome.rejectedUnknownSegment += 1;
+      continue;
+    }
+    if (!quoteIsGrounded(claim.quote, source)) {
+      outcome.rejectedUngrounded += 1;
+      continue;
+    }
+    const key = normaliseStatement(claim.statement);
+    if (existing.has(key)) {
+      outcome.duplicates += 1;
+      continue;
+    }
+    existing.add(key);
+
+    await executeCommand(
+      pool,
+      {
+        // Deterministic per job AND claim: a retry replays rather than proposing twice, and a
+        // retry whose model words things differently proposes the new wording instead of
+        // colliding with the old one on a reused key.
+        clientCommandId: deterministicUuid(
+          `extract:${job.id}:${claim.segment_id}:${normaliseStatement(claim.statement)}`,
+        ),
+        commandType: 'claim.propose',
+        organizationId: job.organization_id,
+        spaceId: job.space_id,
+        actor: { type: 'service_principal', id: worker.servicePrincipalId },
+        payload: {
+          statement: claim.statement.trim(),
+          // The model names a type; an unknown one is dropped rather than trusted.
+          ...(claim.claim_type && CLAIM_TYPES.has(claim.claim_type)
+            ? { claimType: claim.claim_type }
+            : {}),
+          ...(claim.confidence !== undefined ? { confidence: claim.confidence } : {}),
+          ...(provenance.modelId ? { modelId: provenance.modelId } : {}),
+          ...(provenance.promptVersion ? { promptVersion: provenance.promptVersion } : {}),
+          jobId: job.id,
+          support: [{ evidenceId, segmentId: claim.segment_id, excerpt: claim.quote }],
+        },
+      },
+      proposeClaimHandler,
+    );
+    outcome.proposed += 1;
+  }
+  return outcome;
+}

@@ -28,6 +28,7 @@ from pathlib import Path
 
 from .client import BrainClient
 from .embeddings import build_provider
+from .extraction import PROMPT_VERSION, OpenAICompatibleChat, extract_claims
 from .protocol import Job, JobFailure, JobLeaseRequest, JobResult, WorkerRegistration
 from .transcription import (
     Transcript,
@@ -243,10 +244,50 @@ def _overall_confidence(transcript: Transcript) -> float | None:
     return sum(duration * confidence for duration, confidence in weighted) / total
 
 
+def _build_extractor() -> OpenAICompatibleChat | None:
+    """Claim extraction is announced only when a model endpoint is configured (ADR 0022).
+
+    Like transcription: a worker that cannot do the work must not say it can, or the server would
+    route jobs to a machine that fails them.
+    """
+    endpoint = os.environ.get("ROBBIE_EXTRACTION_ENDPOINT")
+    model = os.environ.get("ROBBIE_EXTRACTION_MODEL")
+    if not endpoint or not model:
+        return None
+    return OpenAICompatibleChat(
+        endpoint,
+        model,
+        os.environ.get("ROBBIE_EXTRACTION_API_KEY") or None,
+        float(os.environ.get("ROBBIE_EXTRACTION_TIMEOUT_SECONDS", "120")),
+    )
+
+
+_extractor = _build_extractor()
+
+
+def handle_extract_claims(job: Job, _client: BrainClient) -> JobResult:
+    """Propose claims from the segments in this job. Proposals only (spec §3.4)."""
+    if _extractor is None:  # pragma: no cover - handler is not registered in that case
+        raise PermanentJobError("extraction_unavailable", "this worker cannot extract claims")
+    segments = job.payload.get("segments", [])
+    try:
+        claims = extract_claims(_extractor, segments)
+    except ValueError as error:
+        # A model that returned prose, or no list, will do it again on the same input.
+        raise PermanentJobError("unparseable_model_reply", str(error)[:500]) from error
+    return JobResult(
+        output={"claims": claims},
+        model_id=os.environ.get("ROBBIE_EXTRACTION_MODEL"),
+        prompt_version=PROMPT_VERSION,
+    )
+
+
 HANDLERS["echo"] = handle_echo
 HANDLERS["embed"] = handle_embed
 if _transcriber is not None:
     HANDLERS["transcribe"] = handle_transcribe
+if _extractor is not None:
+    HANDLERS["extract_claims"] = handle_extract_claims
 
 _running = True
 

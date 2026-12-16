@@ -2,7 +2,13 @@ import type { Pool } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { withSystemTransaction, withTenantTransaction } from '@robbie/db';
 import { verifyClientSecret } from '@robbie/domain';
-import { EmbedJobOutput, TranscribeJobOutput, type LeasedJob } from '@robbie/contracts';
+import {
+  EmbedJobOutput,
+  ExtractClaimsJobOutput,
+  TranscribeJobOutput,
+  type LeasedJob,
+} from '@robbie/contracts';
+import { applyExtraction } from './apply-extraction.js';
 import { badRequest, forbidden, notFound, unauthenticated } from '../../../platform/problem.js';
 import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';
 import {
@@ -312,6 +318,36 @@ export async function completeJob(
 
   if (job.job_type === 'transcribe') {
     return applyTranscribeResult(pool, job, worker, completion, broadcaster);
+  }
+
+  if (job.job_type === 'extract_claims') {
+    if (!Value.Check(ExtractClaimsJobOutput, completion.output)) {
+      return recordFailure(
+        pool,
+        job,
+        worker,
+        'schema_validation_failed',
+        'Result did not match the schema for an extract_claims job.',
+        false,
+      );
+    }
+    const outcome = await applyExtraction(
+      pool,
+      job as never,
+      worker,
+      (completion.output as ExtractClaimsJobOutput).claims,
+      { modelId: completion.modelId, promptVersion: completion.promptVersion },
+    );
+    await withSystemTransaction(pool, async (client) => {
+      await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+        job.id,
+        completion.modelId ?? null,
+        completion.promptVersion ?? null,
+        completion.durationMs ?? null,
+        JSON.stringify(outcome),
+      ]);
+    });
+    return { accepted: true };
   }
 
   if (job.job_type !== 'embed') {

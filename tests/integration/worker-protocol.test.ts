@@ -312,6 +312,102 @@ describe('§19.3 — worker output is untrusted and validated before it is writt
   });
 });
 
+describe('ADR 0022 — extract_claims over the wire', () => {
+  it('turns a grounded result into a proposal and a fabricated quote into nothing', async () => {
+    const text = 'The vendor retainer is capped at four thousand per month.';
+    const segmentId = await createSegment(text);
+    await withTenantTransaction(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },
+      (client) =>
+        client.query(
+          `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                                required_capability)
+           VALUES ($1,$2,'extract_claims',$3::jsonb,'internal','extract_claims')`,
+          [ORG, SPACE, JSON.stringify({ segments: [{ segment_id: segmentId, text }] })],
+        ),
+    );
+
+    // The worker must announce the capability to be handed the job.
+    const registered = await post('/v1/workers/register', {
+      name: 'extractor',
+      capabilities: ['extract_claims'],
+      sensitivity_ceiling: 'internal',
+    });
+    expect(registered.statusCode, registered.body).toBe(201);
+    const lease = await post('/v1/workers/jobs/lease', {
+      worker_id: registered.json().worker_id,
+      capabilities: ['extract_claims'],
+      max_jobs: 5,
+    });
+    expect(lease.statusCode, lease.body).toBe(200);
+    const job = lease.json().jobs[0];
+    expect(job.job_type).toBe('extract_claims');
+
+    const completion = await post(`/v1/workers/jobs/${job.id}/complete`, {
+      output: {
+        claims: [
+          {
+            statement: 'The vendor retainer is capped at 4k a month.',
+            segment_id: segmentId,
+            quote: 'retainer is capped at four thousand per month',
+          },
+          {
+            statement: 'The vendor retainer is uncapped.',
+            segment_id: segmentId,
+            quote: 'the retainer is not capped at all',
+          },
+        ],
+      },
+      model_id: 'test-model',
+      prompt_version: 'extract-v1',
+    });
+    expect(completion.statusCode).toBe(200);
+
+    const claims = await db.migratorPool.query<{ statement: string; review_state: string }>(
+      `SELECT statement, review_state FROM claims WHERE statement LIKE 'The vendor retainer%'`,
+    );
+    expect(claims.rows).toEqual([
+      { statement: 'The vendor retainer is capped at 4k a month.', review_state: 'proposed' },
+    ]);
+
+    const attempt = await db.migratorPool.query<{ result: { rejectedUngrounded: number } }>(
+      `SELECT result FROM ai_job_attempts WHERE ai_job_id = $1`,
+      [job.id],
+    );
+    expect(attempt.rows[0]!.result.rejectedUngrounded).toBe(1);
+  });
+
+  it('refuses an extract_claims result that does not match the schema', async () => {
+    await withTenantTransaction(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },
+      (client) =>
+        client.query(
+          `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                                required_capability)
+           VALUES ($1,$2,'extract_claims',$3::jsonb,'internal','extract_claims')`,
+          [ORG, SPACE, JSON.stringify({ segments: [] })],
+        ),
+    );
+    const registered = await post('/v1/workers/register', {
+      name: 'extractor-2',
+      capabilities: ['extract_claims'],
+      sensitivity_ceiling: 'internal',
+    });
+    const lease = await post('/v1/workers/jobs/lease', {
+      worker_id: registered.json().worker_id,
+      capabilities: ['extract_claims'],
+      max_jobs: 5,
+    });
+    const job = lease.json().jobs[0];
+    const completion = await post(`/v1/workers/jobs/${job.id}/complete`, {
+      output: { claims: 'not a list' },
+    });
+    expect(completion.json().accepted).toBe(false);
+  });
+});
+
 describe('§15.3 — a worker cannot reach another tenant', () => {
   it('does not lease jobs belonging to another organization', async () => {
     const bobJob = await withTenantTransaction(

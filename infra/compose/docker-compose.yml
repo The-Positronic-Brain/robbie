@@ -92,6 +92,8 @@ services:
       ROBBIE_WORKER_DATABASE_URL: postgres://robbie_worker:${ROBBIE_WORKER_PASSWORD:-change-me-worker}@postgres:5432/robbie
       ROBBIE_DATABASE_URL: postgres://robbie_worker:${ROBBIE_WORKER_PASSWORD:-change-me-worker}@postgres:5432/robbie
       ROBBIE_WORKER_POLL_MS: ${ROBBIE_WORKER_POLL_MS:-500}
+      # Enqueue claim extraction after indexing (ADR 0022). Needs an extraction model below.
+      ROBBIE_EXTRACTION_ENABLED: ${ROBBIE_EXTRACTION_ENABLED:-}
     volumes:
       - object-store:/var/lib/robbie/objects
     depends_on:
@@ -116,6 +118,10 @@ services:
       # `sentence-transformers` (and install the `semantic` extra) for real semantic search —
       # see ADR 0013 for what that changes.
       ROBBIE_EMBEDDING_PROVIDER: ${ROBBIE_EMBEDDING_PROVIDER:-hashing}
+      # The worker announces `extract_claims` only when both of these are set (ADR 0022).
+      ROBBIE_EXTRACTION_ENDPOINT: ${ROBBIE_EXTRACTION_ENDPOINT:-}
+      ROBBIE_EXTRACTION_MODEL: ${ROBBIE_EXTRACTION_MODEL:-}
+      ROBBIE_EXTRACTION_API_KEY: ${ROBBIE_EXTRACTION_API_KEY:-}
       ROBBIE_WORKER_POLL_SECONDS: ${ROBBIE_WORKER_POLL_SECONDS:-2}
       # Off unless set, and the worker only announces `transcribe` when it is — so audio is
       # routed to a machine that can actually do the work (§15.2, ADR 0018). Turning it on
