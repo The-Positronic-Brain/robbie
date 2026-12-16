@@ -112,13 +112,19 @@ export async function applyExtraction(
   const evidenceOf = new Map([...sourceOf].map(([id, r]) => [id, r.evidence_id]));
 
   const existing = await withTenantTransaction(pool, tenant, async (client) => {
-    const { rows } = await client.query<{ statement: string }>(
-      `SELECT statement FROM claims
+    const { rows } = await client.query<{ statement: string; sensitivity: string }>(
+      `SELECT statement, sensitivity FROM claims
        WHERE space_id = $1 AND deleted_at IS NULL AND retracted_at IS NULL
          AND review_state IN ('proposed','tentative','accepted')`,
       [job.space_id],
     );
-    return new Set(rows.map((r) => normaliseStatement(r.statement)));
+    // The most sensitive existing claim per wording.
+    const byWording = new Map<string, number>();
+    for (const r of rows) {
+      const key = normaliseStatement(r.statement);
+      byWording.set(key, Math.max(byWording.get(key) ?? -1, RANK.indexOf(r.sensitivity as never)));
+    }
+    return byWording;
   });
 
   for (const claim of claims.slice(0, MAX_CLAIMS_PER_JOB)) {
@@ -133,11 +139,19 @@ export async function applyExtraction(
       continue;
     }
     const key = normaliseStatement(claim.statement);
-    if (existing.has(key)) {
+    const sensitivity = higher(
+      sourceOf.get(claim.segment_id)?.sensitivity ?? 'internal',
+      'internal',
+    );
+    // A restatement is a duplicate only of a claim at least as sensitive. The same sentence
+    // read from a secret source must not be absorbed by an existing internal claim: that claim
+    // is retrievable by consumers who may not see the source, and it would carry no trace
+    // of the more restricted support. It is proposed again, at the source's own level.
+    if ((existing.get(key) ?? -1) >= RANK.indexOf(sensitivity as never)) {
       outcome.duplicates += 1;
       continue;
     }
-    existing.add(key);
+    existing.set(key, RANK.indexOf(sensitivity as never));
 
     await executeCommand(
       pool,

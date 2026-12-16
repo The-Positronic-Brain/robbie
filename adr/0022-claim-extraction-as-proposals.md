@@ -29,7 +29,9 @@ The **Brain Server**, not the worker, decides what survives (`applyExtraction`):
 1. the `segment_id` must be one the job carried;
 2. the `quote` must appear **verbatim** in that segment — case, whitespace, wrapping quote marks
    and trailing punctuation ignored, nothing else; shorter than 12 characters is refused;
-3. a statement already present as a live claim in the space is skipped;
+3. a statement already present as a live claim in the space is skipped — but only if that claim
+   is at least as sensitive as the source; the same sentence read from a more restricted source
+   is proposed again at the source's level, never absorbed by a more visible claim;
 4. survivors go through the ordinary `claim.propose` command as the worker's service principal,
    with the quotation stored as the support excerpt, the model id and prompt version recorded.
 

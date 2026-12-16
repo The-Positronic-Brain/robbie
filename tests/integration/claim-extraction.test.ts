@@ -193,4 +193,45 @@ describe('extracted claims are proposals, grounded, and never believed on their 
     );
     expect(row.rows[0]!.sensitivity).toBe('confidential');
   });
+
+  it('does not let a lower-sensitivity claim absorb the same statement from a higher source', async () => {
+    const text = 'The vendor retainer is capped at four thousand per month, per the audit.';
+    const segment = await withTenantTransaction(db.appPool, tenant, async (client) => {
+      const ev = await client.query<{ id: string }>(
+        `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state, sensitivity)
+         VALUES ($1,$2,'text','Audit 2','available','confidential') RETURNING id`,
+        [ORG, SPACE],
+      );
+      const seg = await client.query<{ id: string }>(
+        `INSERT INTO document_segments (organization_id, space_id, evidence_id, ordinal, content)
+         VALUES ($1,$2,$3,0,$4) RETURNING id`,
+        [ORG, SPACE, ev.rows[0]!.id, text],
+      );
+      return seg.rows[0]!.id;
+    });
+    const claim = {
+      statement: 'The budget is fixed at 50k.', // already proposed above, as 'internal'
+      segment_id: segment,
+      quote: 'retainer is capped at four thousand',
+    };
+    const outcome = await applyExtraction(
+      db.appPool,
+      {
+        id: crypto.randomUUID(),
+        organization_id: ORG,
+        space_id: SPACE,
+        payload: { segments: [{ segment_id: segment, text }] },
+      },
+      { servicePrincipalId: SP },
+      [claim] as never,
+      { modelId: 'test-model', promptVersion: 'extract-v1' },
+    );
+    expect(outcome.proposed).toBe(1);
+    expect(outcome.duplicates).toBe(0);
+    const rows = await db.migratorPool.query<{ sensitivity: string }>(
+      `SELECT sensitivity FROM claims WHERE statement = 'The budget is fixed at 50k.'
+       ORDER BY sensitivity`,
+    );
+    expect(rows.rows.map((r) => r.sensitivity)).toEqual(['confidential', 'internal']);
+  });
 });
