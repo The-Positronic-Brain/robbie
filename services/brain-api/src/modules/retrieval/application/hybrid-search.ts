@@ -42,6 +42,8 @@ export interface HybridSearchParams {
   /** Query embedding, supplied by the caller. Absent means the vector arm is skipped. */
   queryVector?: readonly number[];
   modelId?: string;
+  /** Why no query vector was supplied, when the embedder was asked and could not answer. */
+  embeddingFailure?: string;
 }
 
 /**
@@ -358,7 +360,11 @@ export async function hybridSearch(
       const degraded: string[] = [];
       if (strategy !== 'lexical') {
         if (params.queryVector === undefined) {
-          degraded.push('vector arm skipped: no query embedding was supplied');
+          degraded.push(
+            params.embeddingFailure
+              ? `vector arm skipped: ${params.embeddingFailure}; results are lexical only`
+              : 'vector arm skipped: no query embedding was supplied',
+          );
         } else {
           degraded.push(
             ...(await vectorDegradation(client, {

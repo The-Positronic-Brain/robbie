@@ -15,13 +15,17 @@ import { readChanges } from '../modules/journal/application/changes.js';
 import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 import { createCaptureHandler } from '../modules/evidence/application/create-capture.js';
 import { hybridSearch } from '../modules/retrieval/application/hybrid-search.js';
-import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie/domain';
+import {
+  EmbeddingUnavailable,
+  type QueryEmbedder,
+} from '../modules/retrieval/infrastructure/query-embedder.js';
 import { badRequest, forbidden, notFound, scopeRequired } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
 
 interface RouteDeps {
   pool: Pool;
   broadcaster: Broadcaster;
+  queryEmbedder: QueryEmbedder;
 }
 
 /** Every scoped route needs the caller as a user; service principals use /v1/workers/*. */
@@ -36,7 +40,7 @@ function requireUser(request: { ctx: { principal: unknown; organizationId: strin
 }
 
 export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Promise<void> {
-  const { pool, broadcaster } = deps;
+  const { pool, broadcaster, queryEmbedder } = deps;
 
   app.get(
     '/v1/me',
@@ -212,13 +216,20 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
       /**
        * Queries are embedded inline rather than through the job queue: §25 budgets hybrid
        * search at p95 < 1.5 s, and a queue round-trip would spend most of that on scheduling.
-       * `embedWithHashing` is byte-identical to the worker's document embedding, which
-       * `tests/integration/embedding-parity.test.ts` enforces.
-       *
-       * With a real semantic model configured this path changes: query embedding then goes
-       * through the model gateway (§15, Epic G06).
+       * The embedder speaks the same model the compute worker used for documents (ADR 0013); if
+       * a configured semantic endpoint cannot answer, search degrades to lexical and says why
+       * rather than failing — or worse, falling back to a different model's vectors.
        */
-      const queryVector = strategy === 'lexical' ? undefined : embedWithHashing(body.query);
+      let queryVector: number[] | undefined;
+      let embeddingFailure: string | undefined;
+      if (strategy !== 'lexical') {
+        try {
+          queryVector = await queryEmbedder.embed(body.query);
+        } catch (error) {
+          if (!(error instanceof EmbeddingUnavailable)) throw error;
+          embeddingFailure = error.message;
+        }
+      }
 
       return hybridSearch(
         pool,
@@ -228,7 +239,8 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
           spaceIds: body.space_ids,
           strategy,
           ...(body.expand ? { expand: true } : {}),
-          ...(queryVector ? { queryVector, modelId: HASHING_EMBEDDING_MODEL_ID } : {}),
+          ...(queryVector ? { queryVector, modelId: queryEmbedder.modelId } : {}),
+          ...(embeddingFailure ? { embeddingFailure } : {}),
           ...(body.limit !== undefined ? { limit: body.limit } : {}),
           ...(body.as_of !== undefined ? { asOf: body.as_of } : {}),
           ...(body.max_sensitivity !== undefined ? { maxSensitivity: body.max_sensitivity } : {}),

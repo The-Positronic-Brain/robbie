@@ -24,6 +24,18 @@ export interface ApiConfig {
   deviceTokenTtlSeconds: number;
   objectStoreRoot: string;
   logLevel: string;
+  /**
+   * How search queries are embedded (ADR 0013). Absent means the in-process hashing provider.
+   * `endpoint` calls an OpenAI-compatible embeddings server serving the same model the compute
+   * worker uses for documents.
+   */
+  embedding?: {
+    provider: string;
+    endpoint?: string;
+    model?: string;
+    modelId?: string;
+    timeoutMs?: number;
+  };
 }
 
 function env(name: string, fallback?: string): string {
@@ -65,5 +77,20 @@ export function loadConfig(): ApiConfig {
     deviceTokenTtlSeconds: Number.parseInt(env('ROBBIE_DEVICE_TOKEN_TTL_SECONDS', '3600'), 10),
     objectStoreRoot: env('ROBBIE_OBJECT_STORE_ROOT', './var/objects'),
     logLevel: env('ROBBIE_LOG_LEVEL', 'info'),
+    embedding: {
+      // The compute worker also reads ROBBIE_EMBEDDING_PROVIDER and calls the in-process model
+      // `sentence-transformers`; for brain-api that same intent is served by an endpoint.
+      provider: (process.env.ROBBIE_QUERY_EMBEDDING_PROVIDER || 'hashing').toLowerCase(),
+      ...(process.env.ROBBIE_EMBEDDING_ENDPOINT
+        ? { endpoint: process.env.ROBBIE_EMBEDDING_ENDPOINT }
+        : {}),
+      ...(process.env.ROBBIE_EMBEDDING_MODEL ? { model: process.env.ROBBIE_EMBEDDING_MODEL } : {}),
+      ...(process.env.ROBBIE_EMBEDDING_MODEL_ID
+        ? { modelId: process.env.ROBBIE_EMBEDDING_MODEL_ID }
+        : {}),
+      ...(process.env.ROBBIE_EMBEDDING_TIMEOUT_MS
+        ? { timeoutMs: Number.parseInt(process.env.ROBBIE_EMBEDDING_TIMEOUT_MS, 10) }
+        : {}),
+    },
   };
 }

@@ -13,6 +13,7 @@ import type { IdentityProvider } from './modules/identity/application/identity-p
 import { Broadcaster } from './modules/journal/infrastructure/broadcaster.js';
 import { RealtimeTickets } from './modules/journal/application/realtime-tickets.js';
 import { registerRoutes } from './routes/index.js';
+import { buildQueryEmbedder } from './modules/retrieval/infrastructure/query-embedder.js';
 import { registerMissionRoutes } from './routes/missions.js';
 import { registerWorkerRoutes } from './routes/workers.js';
 import { registerVoiceRoutes } from './routes/voice.js';
@@ -96,6 +97,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   // ADR 0009 — the filesystem backend for the personal profile. The S3 one is the VPS
   // profile, and nothing above this line knows which is in use.
   const store: ObjectStore = new FilesystemObjectStore(config.objectStoreRoot);
+  const queryEmbedder = buildQueryEmbedder(config.embedding ?? { provider: 'hashing' });
   const principalResolver = new SqlPrincipalResolver(pool);
 
   /*
@@ -173,7 +175,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   await app.register(
     async (scoped) => {
       scoped.addHook('preHandler', authenticate);
-      await registerRoutes(scoped, { pool, broadcaster });
+      await registerRoutes(scoped, { pool, broadcaster, queryEmbedder });
       await registerMissionRoutes(scoped, { pool, broadcaster });
       await registerRealtimeTickets(scoped, { pool, realtimeTickets });
       await registerVoiceRoutes(scoped, { pool, store, broadcaster });

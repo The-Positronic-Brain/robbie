@@ -97,3 +97,21 @@ changed is that the failure is no longer silent: `SearchResponse.degraded` lists
 did not get everything it asked for — no query embedding supplied, documents in scope embedded
 with a different model than the query, or segments not yet embedded. Absent means nothing was
 degraded, which is different from "found little". Lexical results are still returned.
+
+## Addendum — 2026-12-16 (b): the semantic query path
+
+`ROBBIE_QUERY_EMBEDDING_PROVIDER=endpoint` points brain-api at an OpenAI-compatible
+`/v1/embeddings` server the operator runs, serving the same model the compute worker used for
+documents. This is the "model gateway" §15 anticipated, kept deliberately thin: one HTTP call,
+a one-second timeout, a 384-dimension check, L2 normalisation. A transformer is still not
+reimplemented in TypeScript, and nothing leaves the operator's own infrastructure unless they
+point the endpoint elsewhere.
+
+A dead or mismatched endpoint never falls back to hashing vectors — those would be compared
+against documents embedded by a different model. Search drops to lexical and reports why in
+`degraded`. Verified end to end in `tests/integration/search-semantic-endpoint.test.ts`: a
+document is found by a query that shares no words with it.
+
+Not done: the query text is sent to the endpoint without the §11.4 scan (ADR 0021), which covers
+segment text. For a local server that is the same trust boundary as the database; for a hosted
+one it is an egress the operator is choosing.
