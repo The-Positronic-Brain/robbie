@@ -65,5 +65,9 @@ a worker without them does not announce the capability. The service principal mu
   mission's context pack until a person attaches them.
 - No consolidation yet: duplicates are skipped by normalised wording, not by meaning, so a
   paraphrase of an existing claim is proposed again.
-- Evaluating extraction (precision, recall, grounding-failure rate against labelled documents) is
-  the next piece of work and is what the paper needs before claiming anything about it.
+- Extraction is now measured (`evals/extraction/`, December review log): on 40 held-out LoCoMo
+  sessions with Qwen3-14B and prompt `extract-v2`, 93.8% of claims were grounded, 72.5% of
+  reference facts had their turn cited and 57.2% were also matched in wording. Precision is
+  bounded below at 68.9% by a proxy and has not been judged by a person. Prompt `extract-v1`
+  scored 49.9% / 41.0% on its tuning sessions; the change to v2 is why the version is recorded
+  on every proposal.

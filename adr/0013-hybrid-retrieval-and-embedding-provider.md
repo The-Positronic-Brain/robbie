@@ -115,3 +115,16 @@ document is found by a query that shares no words with it.
 Not done: the query text is sent to the endpoint without the §11.4 scan (ADR 0021), which covers
 segment text. For a local server that is the same trust boundary as the database; for a hosted
 one it is an egress the operator is choosing.
+
+## Addendum — query-aware lexical arm and reranking (2026-12-16)
+
+Replaying LoCoMo exposed that `websearch_to_tsquery` ANDs every term, so a natural-language
+question matched almost nothing (4.7% turn recall). Questions are now searched as OR-ed content
+words (`buildLexicalQuery`, English and Spanish stopwords); queries written with search syntax
+keep their meaning.
+
+Fused candidates are then reordered by `rerankByCoverage`, an IDF-weighted term-coverage score
+over the candidates' text (default weight 4, `rerankWeight: 0` disables). It is deterministic,
+model-free and measured: LongMemEval-S hybrid turn MRR 0.659 → 0.753 and session recall@5
+87.9 → 94.3 on a benchmark it was not tuned on. It is lexical, so it does not help a pure
+paraphrase; a cross-encoder through an endpoint would, and is not implemented.
