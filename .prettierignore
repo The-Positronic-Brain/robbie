@@ -15,6 +15,3 @@ apps/mobile-android/**/build/
 pnpm-lock.yaml
 .pytest_cache/
 .ruff_cache/
-robbie-web/
-robbie-android/
-robbie-ios/
