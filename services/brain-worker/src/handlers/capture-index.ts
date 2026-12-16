@@ -102,7 +102,7 @@ export async function captureIndexHandler(client: TenantClient, job: Job): Promi
        SELECT $1, $2, 'embed',
               jsonb_build_object(
                 'segments', (
-                  SELECT jsonb_agg(jsonb_build_object('segment_id', s.id, 'text', s.content)
+                  SELECT jsonb_agg(jsonb_build_object('segment_id', s.id, 'text', COALESCE(s.egress_text, s.content))
                                    ORDER BY s.ordinal)
                   FROM document_segments s
                   WHERE s.evidence_id = $3 AND s.deleted_at IS NULL
