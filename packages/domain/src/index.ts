@@ -12,6 +12,7 @@ export {
   HASHING_EMBEDDING_MODEL_ID,
   HASHING_EMBEDDING_DIMENSIONS,
 } from './hashing-embedding.js';
+export { buildLexicalQuery, type LexicalQuery } from './lexical-query.js';
 export { MIN_QUOTE_LENGTH, normaliseStatement, quoteIsGrounded } from './claim-grounding.js';
 export { backoffDelayMs, isDeadLettered, type BackoffOptions } from './backoff.js';
 export { segmentText, type Segment, type SegmentOptions } from './segmentation.js';

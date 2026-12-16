@@ -38,7 +38,8 @@
     "dev:desktop": "pnpm --filter @robbie/desktop dev",
     "mcp": "tsx --env-file-if-exists=.env packages/mcp-server/src/main.ts",
     "brain": "tsx --env-file-if-exists=.env packages/cli/src/main.ts",
-    "bench:retraction-noise": "ROBBIE_BENCH_NOISE=1 vitest run tests/integration/retraction-noise.test.ts"
+    "bench:retraction-noise": "ROBBIE_BENCH_NOISE=1 vitest run tests/integration/retraction-noise.test.ts",
+    "bench:locomo": "vitest run tests/integration/locomo-replay.test.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

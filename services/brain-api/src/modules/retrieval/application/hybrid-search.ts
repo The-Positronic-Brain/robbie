@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction, type TenantClient } from '@robbie/db';
-import { reciprocalRankFusion } from '@robbie/domain';
+import { buildLexicalQuery, reciprocalRankFusion } from '@robbie/domain';
 import type { SearchHit, SearchResponse } from '@robbie/contracts';
 import { scopeRequired } from '../../../platform/problem.js';
 
@@ -90,21 +90,26 @@ async function lexicalArm(
     limit: number;
   },
 ): Promise<SegmentHit[]> {
+  const parsed = buildLexicalQuery(params.query);
+  if (parsed.mode === 'none') return [];
+  // `or` is a to_tsquery expression built from sanitised words; `websearch` keeps the author's
+  // own operators. Never interpolate user text: only this fixed function name varies.
+  const tsq = parsed.mode === 'or' ? 'to_tsquery' : 'websearch_to_tsquery';
   const { rows } = await client.query<SegmentHit>(
     `WITH ranked AS (
        SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
               s.start_offset, s.end_offset,
-              ts_headline('simple', s.content, websearch_to_tsquery('simple', $1),
+              ts_headline('simple', s.content, ${tsq}('simple', $1),
                           'MaxFragments=1, MaxWords=40, MinWords=15') AS snippet,
-              ts_rank_cd(s.search_vector, websearch_to_tsquery('simple', $1)) AS score,
+              ts_rank_cd(s.search_vector, ${tsq}('simple', $1)) AS score,
               row_number() OVER (
                 PARTITION BY s.evidence_id
-                ORDER BY ts_rank_cd(s.search_vector, websearch_to_tsquery('simple', $1)) DESC, s.id
+                ORDER BY ts_rank_cd(s.search_vector, ${tsq}('simple', $1)) DESC, s.id
               ) AS within_evidence
        FROM document_segments s
        JOIN evidence e ON e.id = s.evidence_id
        WHERE ${SCOPE_PREDICATE}
-         AND s.search_vector @@ websearch_to_tsquery('simple', $1)
+         AND s.search_vector @@ ${tsq}('simple', $1)
      )
      SELECT segment_id, evidence_id, space_id, title, created_at, start_offset, end_offset,
             snippet, score
@@ -113,7 +118,7 @@ async function lexicalArm(
      ORDER BY score DESC, segment_id
      LIMIT $6`,
     [
-      params.query,
+      parsed.text,
       params.organizationId,
       params.spaceIds,
       params.sensitivities,

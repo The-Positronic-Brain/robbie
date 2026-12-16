@@ -1,0 +1,245 @@
+import type { Pool } from 'pg';
+import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie/domain';
+import { withTenantTransaction } from '@robbie/db';
+import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';
+import {
+  hybridSearch,
+  type RetrievalStrategy,
+} from '../../services/brain-api/src/modules/retrieval/application/hybrid-search.js';
+import { categoryName, goldTurns, renderSession, type Conversation } from './locomo.js';
+
+/**
+ * End-to-end replay of a public long-term-memory benchmark (December review, §3.1).
+ *
+ * What makes this different from the retrieval-v1 gate: nothing is inserted behind the
+ * pipeline's back. A session is written as evidence, segmented by the production indexing
+ * handler, embedded by the same algorithm the worker runs, and searched through `hybridSearch`,
+ * the function the API calls. Sessions are replayed in the order they happened.
+ *
+ * Retrieval only, deliberately. Answer accuracy needs a generator and a judge, whose choice
+ * would dominate the number; recall of the gold evidence is what the *memory layer* controls,
+ * needs no model, and is reproducible by anyone who has the dataset.
+ *
+ * Two granularities, because a hit on the right session is much weaker than a hit on the right
+ * passage:
+ *   - session recall@k: the gold turn's session is among the top-k evidence
+ *   - turn recall@k:    a returned citation actually covers the gold turn
+ */
+
+export interface Principal {
+  userId: string;
+  organizationId: string;
+  spaceId: string;
+}
+
+interface Replayed {
+  /** evidence id -> session id (`D1`) */
+  sessionOf: Map<string, string>;
+  /** session id -> turn ranges in the text that was captured */
+  ranges: Map<string, { diaId: string; start: number; end: number }[]>;
+}
+
+export async function replayConversation(
+  pool: Pool,
+  who: Principal,
+  conversation: Conversation,
+): Promise<Replayed> {
+  const tenant = {
+    userId: who.userId,
+    organizationId: who.organizationId,
+    spaceIds: [who.spaceId],
+  };
+  const sessionOf = new Map<string, string>();
+  const ranges: Replayed['ranges'] = new Map();
+
+  // In the order it happened: the memory sees the conversation as it grew.
+  for (const session of conversation.sessions) {
+    const rendered = renderSession(session);
+    ranges.set(session.id, rendered.ranges);
+
+    const evidenceId = await withTenantTransaction(pool, tenant, async (client) => {
+      const ev = await client.query<{ id: string }>(
+        `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state)
+         VALUES ($1,$2,'text',$3,'stored') RETURNING id`,
+        [who.organizationId, who.spaceId, `${conversation.sampleId} ${session.id}`],
+      );
+      const id = ev.rows[0]!.id;
+      await client.query(
+        `INSERT INTO aggregate_versions (organization_id, aggregate_type, aggregate_id, version)
+         VALUES ($1,'evidence',$2,1)`,
+        [who.organizationId, id],
+      );
+      await client.query(
+        `INSERT INTO evidence_versions (evidence_id, version, text_content) VALUES ($1,1,$2)`,
+        [id, rendered.text],
+      );
+      await captureIndexHandler(client, {
+        id: crypto.randomUUID(),
+        organizationId: who.organizationId,
+        spaceId: who.spaceId,
+        jobType: 'capture.index',
+        payload: { evidence_id: id },
+        attempts: 0,
+        maxAttempts: 3,
+        traceId: null,
+      });
+
+      // What the compute worker does with the embed job `captureIndexHandler` just queued.
+      const segments = await client.query<{ id: string; content: string }>(
+        `SELECT id, COALESCE(egress_text, content) AS content
+         FROM document_segments WHERE evidence_id = $1`,
+        [id],
+      );
+      for (const segment of segments.rows) {
+        await client.query(
+          `INSERT INTO segment_embeddings (segment_id, model_id, organization_id, space_id,
+                                           embedding)
+           VALUES ($1,$2,$3,$4,$5::vector)`,
+          [
+            segment.id,
+            HASHING_EMBEDDING_MODEL_ID,
+            who.organizationId,
+            who.spaceId,
+            `[${embedWithHashing(segment.content).join(',')}]`,
+          ],
+        );
+        await client.query('UPDATE document_segments SET embedded_at = now() WHERE id = $1', [
+          segment.id,
+        ]);
+      }
+      return id;
+    });
+    sessionOf.set(evidenceId, session.id);
+  }
+  return { sessionOf, ranges };
+}
+
+export interface QuestionResult {
+  category: number;
+  strategy: RetrievalStrategy;
+  /** Rank (1-based) of the first gold session, or null. */
+  sessionRank: number | null;
+  /** Rank of the first evidence whose citations cover a gold turn, or null. */
+  turnRank: number | null;
+  sessionsInConversation: number;
+}
+
+export async function evaluateConversation(
+  pool: Pool,
+  who: Principal,
+  conversation: Conversation,
+  replayed: Replayed,
+  strategies: readonly RetrievalStrategy[],
+  limit = 10,
+): Promise<QuestionResult[]> {
+  const results: QuestionResult[] = [];
+  for (const question of conversation.questions) {
+    const gold = goldTurns(question);
+    if (gold.length === 0) continue;
+    const goldSessions = new Set(gold.map((g) => g.split(':')[0]!));
+
+    for (const strategy of strategies) {
+      const out = await hybridSearch(
+        pool,
+        { userId: who.userId, organizationId: who.organizationId },
+        {
+          query: question.question,
+          spaceIds: [who.spaceId],
+          strategy,
+          limit,
+          ...(strategy === 'lexical'
+            ? {}
+            : {
+                queryVector: embedWithHashing(question.question),
+                modelId: HASHING_EMBEDDING_MODEL_ID,
+              }),
+        },
+      );
+
+      let sessionRank: number | null = null;
+      let turnRank: number | null = null;
+      out.hits.forEach((hit, index) => {
+        const sessionId = replayed.sessionOf.get(hit.evidence_id);
+        if (!sessionId) return;
+        if (sessionRank === null && goldSessions.has(sessionId)) sessionRank = index + 1;
+        if (turnRank !== null) return;
+        const turnRanges = replayed.ranges.get(sessionId) ?? [];
+        const covered = hit.citations.some((citation) =>
+          turnRanges.some(
+            (range) =>
+              gold.includes(range.diaId) &&
+              citation.start_offset < range.end &&
+              citation.end_offset > range.start,
+          ),
+        );
+        if (covered) turnRank = index + 1;
+      });
+
+      results.push({
+        category: question.category,
+        strategy,
+        sessionRank,
+        turnRank,
+        sessionsInConversation: conversation.sessions.length,
+      });
+    }
+  }
+  return results;
+}
+
+export interface Row {
+  strategy: string;
+  group: string;
+  n: number;
+  sessionR1: number;
+  sessionR5: number;
+  sessionR10: number;
+  turnR1: number;
+  turnR5: number;
+  turnR10: number;
+  mrr: number;
+}
+
+export function aggregate(results: readonly QuestionResult[]): Row[] {
+  const rows: Row[] = [];
+  const groups = new Map<string, QuestionResult[]>();
+  for (const r of results) {
+    for (const key of [`${r.strategy}|all`, `${r.strategy}|${categoryName(r.category)}`]) {
+      groups.set(key, [...(groups.get(key) ?? []), r]);
+    }
+  }
+  for (const [key, items] of groups) {
+    const [strategy, group] = key.split('|') as [string, string];
+    const at = (rank: (r: QuestionResult) => number | null, k: number) =>
+      items.filter((r) => {
+        const v = rank(r);
+        return v !== null && v <= k;
+      }).length / items.length;
+    rows.push({
+      strategy,
+      group,
+      n: items.length,
+      sessionR1: at((r) => r.sessionRank, 1),
+      sessionR5: at((r) => r.sessionRank, 5),
+      sessionR10: at((r) => r.sessionRank, 10),
+      turnR1: at((r) => r.turnRank, 1),
+      turnR5: at((r) => r.turnRank, 5),
+      turnR10: at((r) => r.turnRank, 10),
+      mrr: items.reduce((s, r) => s + (r.turnRank ? 1 / r.turnRank : 0), 0) / items.length,
+    });
+  }
+  return rows.sort((a, b) => (a.group + a.strategy).localeCompare(b.group + b.strategy));
+}
+
+export function format(rows: readonly Row[]): string {
+  const pct = (x: number) => `${(x * 100).toFixed(1)}`.padStart(5);
+  const lines = ['group        strategy    n   sess R@1 R@5 R@10 | turn R@1 R@5 R@10   MRR(turn)'];
+  for (const r of rows) {
+    lines.push(
+      `${r.group.padEnd(12)} ${r.strategy.padEnd(8)} ${String(r.n).padStart(5)}   ` +
+        `${pct(r.sessionR1)} ${pct(r.sessionR5)} ${pct(r.sessionR10)} | ` +
+        `${pct(r.turnR1)} ${pct(r.turnR5)} ${pct(r.turnR10)}   ${r.mrr.toFixed(3)}`,
+    );
+  }
+  return lines.join('\n');
+}

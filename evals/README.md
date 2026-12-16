@@ -17,3 +17,11 @@ correlated with successful outcomes, and p50/p95 latency.
 
 Hybrid retrieval, reranking and a dedicated graph store are each gated on beating the baseline
 here (§12.3). Extracted to `calvin-research` if it grows independent consumers (§22.3).
+
+## Public benchmark replay
+
+`pnpm bench:locomo` (needs `ROBBIE_LOCOMO=/path/to/locomo10.json`; get the file from
+`snap-research/locomo`). Optional: `ROBBIE_LOCOMO_CONVERSATIONS=n`, `ROBBIE_BENCH_OUT=file.json`.
+Retrieval recall at session and turn granularity, by LoCoMo category, for lexical, vector and
+hybrid. Results and caveats: `docs/review-2026-12.md`. LongMemEval needs a loader of the same
+shape and is not done.

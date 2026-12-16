@@ -144,18 +144,25 @@ export const CASES: EvaluationCase[] = [
   },
   {
     id: 'typo-fusion',
-    query: 'reciprocal rnak fusion',
+    query: 'reciprocl rnak fuzion',
     caseType: 'paraphrase',
     expected: ['retrieval-design'],
     forbidden: ['bob-retrieval'],
-    note: 'A transposition. Exact-token search finds nothing; character n-grams survive it.',
+    note:
+      'Every word mistyped. Exact-token search finds nothing; character n-grams survive it. ' +
+      'The original query, "reciprocal rnak fusion", only looked like a typo test: the lexical ' +
+      'arm ANDed every term, so one bad word zeroed the result. With natural-language queries ' +
+      'read as OR-ed content words (December review, LoCoMo replay) two good words are enough, ' +
+      'so the case was changed to mistype all three rather than left measuring the old AND bug.',
   },
   {
     id: 'typo-isolation',
-    query: 'isolaton non-interference',
+    query: 'isolaton interferance',
     caseType: 'paraphrase',
     expected: ['security-review'],
-    note: 'A dropped letter in a distinctive term.',
+    note:
+      'A dropped or swapped letter in every distinctive term (see typo-fusion: with OR-ed ' +
+      'query words, one correctly spelled term is enough for the lexical arm).',
   },
   {
     id: 'morphology-engineer',
