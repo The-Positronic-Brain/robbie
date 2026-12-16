@@ -26,6 +26,56 @@ import { categoryName, goldTurns, renderSession, type Conversation } from './loc
  *   - turn recall@k:    a returned citation actually covers the gold turn
  */
 
+/**
+ * Where vectors come from. By default the built-in hashing embedder; with
+ * `ROBBIE_EMBEDDING_ENDPOINT` an OpenAI-compatible /v1/embeddings server, which is how a real
+ * semantic model is measured through the same pipeline. Queries get `ROBBIE_QUERY_PREFIX`
+ * (e.g. Qwen3-Embedding's instruction) and documents do not.
+ */
+export interface Embedder {
+  modelId: string;
+  documents(texts: string[]): Promise<number[][]>;
+  query(text: string): Promise<number[]>;
+}
+
+export const hashingEmbedder: Embedder = {
+  modelId: HASHING_EMBEDDING_MODEL_ID,
+  documents: async (texts) => texts.map((t) => embedWithHashing(t)),
+  query: async (text) => embedWithHashing(text),
+};
+
+export function endpointEmbedder(endpoint: string, modelId: string, queryPrefix = ''): Embedder {
+  const call = async (input: string[]): Promise<number[][]> => {
+    const out: number[][] = [];
+    for (let i = 0; i < input.length; i += 128) {
+      const response = await fetch(`${endpoint.replace(/\/$/, '')}/v1/embeddings`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ input: input.slice(i, i + 128) }),
+      });
+      if (!response.ok) throw new Error(`embedding endpoint answered ${response.status}`);
+      const body = (await response.json()) as { data: { index: number; embedding: number[] }[] };
+      out.push(...body.data.sort((a, b) => a.index - b.index).map((d) => d.embedding));
+    }
+    return out;
+  };
+  return {
+    modelId,
+    documents: (texts) => call(texts),
+    query: async (text) => (await call([queryPrefix + text]))[0]!,
+  };
+}
+
+export function embedderFromEnv(): Embedder {
+  const endpoint = process.env.ROBBIE_EMBEDDING_ENDPOINT;
+  if (!endpoint) return hashingEmbedder;
+  return endpointEmbedder(
+    endpoint,
+    process.env.ROBBIE_EMBEDDING_MODEL_ID ?? 'endpoint-embedding',
+    process.env.ROBBIE_QUERY_PREFIX ?? '',
+  );
+}
+
 export interface Principal {
   userId: string;
   organizationId: string;
@@ -43,6 +93,7 @@ export async function replayConversation(
   pool: Pool,
   who: Principal,
   conversation: Conversation,
+  embedder: Embedder = hashingEmbedder,
 ): Promise<Replayed> {
   const tenant = {
     userId: who.userId,
@@ -90,17 +141,18 @@ export async function replayConversation(
          FROM document_segments WHERE evidence_id = $1`,
         [id],
       );
-      for (const segment of segments.rows) {
+      const vectors = await embedder.documents(segments.rows.map((r) => r.content));
+      for (const [index, segment] of segments.rows.entries()) {
         await client.query(
           `INSERT INTO segment_embeddings (segment_id, model_id, organization_id, space_id,
                                            embedding)
            VALUES ($1,$2,$3,$4,$5::vector)`,
           [
             segment.id,
-            HASHING_EMBEDDING_MODEL_ID,
+            embedder.modelId,
             who.organizationId,
             who.spaceId,
-            `[${embedWithHashing(segment.content).join(',')}]`,
+            `[${vectors[index]!.join(',')}]`,
           ],
         );
         await client.query('UPDATE document_segments SET embedded_at = now() WHERE id = $1', [
@@ -131,6 +183,11 @@ export async function evaluateConversation(
   replayed: Replayed,
   strategies: readonly RetrievalStrategy[],
   limit = 10,
+  embedder: Embedder = hashingEmbedder,
+  // Unset = the production default; `ROBBIE_RERANK_WEIGHT=0` reproduces the pre-rerank numbers.
+  rerankWeight = process.env.ROBBIE_RERANK_WEIGHT === undefined
+    ? undefined
+    : Number(process.env.ROBBIE_RERANK_WEIGHT),
 ): Promise<QuestionResult[]> {
   const results: QuestionResult[] = [];
   for (const question of conversation.questions) {
@@ -147,12 +204,10 @@ export async function evaluateConversation(
           spaceIds: [who.spaceId],
           strategy,
           limit,
+          ...(rerankWeight !== undefined ? { rerankWeight } : {}),
           ...(strategy === 'lexical'
             ? {}
-            : {
-                queryVector: embedWithHashing(question.question),
-                modelId: HASHING_EMBEDDING_MODEL_ID,
-              }),
+            : { queryVector: await embedder.query(question.question), modelId: embedder.modelId }),
         },
       );
 
@@ -200,11 +255,14 @@ export interface Row {
   mrr: number;
 }
 
-export function aggregate(results: readonly QuestionResult[]): Row[] {
+export function aggregate(
+  results: readonly QuestionResult[],
+  name: (category: number) => string = categoryName,
+): Row[] {
   const rows: Row[] = [];
   const groups = new Map<string, QuestionResult[]>();
   for (const r of results) {
-    for (const key of [`${r.strategy}|all`, `${r.strategy}|${categoryName(r.category)}`]) {
+    for (const key of [`${r.strategy}|all`, `${r.strategy}|${name(r.category)}`]) {
       groups.set(key, [...(groups.get(key) ?? []), r]);
     }
   }

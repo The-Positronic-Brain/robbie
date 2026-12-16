@@ -4,6 +4,7 @@ import { SEED } from '@robbie/db';
 import { parseLocomo, renderSession, goldTurns } from '../../evals/replay/locomo.js';
 import {
   aggregate,
+  embedderFromEnv,
   evaluateConversation,
   format,
   replayConversation,
@@ -27,6 +28,7 @@ let rows: Row[] = [];
 beforeAll(async () => {
   if (!enabled) return;
   db = await startTestDatabase();
+  const embedder = embedderFromEnv();
   const who = { ...SEED.alice, spaceId: SEED.alice.spaceId };
   const limit = Number(process.env.ROBBIE_LOCOMO_CONVERSATIONS ?? '10');
   const conversations = parseLocomo(JSON.parse(readFileSync(path!, 'utf8'))).slice(0, limit);
@@ -36,13 +38,17 @@ beforeAll(async () => {
     // One conversation at a time, as LoCoMo specifies: questions are asked of their own
     // conversation's memory, not of the other nine as distractors.
     await db.migratorPool.query('DELETE FROM evidence');
-    const replayed = await replayConversation(db.appPool, who, conversation);
+    const replayed = await replayConversation(db.appPool, who, conversation, embedder);
     all.push(
-      ...(await evaluateConversation(db.appPool, who, conversation, replayed, [
-        'lexical',
-        'vector',
-        'hybrid',
-      ])),
+      ...(await evaluateConversation(
+        db.appPool,
+        who,
+        conversation,
+        replayed,
+        ['lexical', 'vector', 'hybrid'],
+        10,
+        embedder,
+      )),
     );
   }
   rows = aggregate(all);

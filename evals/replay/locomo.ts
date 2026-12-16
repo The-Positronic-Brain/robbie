@@ -113,5 +113,7 @@ export function renderSession(session: Session): {
 
 /** Evidence ids sometimes arrive as `D1:3; D1:5` in one string in the published file. */
 export function goldTurns(question: Question): string[] {
-  return question.evidence.flatMap((e) => e.split(/[;,\s]+/)).filter((e) => /^D\d+:\d+$/.test(e));
+  return question.evidence
+    .flatMap((e) => e.split(/[;,\s]+/))
+    .filter((e) => /^[A-Za-z]+\d+:\d+$/.test(e));
 }

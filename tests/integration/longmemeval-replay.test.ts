@@ -1,0 +1,99 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { SEED } from '@robbie/db';
+import { lmeCategoryName, parseLongMemEval } from '../../evals/replay/longmemeval.js';
+import {
+  aggregate,
+  embedderFromEnv,
+  evaluateConversation,
+  format,
+  replayConversation,
+  type QuestionResult,
+  type Row,
+} from '../../evals/replay/harness.js';
+import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+
+/**
+ * LongMemEval-S replay. Opt-in: `ROBBIE_LME=/path/to/longmemeval_s_cleaned.json pnpm bench:lme`.
+ * Each question has its own ~48-session haystack, replayed from scratch. `ROBBIE_LME_STEP=5`
+ * takes every fifth question (the full set is hours); `ROBBIE_BENCH_OUT` writes the rows.
+ */
+
+const path = process.env.ROBBIE_LME;
+const enabled = Boolean(path && existsSync(path));
+
+let db: TestDatabase;
+let rows: Row[] = [];
+
+beforeAll(async () => {
+  if (!enabled) return;
+  db = await startTestDatabase();
+  const embedder = embedderFromEnv();
+  const who = { ...SEED.alice };
+  const step = Number(process.env.ROBBIE_LME_STEP ?? '1');
+  const conversations = parseLongMemEval(JSON.parse(readFileSync(path!, 'utf8')), step);
+
+  const all: QuestionResult[] = [];
+  let done = 0;
+  for (const conversation of conversations) {
+    await db.migratorPool.query('DELETE FROM evidence');
+    const replayed = await replayConversation(db.appPool, who, conversation, embedder);
+    all.push(
+      ...(await evaluateConversation(
+        db.appPool,
+        who,
+        conversation,
+        replayed,
+        ['lexical', 'vector', 'hybrid'],
+        10,
+        embedder,
+      )),
+    );
+    if (++done % 10 === 0) console.log(`LongMemEval: ${done}/${conversations.length}`);
+  }
+  rows = aggregate(all, lmeCategoryName);
+  console.log(`\nLongMemEval-S: ${conversations.length} question(s)\n` + format(rows));
+  if (process.env.ROBBIE_BENCH_OUT)
+    writeFileSync(process.env.ROBBIE_BENCH_OUT, JSON.stringify(rows, null, 2));
+}, 14_400_000);
+
+afterAll(async () => {
+  await db?.stop();
+});
+
+describe('LongMemEval loader', () => {
+  const raw = [
+    {
+      question_id: 'q1',
+      question_type: 'multi-session',
+      question: 'Where?',
+      answer: 'x',
+      haystack_session_ids: ['a', 'b'],
+      haystack_dates: ['2023/01/01', '2023/01/02'],
+      haystack_sessions: [
+        [{ role: 'user', content: 'hello' }],
+        [
+          { role: 'user', content: 'I moved to Lisbon', has_answer: true },
+          { role: 'assistant', content: 'Nice' },
+        ],
+      ],
+      answer_session_ids: ['b'],
+    },
+    { ...{ question_id: 'q2_abs', question_type: 'multi-session' }, haystack_sessions: [] },
+  ];
+
+  it('marks has_answer turns as gold and skips abstention questions', () => {
+    const out = parseLongMemEval(raw);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.questions[0]!.evidence).toEqual(['S2:1']);
+    expect(lmeCategoryName(out[0]!.questions[0]!.category)).toBe('multi-session');
+  });
+});
+
+describe.skipIf(!enabled)('LongMemEval-S through the production pipeline', () => {
+  it('finds the gold session far above chance', () => {
+    const hybrid = rows.find((r) => r.group === 'all' && r.strategy === 'hybrid')!;
+    // Chance for top-10 over ~48 sessions is ~21%.
+    expect(hybrid.sessionR10).toBeGreaterThan(0.4);
+  });
+});
