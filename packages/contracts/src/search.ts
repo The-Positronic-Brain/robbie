@@ -66,5 +66,11 @@ export const SearchResponse = Type.Object({
   searched_space_ids: Type.Array(Uuid),
   total_candidates: Type.Integer(),
   took_ms: Type.Integer(),
+  /**
+   * Present when the search did not get everything it asked for — the vector arm was skipped,
+   * documents are embedded with another model, or segments are still waiting to be embedded.
+   * Absent means nothing was degraded, which is different from "found little".
+   */
+  degraded: Type.Optional(Type.Array(Type.String())),
 });
 export type SearchResponse = Static<typeof SearchResponse>;

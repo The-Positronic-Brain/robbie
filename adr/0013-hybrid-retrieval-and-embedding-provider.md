@@ -87,3 +87,13 @@ vector search at all, and a system that structurally cannot do it has given up t
 **Add HNSW now.** Rejected until measured, per §12.2 and §3.14 — and specifically because
 post-scan filtering on an approximate index is a tenancy hazard, not just an accuracy
 trade-off.
+
+## Addendum — 2026-12-16: a degraded search says so
+
+The December review confirmed the limit named under "Harder": `/v1/search` always embeds the
+query with the hashing provider, so documents embedded with `sentence-transformers` can never
+produce vector hits. Wiring the model gateway into the query path is still open (Epic G06). What
+changed is that the failure is no longer silent: `SearchResponse.degraded` lists why a search
+did not get everything it asked for — no query embedding supplied, documents in scope embedded
+with a different model than the query, or segments not yet embedded. Absent means nothing was
+degraded, which is different from "found little". Lexical results are still returned.

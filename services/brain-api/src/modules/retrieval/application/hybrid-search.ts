@@ -143,6 +143,41 @@ async function vectorArm(
   return rows;
 }
 
+/**
+ * Why a search that asked for the vector arm did not get a full one. Without this the response
+ * of a degraded search is indistinguishable from a good one that simply found little — the
+ * quiet failure ADR 0013 accepted when it left the semantic provider unwired from the query
+ * path. Reported in `degraded`, never thrown: lexical results are still correct results.
+ */
+async function vectorDegradation(
+  client: TenantClient,
+  params: { organizationId: string; spaceIds: readonly string[]; modelId: string },
+): Promise<string[]> {
+  const { rows } = await client.query<{ matching: string; other: string; pending: string }>(
+    `SELECT
+       count(*) FILTER (WHERE emb.model_id = $3)::text  AS matching,
+       count(*) FILTER (WHERE emb.model_id <> $3)::text AS other,
+       (SELECT count(*) FROM document_segments s
+         WHERE s.organization_id = $1 AND s.space_id = ANY($2::uuid[])
+           AND s.deleted_at IS NULL AND s.embedded_at IS NULL)::text AS pending
+     FROM segment_embeddings emb
+     WHERE emb.organization_id = $1 AND emb.space_id = ANY($2::uuid[])`,
+    [params.organizationId, params.spaceIds, params.modelId],
+  );
+  const row = rows[0];
+  const notes: string[] = [];
+  if (row && Number(row.matching) === 0 && Number(row.other) > 0) {
+    notes.push(
+      `vector arm empty: documents in scope are embedded with a different model than the ` +
+        `query ('${params.modelId}'); results are lexical only`,
+    );
+  }
+  if (row && Number(row.pending) > 0) {
+    notes.push(`${row.pending} segment(s) in scope are not embedded yet and cannot match`);
+  }
+  return notes;
+}
+
 export async function hybridSearch(
   pool: Pool,
   ctx: { userId: string | null; organizationId: string; servicePrincipalId?: string },
@@ -194,6 +229,21 @@ export async function hybridSearch(
             })
           : Promise.resolve([]),
       ]);
+
+      const degraded: string[] = [];
+      if (strategy !== 'lexical') {
+        if (params.queryVector === undefined) {
+          degraded.push('vector arm skipped: no query embedding was supplied');
+        } else {
+          degraded.push(
+            ...(await vectorDegradation(client, {
+              organizationId: ctx.organizationId,
+              spaceIds: params.spaceIds,
+              modelId: params.modelId ?? 'unknown',
+            })),
+          );
+        }
+      }
 
       const bySegment = new Map<string, SegmentHit>();
       for (const hit of [...lexical, ...vector]) {
@@ -251,6 +301,7 @@ export async function hybridSearch(
         total_candidates: bySegment.size,
         took_ms: Date.now() - started,
         strategy,
+        ...(degraded.length > 0 ? { degraded } : {}),
       };
     },
   );
