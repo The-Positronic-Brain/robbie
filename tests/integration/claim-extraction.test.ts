@@ -234,4 +234,65 @@ describe('extracted claims are proposals, grounded, and never believed on their 
     );
     expect(rows.rows.map((r) => r.sensitivity)).toEqual(['confidential', 'internal']);
   });
+
+  it('a retry after the source was reclassified proposes at the new level instead of failing', async () => {
+    const text = 'The pilot starts in the second week of April, confirmed by the sponsor.';
+    const { segment, evidence } = await withTenantTransaction(
+      db.appPool,
+      tenant,
+      async (client) => {
+        const ev = await client.query<{ id: string }>(
+          `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state)
+         VALUES ($1,$2,'text','Sponsor call','available') RETURNING id`,
+          [ORG, SPACE],
+        );
+        const seg = await client.query<{ id: string }>(
+          `INSERT INTO document_segments (organization_id, space_id, evidence_id, ordinal, content)
+         VALUES ($1,$2,$3,0,$4) RETURNING id`,
+          [ORG, SPACE, ev.rows[0]!.id, text],
+        );
+        return { segment: seg.rows[0]!.id, evidence: ev.rows[0]!.id };
+      },
+    );
+    const job = {
+      id: crypto.randomUUID(),
+      organization_id: ORG,
+      space_id: SPACE,
+      payload: { segments: [{ segment_id: segment, text }] },
+    };
+    const claims = [
+      {
+        statement: 'The pilot starts in April.',
+        segment_id: segment,
+        quote: 'pilot starts in the second week of April',
+      },
+    ] as never;
+    const provenance = { modelId: 'test-model', promptVersion: 'extract-v1' };
+
+    const first = await applyExtraction(
+      db.appPool,
+      job,
+      { servicePrincipalId: SP },
+      claims,
+      provenance,
+    );
+    expect(first.proposed).toBe(1);
+
+    await db.migratorPool.query(`UPDATE evidence SET sensitivity = 'secret' WHERE id = $1`, [
+      evidence,
+    ]);
+    const retry = await applyExtraction(
+      db.appPool,
+      job,
+      { servicePrincipalId: SP },
+      claims,
+      provenance,
+    );
+    expect(retry.proposed).toBe(1);
+
+    const rows = await db.migratorPool.query<{ sensitivity: string }>(
+      `SELECT sensitivity FROM claims WHERE statement = 'The pilot starts in April.' ORDER BY 1`,
+    );
+    expect(rows.rows.map((r) => r.sensitivity)).toEqual(['internal', 'secret']);
+  });
 });

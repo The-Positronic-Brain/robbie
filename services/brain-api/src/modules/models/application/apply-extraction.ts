@@ -156,11 +156,14 @@ export async function applyExtraction(
     await executeCommand(
       pool,
       {
+        // Sensitivity is part of the key: the payload carries it, and a source reclassified
+        // between attempts must propose at the new level, not collide with the old payload on a
+        // reused key and fail the job.
         // Deterministic per job AND claim: a retry replays rather than proposing twice, and a
         // retry whose model words things differently proposes the new wording instead of
         // colliding with the old one on a reused key.
         clientCommandId: deterministicUuid(
-          `extract:${job.id}:${claim.segment_id}:${normaliseStatement(claim.statement)}`,
+          `extract:${job.id}:${claim.segment_id}:${sensitivity}:${normaliseStatement(claim.statement)}`,
         ),
         commandType: 'claim.propose',
         organizationId: job.organization_id,
