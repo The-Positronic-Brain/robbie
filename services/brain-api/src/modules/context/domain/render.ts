@@ -71,24 +71,39 @@ export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string
     out.push('');
   }
 
-  if (ir.verified_claims.length > 0) {
-    out.push('## What is believed', '');
-    for (const claim of ir.verified_claims) {
-      const confidence =
-        claim.confidence === null ? '' : ` _(confidence ${claim.confidence.toFixed(2)})_`;
-      out.push(bullet(`${claim.statement}${confidence}`));
-      if (claim.needs_review_reason) {
-        // Never dropped. ADR 0012: the claim is still the best current answer, but an agent
-        // acting on it should know a premise beneath it moved.
-        out.push(`  > ⚠ Needs review — ${claim.needs_review_reason}`);
-      }
-      if (claim.citations.length > 0) {
-        out.push(`  _evidence: ${claim.citations.map((c) => c.evidence_id).join(', ')}_`);
-      }
+  // A flagged claim is still believed (ADR 0012) but it is not *settled*: a premise beneath it
+  // moved and nobody has looked since. Filing it under "What is believed" beside verified
+  // claims let an agent read it with the same confidence, indefinitely. It gets its own
+  // heading, after the settled claims, saying what to do about it.
+  const settled = ir.verified_claims.filter((c) => !c.needs_review_reason);
+  const contested = ir.verified_claims.filter((c) => c.needs_review_reason);
+  const renderClaim = (claim: ContextIR['verified_claims'][number]) => {
+    const confidence =
+      claim.confidence === null ? '' : ` _(confidence ${claim.confidence.toFixed(2)})_`;
+    out.push(bullet(`${claim.statement}${confidence}`));
+    if (claim.needs_review_reason) out.push(`  > ⚠ Needs review — ${claim.needs_review_reason}`);
+    if (claim.citations.length > 0) {
+      out.push(`  _evidence: ${claim.citations.map((c) => c.evidence_id).join(', ')}_`);
     }
+  };
+
+  if (settled.length > 0) {
+    out.push('## What is believed', '');
+    settled.forEach(renderClaim);
     out.push('');
   } else if (truncated.has('verified_claims')) {
     out.push('## What is believed', '', '_Not included: token budget exceeded._', '');
+  }
+
+  if (contested.length > 0) {
+    out.push('## Contested — a premise changed', '');
+    out.push(
+      '_Still the best current answer, but something it was derived from was corrected or ' +
+        'retracted. Re-verify before acting on these; do not treat them as settled._',
+      '',
+    );
+    contested.forEach(renderClaim);
+    out.push('');
   }
 
   if (ir.uncertain_claims.length > 0) {

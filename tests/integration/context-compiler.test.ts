@@ -280,6 +280,15 @@ describe('§27 Fase 4 gate — two agents, one mission, no history replay', () =
     const flagged = pack.context!.verified_claims.find((c) => c.id === dependent);
     expect(flagged, 'a flagged claim must still appear').toBeDefined();
     expect(flagged!.needs_review_reason).toContain('corrected');
+
+    // And the agent-facing rendering must not file it beside settled claims.
+    const markdown = (await compile({ format: 'markdown' })).rendered as string;
+    const contestedAt = markdown.indexOf('## Contested');
+    expect(contestedAt, 'flagged claims get their own heading').toBeGreaterThan(-1);
+    expect(markdown.indexOf('One Compose file is enough.')).toBeGreaterThan(contestedAt);
+    const believedAt = markdown.indexOf('## What is believed');
+    const believedBlock = markdown.slice(believedAt, contestedAt);
+    expect(believedBlock).not.toContain('One Compose file is enough.');
   });
 });
 
@@ -302,6 +311,41 @@ describe('§13.3 — contradictions are surfaced, never resolved by the compiler
     const statements = pack.context!.verified_claims.map((c) => c.statement);
     expect(statements).toContain('The API returns 200 on replay.');
     expect(statements).toContain('The API returns 409 on replay.');
+  });
+});
+
+describe('§13.3 — the sensitivity ceiling holds in every section', () => {
+  it('keeps a secret claim out of constraints, procedures and contradictions', async () => {
+    const secretConstraint = 'SECRET-CONSTRAINT never route this to a hosted model.';
+    const secretProcedure = 'SECRET-PROCEDURE rotate the vault key with the root token.';
+    const secretSide = 'SECRET-SIDE the acquisition price is 3M.';
+    await acceptedClaim(secretConstraint, { claimType: 'constraint', sensitivity: 'secret' });
+    await acceptedClaim(secretProcedure, { claimType: 'procedure', sensitivity: 'secret' });
+    const secret = await acceptedClaim(secretSide, { sensitivity: 'secret' });
+    const visible = await acceptedClaim('The acquisition price is public knowledge.');
+    await run(
+      'contradiction.flag',
+      { claimAId: secret, claimBId: visible, note: 'one side is secret' },
+      flagContradictionHandler,
+    );
+
+    const pack = await compile();
+    const everything = JSON.stringify(pack.context);
+    expect(everything).not.toContain('SECRET-');
+    // The dispute itself must still reach the agent, with the hidden side withheld.
+    const disputed = pack.context!.contradictions.find(
+      (c) => c.claim_a.id === visible || c.claim_b.id === visible,
+    );
+    expect(disputed, 'a dispute over a visible claim must not disappear').toBeDefined();
+    expect(JSON.stringify(disputed)).toContain('withheld');
+    expect(JSON.stringify(disputed)).not.toContain('one side is secret');
+    // The default ceiling is public+internal; widening it must bring them back, so the
+    // assertion above is about the filter and not about the claims failing to save.
+    const widened = await compile({
+      allowed_sensitivity: ['public', 'internal', 'confidential', 'secret'],
+    });
+    expect(JSON.stringify(widened.context)).toContain('SECRET-CONSTRAINT');
+    expect(JSON.stringify(widened.context)).toContain('SECRET-PROCEDURE');
   });
 });
 

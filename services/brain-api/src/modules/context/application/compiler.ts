@@ -215,14 +215,28 @@ async function loadMissionContext(
     b_statement: string;
     note: string | null;
   }>(
-    `SELECT c.id, a.id AS a_id, a.statement AS a_statement,
-            b.id AS b_id, b.statement AS b_statement, c.note
+    // A side above the ceiling is withheld, not the contradiction: dropping the whole row would
+    // let an agent act on the visible claim without knowing it is disputed. The hidden side
+    // contributes neither its id nor its text — only the fact that a dispute exists.
+    `SELECT c.id,
+            CASE WHEN a.sensitivity = ANY($2::text[]) THEN a.id
+                 ELSE '00000000-0000-0000-0000-000000000000'::uuid END AS a_id,
+            CASE WHEN a.sensitivity = ANY($2::text[]) THEN a.statement
+                 ELSE '[withheld: above this consumer''s sensitivity ceiling]' END AS a_statement,
+            CASE WHEN b.sensitivity = ANY($2::text[]) THEN b.id
+                 ELSE '00000000-0000-0000-0000-000000000000'::uuid END AS b_id,
+            CASE WHEN b.sensitivity = ANY($2::text[]) THEN b.statement
+                 ELSE '[withheld: above this consumer''s sensitivity ceiling]' END AS b_statement,
+            CASE WHEN a.sensitivity = ANY($2::text[]) AND b.sensitivity = ANY($2::text[])
+                 THEN c.note ELSE NULL END AS note
      FROM claim_contradictions c
      JOIN claims a ON a.id = c.claim_a_id
      JOIN claims b ON b.id = c.claim_b_id
      WHERE c.status = 'open' AND (a.mission_id = $1 OR b.mission_id = $1)
+       AND a.deleted_at IS NULL AND b.deleted_at IS NULL
+       AND (a.sensitivity = ANY($2::text[]) OR b.sensitivity = ANY($2::text[]))
      ORDER BY c.created_at`,
-    [missionId],
+    [missionId, allowedSensitivity],
   );
 
   const decisions = await client.query<{
@@ -284,16 +298,20 @@ async function loadMissionContext(
     `SELECT statement FROM claims
      WHERE mission_id = $1 AND claim_type = 'constraint' AND review_state = 'accepted'
        AND retracted_at IS NULL AND superseded_by IS NULL AND deleted_at IS NULL
+       AND sensitivity = ANY($2::text[])
+       AND (valid_from IS NULL OR valid_from <= now()) AND (valid_to IS NULL OR valid_to > now())
      ORDER BY created_at`,
-    [missionId],
+    [missionId, allowedSensitivity],
   );
 
   const procedures = await client.query<{ id: string; statement: string }>(
     `SELECT id, statement FROM claims
      WHERE mission_id = $1 AND claim_type = 'procedure' AND review_state = 'accepted'
        AND retracted_at IS NULL AND superseded_by IS NULL AND deleted_at IS NULL
+       AND sensitivity = ANY($2::text[])
+       AND (valid_from IS NULL OR valid_from <= now()) AND (valid_to IS NULL OR valid_to > now())
      ORDER BY created_at LIMIT 20`,
-    [missionId],
+    [missionId, allowedSensitivity],
   );
 
   for (const d of decisions.rows) {
