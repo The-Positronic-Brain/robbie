@@ -33,6 +33,10 @@ The **Brain Server**, not the worker, decides what survives (`applyExtraction`):
 4. survivors go through the ordinary `claim.propose` command as the worker's service principal,
    with the quotation stored as the support excerpt, the model id and prompt version recorded.
 
+A claim's sensitivity is the higher of its evidence's and its segment's (never below
+`internal`): the proposal command's own default would otherwise turn a claim read from a
+confidential or secret source into one a lower-ceiling consumer can retrieve.
+
 Nothing can accept a claim. The claim types come from a fixed set; an invented type is dropped.
 Command ids are derived from the job and the claim's content, so a retried job replays instead
 of proposing twice and a retry that words things differently proposes the new wording.

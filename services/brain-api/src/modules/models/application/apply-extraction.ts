@@ -85,14 +85,31 @@ export async function applyExtraction(
     servicePrincipalId: worker.servicePrincipalId,
   };
 
-  const evidenceOf = await withTenantTransaction(pool, tenant, async (client) => {
-    const { rows } = await client.query<{ id: string; evidence_id: string }>(
-      `SELECT id, evidence_id FROM document_segments
-       WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+  const RANK = ['public', 'internal', 'confidential', 'secret'] as const;
+  const higher = (a: string, b: string) =>
+    RANK.indexOf(a as never) >= RANK.indexOf(b as never) ? a : b;
+
+  // A derived claim is at least as sensitive as what it was derived from. The proposal command
+  // defaults to 'internal', which would turn a claim read from a confidential or secret segment
+  // into something a lower-ceiling consumer can retrieve: the extraction would be a downgrade.
+  const sourceOf = await withTenantTransaction(pool, tenant, async (client) => {
+    const { rows } = await client.query<{
+      id: string;
+      evidence_id: string;
+      sensitivity: string;
+    }>(
+      `SELECT s.id, s.evidence_id,
+              CASE GREATEST(array_position(ARRAY['public','internal','confidential','secret'], s.sensitivity),
+                            array_position(ARRAY['public','internal','confidential','secret'], e.sensitivity))
+                WHEN 1 THEN 'public' WHEN 2 THEN 'internal' WHEN 3 THEN 'confidential' ELSE 'secret'
+              END AS sensitivity
+       FROM document_segments s JOIN evidence e ON e.id = s.evidence_id
+       WHERE s.id = ANY($1::uuid[]) AND s.deleted_at IS NULL`,
       [[...shown.keys()]],
     );
-    return new Map(rows.map((r) => [r.id, r.evidence_id]));
+    return new Map(rows.map((r) => [r.id, r]));
   });
+  const evidenceOf = new Map([...sourceOf].map(([id, r]) => [id, r.evidence_id]));
 
   const existing = await withTenantTransaction(pool, tenant, async (client) => {
     const { rows } = await client.query<{ statement: string }>(
@@ -144,6 +161,11 @@ export async function applyExtraction(
           ...(claim.confidence !== undefined ? { confidence: claim.confidence } : {}),
           ...(provenance.modelId ? { modelId: provenance.modelId } : {}),
           ...(provenance.promptVersion ? { promptVersion: provenance.promptVersion } : {}),
+          // Never lower than the source, and never lower than 'internal'.
+          sensitivity: higher(
+            sourceOf.get(claim.segment_id)?.sensitivity ?? 'internal',
+            'internal',
+          ),
           jobId: job.id,
           support: [{ evidenceId, segmentId: claim.segment_id, excerpt: claim.quote }],
         },
