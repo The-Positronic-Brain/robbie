@@ -29,6 +29,10 @@ export default tseslint.config(
       '**/*.tsbuildinfo',
       'docs/openapi.json',
       'services/ai-worker/**',
+      // Sibling repositories checked out inside this one; each lints itself.
+      'robbie-web/**',
+      'robbie-android/**',
+      'robbie-ios/**',
       // The Rust side of the desktop app and everything cargo and tauri generate from it.
       '**/src-tauri/target/**',
       '**/src-tauri/gen/**',

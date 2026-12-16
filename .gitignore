@@ -45,3 +45,7 @@ playwright-report/
 !.vscode/extensions.json
 
 tmp/*
+# Sibling repositories checked out inside this one (each has its own .git)
+/robbie-web/
+/robbie-android/
+/robbie-ios/
