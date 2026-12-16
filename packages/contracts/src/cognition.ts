@@ -137,6 +137,11 @@ export const RetractionResult = Type.Object({
   ),
   /** True when traversal hit its depth limit with dependents still unvisited (§12.3). */
   truncated: Type.Boolean(),
+  /**
+   * Dependents the cascade reached and deliberately did not flag, because each has evidence of
+   * its own (ADR 0012 addendum). Listed so "not flagged" is never confused with "not reached".
+   */
+  spared_grounded: Type.Array(Uuid),
 });
 export type RetractionResult = Static<typeof RetractionResult>;
 

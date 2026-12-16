@@ -31,6 +31,12 @@ export interface CascadeResult {
   depth: Map<string, number>;
   /** True when the traversal stopped at `maxDepth` with work still pending. */
   truncated: boolean;
+  /**
+   * Dependents reached but deliberately not flagged, because they have evidence of their own.
+   * Reported so the exemption is visible: "not flagged" must never be indistinguishable from
+   * "not reached".
+   */
+  spared: string[];
 }
 
 export interface CascadeOptions {
@@ -41,6 +47,14 @@ export interface CascadeOptions {
    * caller can tell "nothing further" from "we stopped looking".
    */
   maxDepth?: number;
+  /**
+   * Claims that have evidence of their own, independent of the claim being retracted. Such a
+   * claim has an alternative justification, so withdrawing one of its premises does not make it
+   * doubtful: it is neither flagged nor walked through, and what leans only on it is untouched.
+   * The retraction benchmark measured the cost of ignoring this at about a fifth of all
+   * independently supported claims flagged for a review that could only confirm them.
+   */
+  grounded?: ReadonlySet<string>;
 }
 
 /**
@@ -54,7 +68,7 @@ export function collectDependents(
   graph: ReadonlyMap<string, ClaimNode>,
   options: CascadeOptions = {},
 ): CascadeResult {
-  const { maxDepth = 5 } = options;
+  const { maxDepth = 5, grounded } = options;
 
   // Invert the edges once: claims store what they depend ON, and the cascade needs the
   // opposite direction.
@@ -68,6 +82,7 @@ export function collectDependents(
   }
 
   const flagged: string[] = [];
+  const spared: string[] = [];
   const depth = new Map<string, number>();
   const visited = new Set<string>([retractedClaimId]);
   let frontier = [retractedClaimId];
@@ -87,6 +102,11 @@ export function collectDependents(
     for (const id of frontier) {
       for (const dependent of dependents.get(id) ?? []) {
         if (visited.has(dependent)) continue;
+        if (grounded?.has(dependent)) {
+          visited.add(dependent);
+          spared.push(dependent);
+          continue;
+        }
         visited.add(dependent);
         flagged.push(dependent);
         depth.set(dependent, currentDepth);
@@ -96,7 +116,7 @@ export function collectDependents(
     frontier = next;
   }
 
-  return { flagged, depth, truncated };
+  return { flagged, depth, truncated, spared };
 }
 
 /**

@@ -45,6 +45,7 @@ import {
   retractClaimHandler,
 } from '../modules/cognition/application/handlers.js';
 import {
+  getBeliefsAsOf,
   getClaimProvenance,
   listClaimsForReview,
 } from '../modules/cognition/application/queries.js';
@@ -667,6 +668,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         superseded_by: output.result.supersededBy,
         flagged_dependents: output.result.flaggedDependents,
         truncated: output.result.truncated,
+        spared_grounded: output.result.sparedGrounded ?? [],
       };
     },
   );
@@ -711,6 +713,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         superseded_by: null,
         flagged_dependents: output.result.flaggedDependents,
         truncated: output.result.truncated,
+        spared_grounded: output.result.sparedGrounded ?? [],
       };
     },
   );
@@ -739,6 +742,43 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
       const ctx = readContext(request, spaceIdsFrom(query.space_ids));
       return listClaimsForReview(pool, ctx, {
         ...(query.mission_id !== undefined ? { missionId: query.mission_id } : {}),
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+      });
+    },
+  );
+
+  app.get(
+    '/v1/claims/as-of',
+    {
+      schema: {
+        operationId: 'getBeliefsAsOf',
+        description:
+          'What was believed, on two clocks: `known_at` replays acceptance, correction and ' +
+          "retraction as they had happened by then; `valid_at` checks each claim's own " +
+          'validity window. Both default to now.',
+        querystring: Type.Object({
+          space_ids: Type.String(),
+          mission_id: Type.Optional(Type.String({ format: 'uuid' })),
+          known_at: Type.Optional(Type.String({ format: 'date-time' })),
+          valid_at: Type.Optional(Type.String({ format: 'date-time' })),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+        }),
+        response: { 400: ProblemDetails },
+      },
+    },
+    async (request) => {
+      const query = request.query as {
+        space_ids: string;
+        mission_id?: string;
+        known_at?: string;
+        valid_at?: string;
+        limit?: number;
+      };
+      const ctx = readContext(request, spaceIdsFrom(query.space_ids));
+      return getBeliefsAsOf(pool, ctx, {
+        ...(query.mission_id !== undefined ? { missionId: query.mission_id } : {}),
+        ...(query.known_at !== undefined ? { knownAt: query.known_at } : {}),
+        ...(query.valid_at !== undefined ? { validAt: query.valid_at } : {}),
         ...(query.limit !== undefined ? { limit: query.limit } : {}),
       });
     },

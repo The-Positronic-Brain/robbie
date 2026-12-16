@@ -27,21 +27,30 @@ async function insertSupport(
   // claim_support.created_by references users; an agent-attached support row records no
   // human author rather than pretending to have one.
   for (const item of support) {
-    await client.query(
-      `INSERT INTO claim_support (organization_id, space_id, claim_id, evidence_id, segment_id,
-                                  support_type, excerpt, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [
-        input.organizationId,
-        input.spaceId,
-        claimId,
-        item.evidenceId ?? null,
-        item.segmentId ?? null,
-        item.supportType ?? 'supports',
-        item.excerpt ?? null,
-        input.actorId,
-      ],
-    );
+    try {
+      await client.query(
+        `INSERT INTO claim_support (organization_id, space_id, claim_id, evidence_id, segment_id,
+                                    support_type, excerpt, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          input.organizationId,
+          input.spaceId,
+          claimId,
+          item.evidenceId ?? null,
+          item.segmentId ?? null,
+          item.supportType ?? 'supports',
+          item.excerpt ?? null,
+          input.actorId,
+        ],
+      );
+    } catch (error) {
+      // 0022's trigger rejects support that does not belong to the claim (mismatched segment,
+      // evidence in another space). That is the caller's mistake, not a server fault.
+      if ((error as { code?: string }).code === '23000') {
+        throw badRequest((error as Error).message.replace(/^claim_support: /, ''));
+      }
+      throw error;
+    }
   }
 }
 
@@ -274,11 +283,13 @@ interface FlaggedDependent {
  * silently empties the knowledge base, and would destroy claims that happen to also be true
  * for independent reasons. See ADR 0012.
  */
+const CASCADE_MAX_DEPTH = 1000;
+
 async function flagDependents(
   client: TenantClient,
   claimId: string,
   reason: string,
-): Promise<{ flagged: FlaggedDependent[]; truncated: boolean }> {
+): Promise<{ flagged: FlaggedDependent[]; truncated: boolean; spared: string[] }> {
   // Load the dependency edges for this space. RLS confines the result to what the caller can
   // read, so the cascade can never reach into another tenant's beliefs.
   const { rows: edges } = await client.query<{
@@ -299,8 +310,22 @@ async function flagDependents(
     }
   }
 
-  const cascade = collectDependents(claimId, graph);
-  if (cascade.flagged.length === 0) return { flagged: [], truncated: cascade.truncated };
+  // The traversal runs over an in-memory graph with a visited set, so depth costs nothing and
+  // cannot loop. The earlier default of 5 was a recursion guard that did not apply, and it had
+  // a visible cost: the retraction benchmark showed claims six or more steps downstream being
+  // presented as settled after their premise was withdrawn. The cap stays, as a backstop that
+  // still reports `truncated`, but far beyond any real derivation chain.
+  const { rows: groundedRows } = await client.query<{ claim_id: string }>(
+    `SELECT DISTINCT claim_id FROM claim_support
+     WHERE support_type = 'supports' AND deleted_at IS NULL AND evidence_id IS NOT NULL`,
+  );
+  const cascade = collectDependents(claimId, graph, {
+    maxDepth: CASCADE_MAX_DEPTH,
+    grounded: new Set(groundedRows.map((r) => r.claim_id)),
+  });
+  if (cascade.flagged.length === 0) {
+    return { flagged: [], truncated: cascade.truncated, spared: cascade.spared };
+  }
 
   const { rows: flagged } = await client.query<{ id: string; statement: string }>(
     `UPDATE claims
@@ -319,6 +344,7 @@ async function flagDependents(
       depth: cascade.depth.get(row.id) ?? 1,
     })),
     truncated: cascade.truncated,
+    spared: cascade.spared,
   };
 }
 
@@ -340,6 +366,7 @@ export async function retractClaimHandler(
     supersededBy: null;
     flaggedDependents: FlaggedDependent[];
     truncated: boolean;
+    sparedGrounded: string[];
   }>
 > {
   const { payload } = input;
@@ -362,7 +389,7 @@ export async function retractClaimHandler(
     [payload.claimId, input.actor.type === 'user' ? input.actor.id : null, payload.reason],
   );
 
-  const { flagged, truncated } = await flagDependents(
+  const { flagged, truncated, spared } = await flagDependents(
     client,
     payload.claimId,
     `A claim this one depends on was retracted: ${payload.reason}`,
@@ -379,6 +406,7 @@ export async function retractClaimHandler(
           reason: payload.reason,
           flagged_dependent_ids: flagged.map((f) => f.claim_id),
           truncated,
+          spared_grounded_ids: spared,
         },
       },
     ],
@@ -393,6 +421,7 @@ export async function retractClaimHandler(
       supersededBy: null,
       flaggedDependents: flagged,
       truncated,
+      sparedGrounded: spared,
     },
     ...(claim.mission_id ? { missionId: claim.mission_id } : {}),
   };
@@ -426,6 +455,7 @@ export async function correctClaimHandler(
     supersededBy: string;
     flaggedDependents: FlaggedDependent[];
     truncated: boolean;
+    sparedGrounded: string[];
   }>
 > {
   const { payload } = input;
@@ -499,7 +529,7 @@ export async function correctClaimHandler(
   // Dependents of the OLD claim need re-examination against the new statement. They are not
   // moved onto the replacement automatically: whether the new wording still supports them is
   // a judgement, not a rewrite.
-  const { flagged, truncated } = await flagDependents(
+  const { flagged, truncated, spared } = await flagDependents(
     client,
     payload.claimId,
     `A claim this one depends on was corrected: ${payload.reason}`,
@@ -517,6 +547,7 @@ export async function correctClaimHandler(
           reason: payload.reason,
           flagged_dependent_ids: flagged.map((f) => f.claim_id),
           truncated,
+          spared_grounded_ids: spared,
         },
       },
     ],
@@ -531,6 +562,7 @@ export async function correctClaimHandler(
       supersededBy: newClaim.id,
       flaggedDependents: flagged,
       truncated,
+      sparedGrounded: spared,
     },
     ...(original.mission_id ? { missionId: original.mission_id } : {}),
   };

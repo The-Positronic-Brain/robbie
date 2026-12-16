@@ -556,6 +556,7 @@ export interface RetractionResultView {
   superseded_by: string | null;
   flagged_dependents: { claim_id: string; statement: string; depth: number }[];
   truncated: boolean;
+  spared_grounded: string[];
 }
 
 export type {

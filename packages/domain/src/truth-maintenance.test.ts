@@ -145,3 +145,28 @@ describe('isCurrentlyBelieved', () => {
     expect(isCurrentlyBelieved({ ...base, validFrom: new Date('2026-01-01') }, asOf)).toBe(true);
   });
 });
+
+describe('collectDependents — grounded claims', () => {
+  it('neither flags nor walks through a claim with evidence of its own', () => {
+    const result = collectDependents('a', graph({ a: [], b: ['a'], c: ['b'], d: ['a'] }), {
+      grounded: new Set(['b']),
+    });
+    // b has its own evidence, so it survives and c, which leans only on b, is untouched.
+    expect(result.flagged).toEqual(['d']);
+  });
+
+  it('reports the claims it spared, so an exemption is never mistaken for a miss', () => {
+    const result = collectDependents('a', graph({ a: [], b: ['a'], c: ['b'] }), {
+      grounded: new Set(['b']),
+    });
+    expect(result.flagged).toEqual([]);
+    expect(result.spared).toEqual(['b']);
+  });
+
+  it('still flags a claim that reaches the retraction by another path', () => {
+    const result = collectDependents('a', graph({ a: [], b: ['a'], c: ['a', 'b'] }), {
+      grounded: new Set(['b']),
+    });
+    expect(result.flagged).toEqual(['c']);
+  });
+});
