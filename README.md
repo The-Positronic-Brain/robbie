@@ -344,6 +344,22 @@ adr/                    Architecture decisions and why the alternatives lost
 docs/                   Spec, generated OpenAPI, threat model
 ```
 
+### Repositories
+
+The Brain Server, the contracts and the tooling live here. The clients are moving to their own
+repositories in the same organisation, and talk to this one only through the published API
+contract (`docs/openapi.json`, attached to each release) and the npm packages
+`@robbie-brain/contracts` and `@robbie-brain/sdk`:
+
+| Repository                                                                 | What                                                                                         |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [`robbie-web`](https://github.com/The-Positronic-Brain/robbie-web)         | Web workspace, desktop app, shared UI (`apps/web`, `apps/desktop`, `packages/ui` move there) |
+| [`robbie-android`](https://github.com/The-Positronic-Brain/robbie-android) | Android app; already imported there                                                          |
+| [`robbie-ios`](https://github.com/The-Positronic-Brain/robbie-ios)         | iOS app and RobbieKit; already imported there                                                |
+
+Until the move completes, `apps/` here is authoritative for web and desktop, and the Android
+and iOS copies are being retired in favour of their own repositories.
+
 ## Documentation
 
 - [Technical plan v0.2](docs/plan-tecnico-v0.2.md) — the full specification (Spanish)

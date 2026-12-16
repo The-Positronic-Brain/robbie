@@ -1,0 +1,26 @@
+# Keeps dependencies patched (the project rule: stay current to avoid known vulnerabilities).
+# Each ecosystem opens at most a few grouped pull requests a week, so review stays possible.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: pip
+    directory: /services/ai-worker
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+  - package-ecosystem: cargo
+    directory: /apps/desktop/src-tauri
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+  - package-ecosystem: docker
+    directory: /infra/compose
+    schedule: { interval: weekly }
