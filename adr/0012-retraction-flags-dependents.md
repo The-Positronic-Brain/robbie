@@ -115,3 +115,41 @@ does not show the semantics are right. It also assumes the dependency edges and 
 rows are correct, which is the open problem in the literature when a model proposes them.
 Review burden is 117 contested claims across the suite — every one genuinely downstream of the
 withdrawn premise.
+
+## Addendum — 2026-12-16 (c): the guarantee is only as good as the edges
+
+`tests/integration/retraction-noise.test.ts` gives the memory a corrupted dependency graph — true
+edges dropped, false ones invented, as a model extracting them would — and scores it against the
+true graph (3 seeds × 40 scenarios per cell). Stale emission, the share of withdrawn claims still
+presented as settled:
+
+| edges dropped |  flat | closure | robbie |
+| ------------: | ----: | ------: | -----: |
+|            0% | 74.5% |    0.0% |   0.0% |
+|           10% | 74.5% |   18.0% |  18.3% |
+|           20% | 74.5% |   27.2% |  27.4% |
+|           30% | 74.5% |   36.5% |  36.9% |
+|           50% | 74.5% |   52.2% |  52.2% |
+
+Three things follow, and the first is the uncomfortable one.
+
+1. **The failure is silent.** A claim whose dependency was never recorded cannot be reached, so
+   nothing is flagged and nothing says it was missed. At 10% edge loss, roughly one withdrawn
+   claim in five is still presented as settled. Flagging-versus-retracting does not change this:
+   `robbie` and `closure` are equal here because both are blind to the same edges. What flagging
+   buys is on the other axis — it never destroyed independently supported knowledge, `closure`
+   did (7–20% false withdrawal in the same cells).
+2. **Invented edges are cheap by comparison.** They cost review (over-flag 4–16%) and, by
+   spreading doubt, partly mask dropped edges (at 10% dropped, adding 20% invented edges cuts
+   stale emission from 18% to 7%). That is an accident of the benchmark's random edges, not a
+   design property to rely on.
+3. **The guarantee is conditional on edge recall.** "A retraction marks everything that depended
+   on it" holds exactly when the dependency graph is complete. For human-recorded edges that is a
+   claim about discipline; for model-proposed edges it is a claim about recall, and this table is
+   what it costs when recall is below one.
+
+What this does not show: random edge loss is the simplest noise model. Extractors miss edges
+non-randomly (implicit, long-range, cross-document), which is likely worse. Mitigations worth
+testing next, each an experiment rather than a decision: flagging claims that cite the same
+evidence as the retracted one; flagging by semantic proximity to the retracted statement; and
+a periodic re-derivation pass that asks a model to propose missing edges for human acceptance.

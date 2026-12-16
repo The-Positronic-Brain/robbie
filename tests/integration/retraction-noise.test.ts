@@ -1,0 +1,105 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SEED } from '@robbie/db';
+import { buildScenarios } from '../../evals/retraction/scenarios.js';
+import { perturbEdges } from '../../evals/retraction/noise.js';
+import {
+  runScenario,
+  summarize,
+  type PolicySummary,
+  type ScenarioOutcome,
+} from '../../evals/retraction/harness.js';
+import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+
+/**
+ * Retraction benchmark, noisy edges. The clean suite shares a model of justification with the
+ * mechanism, so it can only show the implementation is faithful. Here the memory is given a
+ * corrupted dependency graph — edges dropped and invented, as a model extracting them would —
+ * and scored against the true one. The question is how fast "never presents a withdrawn premise
+ * as settled" degrades, and whether the failure is silent.
+ *
+ * `ROBBIE_BENCH_OUT=path` writes the rows as JSON.
+ */
+
+let db: TestDatabase;
+const SEEDS = [1, 2, 3];
+const DROP_RATES = [0, 0.1, 0.2, 0.3, 0.5];
+const SPURIOUS_RATES = [0, 0.2, 0.5];
+
+interface Cell {
+  drop: number;
+  spurious: number;
+  summary: PolicySummary[];
+}
+const cells: Cell[] = [];
+
+beforeAll(async () => {
+  db = await startTestDatabase();
+  const who = { ...SEED.alice, spaceId: SEED.alice.spaceId };
+  const scenarios = buildScenarios();
+  for (const drop of DROP_RATES) {
+    for (const spurious of SPURIOUS_RATES) {
+      const outcomes: ScenarioOutcome[] = [];
+      for (const seed of SEEDS) {
+        for (const scenario of scenarios) {
+          const recorded =
+            drop === 0 && spurious === 0
+              ? scenario
+              : perturbEdges(scenario, { drop, spurious }, seed * 1000 + scenario.name.length);
+          outcomes.push(...(await runScenario(db.appPool, who, scenario, recorded)));
+        }
+      }
+      cells.push({ drop, spurious, summary: summarize(outcomes) });
+    }
+  }
+  const pct = (x: number) => `${(x * 100).toFixed(1)}%`.padStart(6);
+  const lines = ['drop  spur | flat-stale  closure(stale/false-wd)  robbie(stale/over-flag)'];
+  for (const c of cells) {
+    const f = c.summary.find((s) => s.policy === 'flat')!;
+    const k = c.summary.find((s) => s.policy === 'closure')!;
+    const r = c.summary.find((s) => s.policy === 'robbie')!;
+    lines.push(
+      `${c.drop.toFixed(1)}   ${c.spurious.toFixed(1)}  | ${pct(f.staleEmissionRate)}     ` +
+        `${pct(k.staleEmissionRate)} / ${pct(k.falseWithdrawalRate)}        ` +
+        `${pct(r.staleEmissionRate)} / ${pct(r.overFlagRate)}`,
+    );
+  }
+  console.log('\n' + lines.join('\n'));
+  if (process.env.ROBBIE_BENCH_OUT) {
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(process.env.ROBBIE_BENCH_OUT, JSON.stringify(cells, null, 2));
+  }
+}, 1_200_000);
+
+afterAll(async () => {
+  await db?.stop();
+});
+
+const at = (drop: number, spurious: number, policy: string) =>
+  cells
+    .find((c) => c.drop === drop && c.spurious === spurious)!
+    .summary.find((s) => s.policy === policy)!;
+
+describe('retraction benchmark — noisy dependency edges', () => {
+  it('is exact when the edges are exact', () => {
+    expect(at(0, 0, 'robbie').staleEmissionRate).toBe(0);
+  });
+
+  it('degrades as edges go missing — the failure is silent', () => {
+    const rates = DROP_RATES.map((d) => at(d, 0, 'robbie').staleEmissionRate);
+    for (let i = 1; i < rates.length; i++) expect(rates[i]!).toBeGreaterThanOrEqual(rates[i - 1]!);
+    expect(rates.at(-1)!).toBeGreaterThan(0.1);
+  });
+
+  it('is never worse than a memory with no dependency tracking', () => {
+    for (const d of DROP_RATES) {
+      expect(at(d, 0, 'robbie').staleEmissionRate).toBeLessThanOrEqual(
+        at(d, 0, 'flat').staleEmissionRate,
+      );
+    }
+  });
+
+  it('pays for invented edges in review, not in stale beliefs', () => {
+    expect(at(0, 0.5, 'robbie').staleEmissionRate).toBe(0);
+    expect(at(0, 0.5, 'robbie').overFlagRate).toBeGreaterThan(at(0, 0, 'robbie').overFlagRate);
+  });
+});

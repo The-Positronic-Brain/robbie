@@ -57,10 +57,16 @@ export interface Principal {
   deviceId: string;
 }
 
+/**
+ * `scenario` is the truth. `recorded`, when given, is what the memory was *told* — the same
+ * claims with a corrupted dependency graph, as an LLM extractor would produce. The memory acts
+ * on `recorded`; it is scored against `scenario`.
+ */
 export async function runScenario(
   pool: Pool,
   who: Principal,
   scenario: Scenario,
+  recorded: Scenario = scenario,
 ): Promise<ScenarioOutcome[]> {
   const actor = { type: 'user' as const, id: who.userId, deviceId: who.deviceId };
   const ctx = { userId: who.userId, organizationId: who.organizationId };
@@ -92,7 +98,7 @@ export async function runScenario(
 
   const ids = new Map<string, string>(); // spec id -> database id
   const specIdOf = new Map<string, string>();
-  for (const spec of scenario.claims) {
+  for (const spec of recorded.claims) {
     let support: { evidenceId: string }[] = [];
     if (spec.ownEvidence) {
       const evidenceId = await withTenantTransaction(
@@ -146,7 +152,8 @@ export async function runScenario(
   }
 
   const truth = groundTruth(scenario);
-  const dependents = transitiveDependents(scenario, scenario.retract);
+  // What an auto-invalidating memory removes is decided from the graph it holds, not the true one.
+  const dependents = transitiveDependents(recorded, scenario.retract);
   const all = scenario.claims.map((c) => c.id);
 
   const view = (policy: Policy): Map<string, Presentation> => {

@@ -71,7 +71,7 @@ const claim = (id: string, dependsOn: string[] = [], ownEvidence = false): Claim
 });
 
 /** Seeded PRNG, so a "random" suite is the same suite on every machine. */
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed;
   return () => {
     a = (a + 0x6d2b79f5) | 0;
