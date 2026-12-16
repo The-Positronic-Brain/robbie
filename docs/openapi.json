@@ -1007,6 +1007,110 @@
         }
       }
     },
+    "/v1/claims/as-of": {
+      "get": {
+        "operationId": "getBeliefsAsOf",
+        "summary": "What was believed, on two clocks: `known_at` replays acceptance, correction and retraction as they had happened by then; `valid_at` checks each claim's own validity window. Both default to now.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          },
+          {
+            "name": "space_ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mission_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "known_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "valid_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "maximum": 500,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/claims/proposals": {
       "post": {
         "operationId": "proposeClaim",
@@ -1525,7 +1629,8 @@
                     "claim_id",
                     "superseded_by",
                     "flagged_dependents",
-                    "truncated"
+                    "truncated",
+                    "spared_grounded"
                   ],
                   "properties": {
                     "claim_id": {
@@ -1572,6 +1677,14 @@
                     },
                     "truncated": {
                       "type": "boolean"
+                    },
+                    "spared_grounded": {
+                      "type": "array",
+                      "items": {
+                        "format": "uuid",
+                        "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                        "type": "string"
+                      }
                     }
                   }
                 }
@@ -1831,7 +1944,8 @@
                     "claim_id",
                     "superseded_by",
                     "flagged_dependents",
-                    "truncated"
+                    "truncated",
+                    "spared_grounded"
                   ],
                   "properties": {
                     "claim_id": {
@@ -1878,6 +1992,14 @@
                     },
                     "truncated": {
                       "type": "boolean"
+                    },
+                    "spared_grounded": {
+                      "type": "array",
+                      "items": {
+                        "format": "uuid",
+                        "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                        "type": "string"
+                      }
                     }
                   }
                 }
@@ -8062,6 +8184,12 @@
                     },
                     "took_ms": {
                       "type": "integer"
+                    },
+                    "degraded": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   }
                 }
