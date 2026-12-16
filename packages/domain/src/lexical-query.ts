@@ -13,7 +13,7 @@
  * than it would in a BM25 engine.
  */
 
-const STOPWORDS = new Set(
+export const STOPWORDS: ReadonlySet<string> = new Set(
   // English
   (
     'a an and are as at be been but by can could did do does for from had has have he her his how i ' +

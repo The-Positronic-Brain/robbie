@@ -1,6 +1,11 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction, type TenantClient } from '@robbie/db';
-import { buildLexicalQuery, reciprocalRankFusion } from '@robbie/domain';
+import {
+  buildLexicalQuery,
+  reciprocalRankFusion,
+  rerankByCoverage,
+  STOPWORDS,
+} from '@robbie/domain';
 import type { SearchHit, SearchResponse } from '@robbie/contracts';
 import { scopeRequired } from '../../../platform/problem.js';
 
@@ -34,6 +39,11 @@ export interface HybridSearchParams {
   query: string;
   spaceIds: readonly string[];
   limit?: number;
+  /**
+   * Weight of query-term coverage when reordering the fused candidates. Absent means the
+   * default (`DEFAULT_RERANK_WEIGHT`); 0 turns reranking off and leaves RRF order alone.
+   */
+  rerankWeight?: number;
   asOf?: string;
   maxSensitivity?: string;
   strategy?: RetrievalStrategy;
@@ -53,6 +63,13 @@ export interface HybridSearchParams {
  * while leaving room for the others.
  */
 const PER_EVIDENCE_CAP = 3;
+
+/**
+ * Chosen on LoCoMo (gains flatten from 4 to 8) and then checked on LongMemEval-S, which was not
+ * used to choose it: hybrid turn MRR 0.675 -> 0.807, session recall@5 86 -> 96 (n=94). See
+ * docs/review-2026-12.md for the sweep.
+ */
+export const DEFAULT_RERANK_WEIGHT = 4;
 
 const SENSITIVITY_ORDER = ['public', 'internal', 'confidential', 'secret'] as const;
 
@@ -389,10 +406,30 @@ export async function hybridSearch(
       // Fuse at SEGMENT granularity, then collapse to evidence. Fusing at evidence level
       // first would throw away which passage matched, and the citation is the point (§12.1
       // step 12) — a result a person cannot trace back to a span is not evidence.
-      const fused = reciprocalRankFusion([
+      const rrf = reciprocalRankFusion([
         { name: 'lexical', items: lexical.map((h) => ({ id: h.segment_id, score: h.score })) },
         { name: 'vector', items: vector.map((h) => ({ id: h.segment_id, score: h.score })) },
       ]);
+
+      let fused = rrf;
+      const rerankWeight = params.rerankWeight ?? DEFAULT_RERANK_WEIGHT;
+      if (rerankWeight > 0 && rrf.length > 1) {
+        // Only the head of the list is worth reading text for.
+        const head = rrf.slice(0, 60);
+        const { rows } = await client.query<{ id: string; content: string }>(
+          `SELECT id, COALESCE(egress_text, content) AS content
+           FROM document_segments WHERE id = ANY($1::uuid[])`,
+          [head.map((h) => h.id)],
+        );
+        const text = new Map(rows.map((r) => [r.id, r.content]));
+        const order = rerankByCoverage(
+          params.query,
+          head.map((h) => ({ id: h.id, score: h.score, text: text.get(h.id) ?? '' })),
+          { weight: rerankWeight, stopwords: STOPWORDS },
+        );
+        const byId = new Map(head.map((h) => [h.id, h]));
+        fused = [...order.map((o) => byId.get(o.id)!), ...rrf.slice(60)];
+      }
 
       const byEvidence = new Map<string, SearchHit>();
       for (const item of fused) {
