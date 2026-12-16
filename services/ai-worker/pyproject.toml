@@ -32,7 +32,7 @@ transcription = ["faster-whisper>=1.1"]
 # `@validate_hf_hub_args` decorator, and 1.0 removed the translation. Without the bound the
 # worker installs cleanly, imports pyannote cleanly, and then fails to fetch the pipeline with
 # `hf_hub_download() got an unexpected keyword argument 'use_auth_token'`.
-diarization = ["pyannote.audio>=3.3,<4", "huggingface_hub<1"]
+diarization = ["pyannote.audio>=3.3,<5", "huggingface_hub<1"]
 
 [project.scripts]
 robbie-ai-worker = "robbie_ai_worker.main:run"
