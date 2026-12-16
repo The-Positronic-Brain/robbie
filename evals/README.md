@@ -1,10 +1,15 @@
 # evals
 
-**Not implemented — Fase 3 onward** (spec §12.4, §27 Fase 7).
+**Partially implemented.** `retrieval/` holds a regression harness: 7 short documents and 10
+hand-written cases built around morphology, typos, leakage and temporal validity (spec §12.4).
+It is a regression gate for the retrieval pipeline, **not** evidence of long-term-memory quality —
+its harness inserts vectors directly rather than ingesting through the API, and "citation
+precision" checks that a hit carries a citation, not that the span supports an answer.
 
-Retrieval and cognition benchmarks. §3.14 requires optimizations to be justified by real
-measurements, which means the baseline has to exist first — the lexical retrieval in this
-build is that baseline.
+What is missing before any performance claim is credible is listed in
+[`docs/review-2026-12.md`](../docs/review-2026-12.md) §3: an end-to-end chronological replay,
+a retraction/contradiction benchmark, LoCoMo / LongMemEval / MemoryAgentBench loaders, gold
+answer and evidence grading, cost accounting and multi-run statistics.
 
 Planned metrics (§12.4): Recall@k and nDCG, citation precision, stale-context rate,
 **cross-space leakage rate**, useful-context ratio, context items later used, context items
