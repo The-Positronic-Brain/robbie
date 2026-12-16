@@ -1,0 +1,12 @@
+# Python side of the project (services/ai-worker, the evaluation scripts):
+#   conda env create -f environment.yml && conda activate robbie
+# Node comes from .nvmrc and pnpm from package.json (`packageManager`), not from conda.
+name: robbie
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -e services/ai-worker[dev]
+      - pip-audit
