@@ -816,7 +816,8 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         operationId: 'compileContext',
         description:
           'Compile a mission into a context pack for a specific consumer and token budget ' +
-          '(spec §13). Pass `known_revision` to receive only what changed.',
+          '(spec §13). Pass `known_revision` to learn which sections changed; the full pack is ' +
+          'still returned.',
         body: ContextRequest,
         response: { 200: ContextPack, 400: ProblemDetails, 404: ProblemDetails },
       },

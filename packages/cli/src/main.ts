@@ -73,8 +73,8 @@ Environment: ROBBIE_API_URL, ROBBIE_TOKEN, ROBBIE_ORGANIZATION_ID
  * Write the `.brain/` projection (§14.3).
  *
  * `revision` is the file that matters: an agent reads it, passes it back as `known_revision`,
- * and receives only what changed. That is the difference between resuming a mission and
- * re-reading it.
+ * and learns which sections changed, so it knows what to re-read. That is the difference
+ * between resuming a mission and re-reading it blind.
  */
 async function writeProjection(
   dir: string,
@@ -174,6 +174,7 @@ async function main(): Promise<void> {
         is_delta: boolean;
         changed_sections?: string[];
         truncated_sections: string[];
+        over_budget?: boolean;
       };
 
       if (pack.is_delta) {
@@ -184,6 +185,9 @@ async function main(): Promise<void> {
       }
       if (pack.truncated_sections.length > 0) {
         console.error(`# truncated for budget: ${pack.truncated_sections.join(', ')}`);
+      }
+      if (pack.over_budget) {
+        console.error('# over budget: required sections alone exceed --max-tokens');
       }
       console.log(pack.rendered ?? JSON.stringify(pack.context, null, 2));
       break;

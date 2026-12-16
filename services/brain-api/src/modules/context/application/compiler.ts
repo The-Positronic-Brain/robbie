@@ -5,6 +5,7 @@ import {
   contextCacheKey,
   diffSections,
   estimateJsonTokens,
+  estimateTokens,
   manifestHash,
   planBudget,
   type BudgetSection,
@@ -480,16 +481,46 @@ export async function compileContext(
         tokens: estimateJsonTokens((loaded.ir as unknown as Record<string, unknown>)[name]),
         required: REQUIRED_SECTIONS.has(name),
       }));
-      const plan = planBudget(sections, maxTokens);
+      /**
+       * Budget against what is actually returned. Sections are sized as JSON, but a Markdown or
+       * mobile pack is rendered text of a different length, so a pack that fit as JSON could
+       * overflow once rendered. Plan, render, measure, and tighten the planning budget by the
+       * overshoot until it fits or nothing droppable is left (required sections never drop).
+       */
+      const render = (candidate: ContextIR, dropped: readonly string[]): string | null =>
+        format === 'markdown'
+          ? renderMarkdown(candidate, dropped)
+          : format === 'mobile'
+            ? renderMobile(candidate)
+            : null;
+      const build = (planBudgetTokens: number) => {
+        const plan = planBudget(sections, planBudgetTokens);
+        const trimmed = { ...loaded.ir } as unknown as Record<string, unknown>;
+        for (const dropped of plan.dropped) {
+          // Emptied rather than deleted: a consumer reading `contradictions: []` alongside
+          // `truncated_sections: ["contradictions"]` can tell "none" from "not shown".
+          trimmed[dropped] = Array.isArray(trimmed[dropped]) ? [] : null;
+        }
+        const candidate = trimmed as unknown as ContextIR;
+        const text = render(candidate, plan.dropped);
+        const measured = text === null ? estimateJsonTokens(candidate) : estimateTokens(text);
+        return { plan, ir: candidate, rendered: text, measured };
+      };
 
-      const included = new Set(plan.included);
-      const trimmed = { ...loaded.ir } as unknown as Record<string, unknown>;
-      for (const dropped of plan.dropped) {
-        // Emptied rather than deleted: a consumer reading `contradictions: []` alongside
-        // `truncated_sections: ["contradictions"]` can tell "none" from "not shown".
-        trimmed[dropped] = Array.isArray(trimmed[dropped]) ? [] : null;
+      let planningBudget = maxTokens;
+      let built = build(planningBudget);
+      for (let pass = 0; pass < 8 && built.measured > maxTokens; pass++) {
+        const tighter = planningBudget - (built.measured - maxTokens);
+        if (tighter <= 0) break;
+        const next = build(tighter);
+        // Stop when tightening drops nothing more: what remains is required content.
+        if (next.plan.dropped.length === built.plan.dropped.length) break;
+        planningBudget = tighter;
+        built = next;
       }
-      const ir = trimmed as unknown as ContextIR;
+      const { plan, ir, rendered } = built;
+      const included = new Set(plan.included);
+      const overBudget = built.measured > maxTokens;
 
       /**
        * Delta (§13.3). Recompiling the previous revision would be expensive and, worse,
@@ -520,7 +551,7 @@ export async function compileContext(
       }
 
       const digest = manifestHash(loaded.manifest);
-      const tokenEstimate = estimateJsonTokens(ir);
+      const tokenEstimate = built.measured;
 
       // Record the request and the compilation. §13.3: "registra exactamente qué recibió el
       // consumidor" — reconstructing this later from current state is impossible once a
@@ -551,13 +582,6 @@ export async function compileContext(
           ctx.servicePrincipalId ?? null,
         ],
       );
-
-      const rendered =
-        format === 'markdown'
-          ? renderMarkdown(ir, plan.dropped)
-          : format === 'mobile'
-            ? renderMobile(ir)
-            : null;
 
       const compileMs = Date.now() - started;
       const compilation = await client.query<{ id: string }>(
@@ -617,6 +641,7 @@ export async function compileContext(
         ...(rendered === null ? { context: ir } : { rendered }),
         token_estimate: tokenEstimate,
         truncated_sections: plan.dropped,
+        over_budget: overBudget,
         is_delta: isDelta,
         base_revision: baseRevision,
         ...(changedSections ? { changed_sections: changedSections } : {}),

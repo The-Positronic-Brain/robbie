@@ -72,7 +72,7 @@ export class McpServer {
                 'Second, you may propose claims but never accept them; a claim you propose is ' +
                 'recorded as PROPOSED and is not believed until a person accepts it. Start ' +
                 'with brain_context to load a mission, and pass the revision it returns as ' +
-                'known_revision next time to receive only what changed.',
+                'known_revision next time to be told which sections changed.',
             },
           };
 

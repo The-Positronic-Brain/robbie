@@ -452,3 +452,30 @@ describe('§3.6 — scope is explicit here too', () => {
     ).rejects.toMatchObject({ problem: { status: 404 } });
   });
 });
+
+describe('§13.3 — the budget is measured on what is returned', () => {
+  it('fits a rendered Markdown pack to the ceiling, not just its JSON form', async () => {
+    const ceiling = 1_000;
+    const pack = await compile({ format: 'markdown', budgets: { max_tokens: ceiling } });
+    expect(pack.over_budget).toBe(false);
+    expect(pack.token_estimate).toBeLessThanOrEqual(ceiling);
+  });
+
+  it('says so when required sections alone exceed the ceiling', async () => {
+    // Objective, definition of done and current state are never dropped. A mission whose
+    // objective is longer than the whole budget cannot honour it, and must not pretend to.
+    const big = await run(
+      'mission.create',
+      {
+        title: 'An unusually long brief',
+        objective: 'Ship the thing. '.repeat(600),
+        definitionOfDone: 'Done.',
+      },
+      createMissionHandler,
+    );
+    const bigMissionId = (big.result as { missionId: string }).missionId;
+    const pack = await compile({ mission_id: bigMissionId, budgets: { max_tokens: 500 } });
+    expect(pack.over_budget).toBe(true);
+    expect(pack.token_estimate).toBeGreaterThan(500);
+  });
+});

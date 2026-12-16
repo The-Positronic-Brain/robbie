@@ -2365,7 +2365,7 @@
     "/v1/context/compile": {
       "post": {
         "operationId": "compileContext",
-        "summary": "Compile a mission into a context pack for a specific consumer and token budget (spec §13). Pass `known_revision` to receive only what changed.",
+        "summary": "Compile a mission into a context pack for a specific consumer and token budget (spec §13). Pass `known_revision` to learn which sections changed; the full pack is still returned.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -2515,6 +2515,7 @@
                     "format",
                     "token_estimate",
                     "truncated_sections",
+                    "over_budget",
                     "is_delta",
                     "base_revision",
                     "compile_ms",
@@ -3096,6 +3097,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "over_budget": {
+                      "type": "boolean"
                     },
                     "is_delta": {
                       "type": "boolean"

@@ -178,7 +178,7 @@ export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string
   out.push('---', '');
   out.push(
     `_Compiled from ${ir.source_manifest.length} objects at revision ${ir.revision}. ` +
-      `Pass this revision back as \`known_revision\` to receive only what changed._`,
+      `Pass this revision back as \`known_revision\` to be told which sections changed._`,
   );
 
   return out.join('\n');

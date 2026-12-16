@@ -136,7 +136,7 @@ export async function runScenario(
     mission_id: missionId,
     space_ids: [who.spaceId],
     consumer: { type: 'codex', model: 'gpt-5' },
-    token_budget: 200_000,
+    budgets: { max_tokens: 200_000 },
   } as never);
   const verified = pack.context!.verified_claims;
   const presentedByRobbie = new Map<string, Presentation>();

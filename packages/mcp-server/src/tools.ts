@@ -59,7 +59,8 @@ export const TOOLS: ToolDefinition[] = [
     description:
       'Compile a mission into a context pack: objective, definition of done, what is ' +
       'believed, what is in doubt, open contradictions, decisions and open loops. Pass ' +
-      'known_revision to receive only what changed since you last looked.',
+      'known_revision to learn which sections changed since you last looked; the full pack ' +
+      'is still returned.',
     method: 'POST',
     path: '/v1/context/compile',
     inputSchema: {

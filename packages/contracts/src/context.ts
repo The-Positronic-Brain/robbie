@@ -191,12 +191,22 @@ export const ContextPack = Type.Object({
   context: Type.Optional(ContextIR),
   /** Present for `markdown` and `mobile` — the rendered projection (§13.4). */
   rendered: Type.Optional(Type.String()),
+  /** Measured on what is actually returned — the rendered text for `markdown` and `mobile`. */
   token_estimate: Type.Integer(),
   /** Sections dropped to fit the budget. Empty when everything fitted. */
   truncated_sections: Type.Array(Type.String()),
   /**
-   * True when the consumer supplied `known_revision` and only the changed sections are
-   * present. A delta with no changes is the cheap answer to "anything new?" (§13.3).
+   * True when the pack exceeds `max_tokens` even after every droppable section was dropped,
+   * because required sections (objective, definition of done, current state) are never dropped.
+   * The consumer asked for a ceiling and did not get one; this says so rather than leaving it
+   * to be noticed by comparing `token_estimate` to the request.
+   */
+  over_budget: Type.Boolean(),
+  /**
+   * True when the consumer supplied a `known_revision` and `changed_sections` was computed
+   * against it. **The full pack is still returned** — this is a change report, not a changed-only
+   * payload. A report with no changes is the cheap answer to "anything new?" (§13.3). A true
+   * changed-only payload is not built; the December review found the old wording promised it.
    */
   is_delta: Type.Boolean(),
   base_revision: Type.Union([Type.Integer(), Type.Null()]),
