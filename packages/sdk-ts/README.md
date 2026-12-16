@@ -1,9 +1,13 @@
-# @robbie-brain/sdk-ts
+# @robbie-brain/sdk
 
-**Not implemented — Fase 4** (spec §29, Epic J).
+TypeScript client for the [Robbie](https://github.com/The-Positronic-Brain/robbie) Brain Server.
+Typed with `@robbie-brain/contracts`; the web and desktop apps and the CLI use it.
 
-A typed client generated from `docs/openapi.json` plus the event types in
-`@robbie-brain/contracts`, so web, desktop, mobile and the CLI share one client.
+```ts
+import { RobbieClient } from '@robbie-brain/sdk';
+```
 
-Spec §22.3 extracts this to `the SDK package` once the contracts are stable and there are
-consumers outside this repository — not before.
+It is hand-written against the API in `docs/openapi.json` of the core repository, not generated
+from it, so a breaking server change is a major version here. Pre-1.0 the surface may still move.
+
+Licence: AGPL-3.0-or-later.

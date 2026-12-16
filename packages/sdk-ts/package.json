@@ -1,8 +1,21 @@
 {
   "name": "@robbie-brain/sdk",
   "version": "0.1.0",
-  "private": true,
+  "description": "TypeScript client for the Robbie Brain Server.",
   "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/The-Positronic-Brain/robbie.git",
+    "directory": "packages/sdk-ts"
+  },
+  "homepage": "https://github.com/The-Positronic-Brain/robbie#readme",
+  "bugs": "https://github.com/The-Positronic-Brain/robbie/issues",
+  "keywords": [
+    "robbie",
+    "second-brain",
+    "sdk",
+    "client"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -12,8 +25,19 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.tsbuildinfo",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
-    "build": "tsc --build"
+    "build": "tsc --build",
+    "prepack": "tsc --build"
   },
   "dependencies": {
     "@robbie-brain/contracts": "workspace:*"

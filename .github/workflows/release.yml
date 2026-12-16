@@ -1,0 +1,55 @@
+# Release: publish the client-facing packages to npm and attach the API contract.
+#
+# Triggered by a version tag (`v0.2.0`). The packages are `@robbie-brain/contracts` and
+# `@robbie-brain/sdk`; the apps in the sibling repositories pin them by version, and the native
+# apps pin `openapi.json` from the same release. Needs the repository secret `NPM_TOKEN`
+# (a granular token scoped to the @robbie-brain organisation, publish only).
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  id-token: write # npm provenance
+
+env:
+  NODE_VERSION: '24'
+  PNPM_VERSION: '11.15.0'
+
+jobs:
+  publish:
+    name: Publish packages and contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm openapi:check
+      - name: The tag must match the package versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for dir in packages/contracts packages/sdk-ts; do
+            version=$(node -p "require('./$dir/package.json').version")
+            test "$version" = "$tag" || { echo "$dir is $version, tag is $tag"; exit 1; }
+          done
+      - run: pnpm --filter @robbie-brain/contracts publish --no-git-checks
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: pnpm --filter @robbie-brain/sdk publish --no-git-checks
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Attach the API contract to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: docs/openapi.json
