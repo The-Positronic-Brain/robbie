@@ -24,6 +24,12 @@ export const SearchRequest = Type.Object({
    * others through the same code path production uses — a benchmark that bypasses the API
    * measures something nobody runs (§12.4).
    */
+  /**
+   * Also return evidence one hop away through the claim graph (§12.1 step 6): documents that
+   * support a claim the hits support, or one that depends on or is depended on by it. Off by
+   * default — it answers a different question than "what matches", and costs a second query.
+   */
+  expand: Type.Optional(Type.Boolean({ default: false })),
   strategy: Type.Optional(
     Type.Union([Type.Literal('lexical'), Type.Literal('vector'), Type.Literal('hybrid')], {
       default: 'hybrid',
@@ -58,8 +64,29 @@ export const SearchHit = Type.Object({
 });
 export type SearchHit = Static<typeof SearchHit>;
 
+export const RelatedEvidence = Type.Object({
+  evidence_id: Uuid,
+  space_id: Uuid,
+  title: Type.Union([Type.String(), Type.Null()]),
+  /** The hit this was reached from. */
+  from_evidence_id: Uuid,
+  /** The claim that connects them — a relation a person cannot inspect is not shown. */
+  via: Type.Object({
+    claim_id: Uuid,
+    statement: Type.String(),
+    relation: Type.Union([
+      Type.Literal('shares_claim'),
+      Type.Literal('dependency'),
+      Type.Literal('dependent'),
+    ]),
+  }),
+});
+export type RelatedEvidence = Static<typeof RelatedEvidence>;
+
 export const SearchResponse = Type.Object({
   hits: Type.Array(SearchHit),
+  /** Present when `expand` was requested: evidence one claim-hop from the hits. */
+  related: Type.Optional(Type.Array(RelatedEvidence)),
   /** Echoed so a benchmark run records which arms actually produced its numbers. */
   strategy: Type.Optional(Type.String()),
   /** Echoed so a caller can prove which scopes were actually searched. */

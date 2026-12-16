@@ -37,10 +37,20 @@ export interface HybridSearchParams {
   asOf?: string;
   maxSensitivity?: string;
   strategy?: RetrievalStrategy;
+  /** Also return evidence one hop away through shared or dependent claims. */
+  expand?: boolean;
   /** Query embedding, supplied by the caller. Absent means the vector arm is skipped. */
   queryVector?: readonly number[];
   modelId?: string;
 }
+
+/**
+ * Most segments one evidence may contribute to a single arm. Without it a long document that
+ * matches everywhere fills the whole arm window and the response collapses to one evidence —
+ * a hit list that is accurate and useless. Three keeps a document's best passages as citations
+ * while leaving room for the others.
+ */
+const PER_EVIDENCE_CAP = 3;
 
 const SENSITIVITY_ORDER = ['public', 'internal', 'confidential', 'secret'] as const;
 
@@ -79,16 +89,26 @@ async function lexicalArm(
   },
 ): Promise<SegmentHit[]> {
   const { rows } = await client.query<SegmentHit>(
-    `SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
-            s.start_offset, s.end_offset,
-            ts_headline('simple', s.content, websearch_to_tsquery('simple', $1),
-                        'MaxFragments=1, MaxWords=40, MinWords=15') AS snippet,
-            ts_rank_cd(s.search_vector, websearch_to_tsquery('simple', $1)) AS score
-     FROM document_segments s
-     JOIN evidence e ON e.id = s.evidence_id
-     WHERE ${SCOPE_PREDICATE}
-       AND s.search_vector @@ websearch_to_tsquery('simple', $1)
-     ORDER BY score DESC, s.id
+    `WITH ranked AS (
+       SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
+              s.start_offset, s.end_offset,
+              ts_headline('simple', s.content, websearch_to_tsquery('simple', $1),
+                          'MaxFragments=1, MaxWords=40, MinWords=15') AS snippet,
+              ts_rank_cd(s.search_vector, websearch_to_tsquery('simple', $1)) AS score,
+              row_number() OVER (
+                PARTITION BY s.evidence_id
+                ORDER BY ts_rank_cd(s.search_vector, websearch_to_tsquery('simple', $1)) DESC, s.id
+              ) AS within_evidence
+       FROM document_segments s
+       JOIN evidence e ON e.id = s.evidence_id
+       WHERE ${SCOPE_PREDICATE}
+         AND s.search_vector @@ websearch_to_tsquery('simple', $1)
+     )
+     SELECT segment_id, evidence_id, space_id, title, created_at, start_offset, end_offset,
+            snippet, score
+     FROM ranked
+     WHERE within_evidence <= $7
+     ORDER BY score DESC, segment_id
      LIMIT $6`,
     [
       params.query,
@@ -97,6 +117,7 @@ async function lexicalArm(
       params.sensitivities,
       params.asOf,
       params.limit,
+      PER_EVIDENCE_CAP,
     ],
   );
   return rows;
@@ -119,16 +140,25 @@ async function vectorArm(
     // `<=>` is cosine distance, so smaller is closer; the score is inverted to keep every arm
     // "higher is better" before fusion. RRF only reads the ordering, but a consistent sign
     // keeps the debug output from being quietly misleading.
-    `SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
-            s.start_offset, s.end_offset,
-            left(s.content, 240) AS snippet,
-            1 - (emb.embedding <=> $1::vector) AS score
-     FROM segment_embeddings emb
-     JOIN document_segments s ON s.id = emb.segment_id
-     JOIN evidence e ON e.id = s.evidence_id
-     WHERE ${SCOPE_PREDICATE}
-       AND emb.model_id = $6
-     ORDER BY emb.embedding <=> $1::vector, s.id
+    `WITH ranked AS (
+       SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
+              s.start_offset, s.end_offset,
+              left(s.content, 240) AS snippet,
+              1 - (emb.embedding <=> $1::vector) AS score,
+              row_number() OVER (
+                PARTITION BY s.evidence_id ORDER BY emb.embedding <=> $1::vector, s.id
+              ) AS within_evidence
+       FROM segment_embeddings emb
+       JOIN document_segments s ON s.id = emb.segment_id
+       JOIN evidence e ON e.id = s.evidence_id
+       WHERE ${SCOPE_PREDICATE}
+         AND emb.model_id = $6
+     )
+     SELECT segment_id, evidence_id, space_id, title, created_at, start_offset, end_offset,
+            snippet, score
+     FROM ranked
+     WHERE within_evidence <= $8
+     ORDER BY score DESC, segment_id
      LIMIT $7`,
     [
       literal,
@@ -138,6 +168,7 @@ async function vectorArm(
       params.asOf,
       params.modelId,
       params.limit,
+      PER_EVIDENCE_CAP,
     ],
   );
   return rows;
@@ -176,6 +207,100 @@ async function vectorDegradation(
     notes.push(`${row.pending} segment(s) in scope are not embedded yet and cannot match`);
   }
   return notes;
+}
+
+export interface RelatedEvidence {
+  evidence_id: string;
+  space_id: string;
+  title: string | null;
+  /** The evidence among the hits that led here. */
+  from_evidence_id: string;
+  via: {
+    claim_id: string;
+    statement: string;
+    relation: 'shares_claim' | 'dependency' | 'dependent';
+  };
+}
+
+/**
+ * One hop through the claim graph from the evidence a search found (§12.1 step 6).
+ *
+ * "Which other documents bear on what this one established?" — the multi-hop question lexical
+ * and vector similarity cannot ask, because the other document may share no words with the
+ * query. The hop runs through *accepted-and-live claims*, so retracted and superseded beliefs
+ * never bridge two documents, and every result names the claim that connects it. A relation a
+ * person cannot inspect is not a reason to show a document.
+ */
+async function expandThroughClaims(
+  client: TenantClient,
+  params: {
+    evidenceIds: readonly string[];
+    organizationId: string;
+    spaceIds: readonly string[];
+    sensitivities: readonly string[];
+    limit: number;
+  },
+): Promise<RelatedEvidence[]> {
+  if (params.evidenceIds.length === 0) return [];
+  const { rows } = await client.query<{
+    evidence_id: string;
+    space_id: string;
+    title: string | null;
+    from_evidence_id: string;
+    claim_id: string;
+    statement: string;
+    relation: RelatedEvidence['via']['relation'];
+  }>(
+    `WITH live AS (
+       SELECT id, statement FROM claims
+       WHERE organization_id = $2 AND space_id = ANY($3::uuid[])
+         AND deleted_at IS NULL AND retracted_at IS NULL AND superseded_by IS NULL
+         AND review_state = 'accepted' AND sensitivity = ANY($4::text[])
+     ),
+     seed AS (
+       SELECT DISTINCT cs.claim_id, cs.evidence_id AS from_evidence_id
+       FROM claim_support cs JOIN live ON live.id = cs.claim_id
+       WHERE cs.evidence_id = ANY($1::uuid[])
+         AND cs.support_type = 'supports' AND cs.deleted_at IS NULL
+     ),
+     linked AS (
+       SELECT claim_id AS via_claim, from_evidence_id, 'shares_claim' AS relation FROM seed
+       UNION ALL
+       SELECT d.depends_on_claim_id, s.from_evidence_id, 'dependency'
+       FROM seed s JOIN claim_dependencies d ON d.dependent_claim_id = s.claim_id
+       UNION ALL
+       SELECT d.dependent_claim_id, s.from_evidence_id, 'dependent'
+       FROM seed s JOIN claim_dependencies d ON d.depends_on_claim_id = s.claim_id
+     )
+     SELECT DISTINCT ON (e.id) e.id AS evidence_id, e.space_id, e.title, l.from_evidence_id,
+            l.via_claim AS claim_id, live.statement, l.relation
+     FROM linked l
+     JOIN live ON live.id = l.via_claim
+     JOIN claim_support cs2 ON cs2.claim_id = l.via_claim
+          AND cs2.support_type = 'supports' AND cs2.deleted_at IS NULL
+     JOIN evidence e ON e.id = cs2.evidence_id
+     WHERE e.id <> ALL($1::uuid[])
+       AND e.organization_id = $2 AND e.space_id = ANY($3::uuid[])
+       AND e.deleted_at IS NULL
+       AND e.review_state NOT IN ('retracted', 'rejected', 'superseded')
+       AND e.sensitivity = ANY($4::text[])
+     ORDER BY e.id, (l.relation = 'shares_claim') DESC, l.via_claim
+     LIMIT $5`,
+    [
+      params.evidenceIds,
+      params.organizationId,
+      params.spaceIds,
+      params.sensitivities,
+      params.limit,
+    ],
+  );
+  return rows.map((r) => ({
+    evidence_id: r.evidence_id,
+    space_id: r.space_id,
+    title: r.title,
+    from_evidence_id: r.from_evidence_id,
+    via: { claim_id: r.claim_id, statement: r.statement, relation: r.relation },
+  }));
 }
 
 export async function hybridSearch(
@@ -295,13 +420,25 @@ export async function hybridSearch(
         });
       }
 
+      const hits = [...byEvidence.values()];
+      const related = params.expand
+        ? await expandThroughClaims(client, {
+            evidenceIds: hits.map((h) => h.evidence_id),
+            organizationId: ctx.organizationId,
+            spaceIds: params.spaceIds,
+            sensitivities,
+            limit: 10,
+          })
+        : undefined;
+
       return {
-        hits: [...byEvidence.values()],
+        hits,
         searched_space_ids: [...params.spaceIds],
         total_candidates: bySegment.size,
         took_ms: Date.now() - started,
         strategy,
         ...(degraded.length > 0 ? { degraded } : {}),
+        ...(related ? { related } : {}),
       };
     },
   );

@@ -227,6 +227,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
           query: body.query,
           spaceIds: body.space_ids,
           strategy,
+          ...(body.expand ? { expand: true } : {}),
           ...(queryVector ? { queryVector, modelId: HASHING_EMBEDDING_MODEL_ID } : {}),
           ...(body.limit !== undefined ? { limit: body.limit } : {}),
           ...(body.as_of !== undefined ? { asOf: body.as_of } : {}),
