@@ -242,4 +242,3 @@ def test_the_audio_does_not_outlive_the_job(
     assert seen_paths, "the handler never decoded anything"
     for path in seen_paths:
         assert not path.exists(), f"{path} survived the job"
-

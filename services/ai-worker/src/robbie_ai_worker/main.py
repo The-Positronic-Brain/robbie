@@ -54,7 +54,7 @@ HANDLERS: dict[str, JobHandler] = {}
 _provider = build_provider()
 
 
-def _optional(what: str, build: "Callable[[], object | None]") -> object | None:
+def _optional(what: str, build: Callable[[], object | None]) -> object | None:
     """Build a provider, or announce that this machine does not have one.
 
     A model that will not load must not take the process with it. It used to: these are

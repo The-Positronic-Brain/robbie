@@ -19,7 +19,7 @@ from robbie_ai_worker.protocol import JobLeaseRequest, WorkerRegistration
 def client_with(handler) -> BrainClient:
     """A BrainClient whose transport is a function, so expiry can be scripted."""
     client = BrainClient("http://brain-api:8080", "worker", "secret")
-    client._http = httpx.Client(  # noqa: SLF001 — the seam this test exists to drive
+    client._http = httpx.Client(
         base_url="http://brain-api:8080",
         transport=httpx.MockTransport(handler),
     )
@@ -89,9 +89,14 @@ def test_a_healthy_token_is_not_refreshed() -> None:
 
     client = client_with(handler)
     client.authenticate()
-    assert client.register(
-        WorkerRegistration(name="ai-worker", capabilities=["embed"], sensitivity_ceiling="internal")
-    ) == "w-1"
+    assert (
+        client.register(
+            WorkerRegistration(
+                name="ai-worker", capabilities=["embed"], sensitivity_ceiling="internal"
+            )
+        )
+        == "w-1"
+    )
 
     # No extra round trip to the token endpoint on the happy path.
     assert tokens == 1

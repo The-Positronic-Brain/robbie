@@ -415,7 +415,7 @@ class PyannoteDiarizer(Diarizer):
         if resolved == "cuda":
             try:
                 self._pipeline.to(torch.device("cuda"))
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - any GPU failure falls back to CPU, loudly
                 # Same reasoning as FasterWhisperProvider: a GPU that will not take the model
                 # is a reason to be slower, not a reason to hand back a conversation with no
                 # speakers in it. Loud, because diarization on CPU is slow enough that nobody
@@ -522,14 +522,14 @@ def _resolve_device(device: str) -> str:
 
         if ctranslate2.get_cuda_device_count() > 0:
             return "cuda"
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - a failed probe means "ask torch next"
         pass
 
     try:
         import torch
 
         return "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:
+    except Exception:  # noqa: BLE001 - probing itself can raise on broken drivers
         # Neither library is here, or probing itself raised — `torch.cuda.is_available()` does
         # that on some broken driver installs. Either way this is a CPU machine, and saying so
         # is better than refusing to start.

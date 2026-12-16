@@ -50,6 +50,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Workspace packages resolve from dist/, which a fresh checkout does not have.
+      - run: pnpm exec tsc --build
       - run: pnpm test
 
   contract:
@@ -65,6 +67,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Workspace packages resolve from dist/, which a fresh checkout does not have.
+      - run: pnpm exec tsc --build
       # The document is generated from the same schemas Fastify validates with, so a diff
       # means the committed contract no longer describes the code (§20.3).
       - run: pnpm openapi:check
@@ -84,6 +88,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Workspace packages resolve from dist/, which a fresh checkout does not have.
+      - run: pnpm exec tsc --build
       # Testcontainers starts PostgreSQL itself, which also exercises migrations up and down
       # against a genuinely empty database (§23 steps 5–6).
       - run: pnpm test:integration
@@ -101,6 +107,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Workspace packages resolve from dist/, which a fresh checkout does not have.
+      - run: pnpm exec tsc --build
       # Deliberately its own job. This is the suite whose failure means nothing else in the
       # pipeline matters (§8.4), and it should be legible as a single red check.
       - run: pnpm test:rls
@@ -136,6 +144,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Workspace packages resolve from dist/, which a fresh checkout does not have.
+      - run: pnpm exec tsc --build
       - run: pnpm --filter @robbie-brain/web build
       # The Playwright suite skips itself without a live Brain Server, so the build is the
       # gate here. Wiring the full stack into CI is a follow-up: it needs a seeded database
@@ -169,6 +179,8 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
             libsoup-3.0-dev patchelf
       - run: pnpm install --frozen-lockfile
+      # Workspace packages resolve from dist/, which a fresh checkout does not have.
+      - run: pnpm exec tsc --build
 
       # The bridge is the security boundary: path containment, per-folder grants, and the
       # refusal to aim a credentialed client at another host. It is checked before anything
