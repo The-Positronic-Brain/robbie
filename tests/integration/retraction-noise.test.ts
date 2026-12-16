@@ -17,7 +17,8 @@ import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
  * and scored against the true one. The question is how fast "never presents a withdrawn premise
  * as settled" degrades, and whether the failure is silent.
  *
- * `ROBBIE_BENCH_OUT=path` writes the rows as JSON.
+ * Opt-in (`pnpm bench:retraction-noise`): about six minutes. `ROBBIE_BENCH_OUT=path` writes the
+ * rows as JSON.
  */
 
 let db: TestDatabase;
@@ -32,7 +33,10 @@ interface Cell {
 }
 const cells: Cell[] = [];
 
+const enabled = process.env.ROBBIE_BENCH_NOISE === '1';
+
 beforeAll(async () => {
+  if (!enabled) return;
   db = await startTestDatabase();
   const who = { ...SEED.alice, spaceId: SEED.alice.spaceId };
   const scenarios = buildScenarios();
@@ -79,7 +83,8 @@ const at = (drop: number, spurious: number, policy: string) =>
     .find((c) => c.drop === drop && c.spurious === spurious)!
     .summary.find((s) => s.policy === policy)!;
 
-describe('retraction benchmark — noisy dependency edges', () => {
+// Six minutes of containers; opt in with `pnpm bench:retraction-noise`.
+describe.skipIf(!enabled)('retraction benchmark — noisy dependency edges', () => {
   it('is exact when the edges are exact', () => {
     expect(at(0, 0, 'robbie').staleEmissionRate).toBe(0);
   });
