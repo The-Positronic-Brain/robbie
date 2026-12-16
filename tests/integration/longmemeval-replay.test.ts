@@ -117,7 +117,7 @@ describe('LongMemEval loader', () => {
 
 describe.skipIf(!enabled)('LongMemEval-S through the production pipeline', () => {
   it('finds the gold session far above chance', () => {
-    const hybrid = rows.find((r) => r.group === 'all' && r.strategy === 'hybrid')!;
+    const hybrid = rows.find((r) => r.group === 'all' && r.strategy.startsWith('hybrid'))!;
     // Chance for top-10 over ~48 sessions is ~21%.
     expect(hybrid.sessionR10).toBeGreaterThan(0.4);
   });
