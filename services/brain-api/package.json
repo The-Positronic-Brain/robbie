@@ -11,16 +11,16 @@
     "dev": "tsx watch src/main.ts"
   },
   "dependencies": {
-    "@fastify/websocket": "^11.0.2",
+    "@fastify/websocket": "^11.3.8",
     "@robbie/contracts": "workspace:*",
     "@robbie/db": "workspace:*",
     "@robbie/domain": "workspace:*",
-    "@sinclair/typebox": "^0.34.14",
-    "fastify": "^5.2.1",
-    "jose": "^5.9.6",
-    "pg": "^8.13.1"
+    "@sinclair/typebox": "^0.34.52",
+    "fastify": "^5.12.9",
+    "jose": "^5.10.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@types/pg": "^8.11.10"
+    "@types/pg": "^8.23.1"
   }
 }

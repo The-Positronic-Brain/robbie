@@ -2,7 +2,7 @@
   "name": "robbie",
   "version": "0.1.0",
   "private": true,
-  "description": "Robbie \u2014 the self-hostable reference implementation of The Positronic Brain",
+  "description": "Robbie — the self-hostable reference implementation of The Positronic Brain",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "engines": {
@@ -40,20 +40,20 @@
     "brain": "tsx --env-file-if-exists=.env packages/cli/src/main.ts"
   },
   "devDependencies": {
-    "@eslint/js": "^9.20.0",
+    "@eslint/js": "^9.39.5",
     "@robbie/contracts": "workspace:*",
     "@robbie/db": "workspace:*",
     "@robbie/domain": "workspace:*",
     "@robbie/mcp-server": "workspace:*",
-    "@types/node": "^24.0.0",
-    "@types/pg": "^8.11.10",
-    "eslint": "^9.20.0",
-    "pg": "^8.13.1",
-    "prettier": "^3.4.2",
-    "testcontainers": "^11.0.0",
-    "tsx": "^4.19.2",
-    "typescript": "^5.7.3",
-    "typescript-eslint": "^8.24.0",
-    "vitest": "^3.0.5"
+    "@types/node": "^24.19.5",
+    "@types/pg": "^8.23.1",
+    "eslint": "^9.39.5",
+    "pg": "^8.23.1",
+    "prettier": "^3.10.3",
+    "testcontainers": "^11.14.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^4.1.12"
   }
 }
