@@ -3,6 +3,7 @@ import { createPool, workerConfig } from '@robbie-brain/db';
 import { leaseJobs, runJob, type JobHandler } from './queue.js';
 import { captureIndexHandler } from './handlers/capture-index.js';
 import { audioTranscribeHandler } from './handlers/audio-transcribe.js';
+import { transcriptExtractHandler } from './handlers/transcript-extract.js';
 import { transcriptReembedHandler } from './handlers/transcript-reembed.js';
 
 /**
@@ -18,6 +19,7 @@ const HANDLERS: Record<string, JobHandler> = {
   'capture.index': captureIndexHandler,
   'audio.transcribe': audioTranscribeHandler,
   'transcript.reembed': transcriptReembedHandler,
+  'transcript.extract': transcriptExtractHandler,
 };
 
 const POLL_INTERVAL_MS = Number.parseInt(process.env.ROBBIE_WORKER_POLL_MS ?? '500', 10);

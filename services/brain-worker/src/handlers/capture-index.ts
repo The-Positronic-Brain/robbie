@@ -1,5 +1,6 @@
 import { segmentText } from '@robbie-brain/domain';
 import type { TenantClient } from '@robbie-brain/db';
+import { enqueueClaimExtraction, extractionEnabled } from '../extraction.js';
 import type { Job } from '../queue.js';
 
 /**
@@ -131,26 +132,8 @@ export async function captureIndexHandler(client: TenantClient, job: Job): Promi
 
   // Claim extraction (ADR 0022). Off unless configured: it needs a model somebody chose and
   // is running, and what it produces is proposals for review, not knowledge.
-  if (segments.length > 0 && process.env.ROBBIE_EXTRACTION_ENABLED === '1') {
-    await client.query(
-      `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
-                            required_capability, trace_id)
-       SELECT $1, $2, 'extract_claims',
-              jsonb_build_object(
-                'segments', (
-                  SELECT jsonb_agg(
-                           jsonb_build_object('segment_id', s.id,
-                                              'text', COALESCE(s.egress_text, s.content))
-                           ORDER BY s.ordinal)
-                  FROM document_segments s
-                  WHERE s.evidence_id = $3 AND s.deleted_at IS NULL
-                )
-              ),
-              e.sensitivity, 'extract_claims', $4
-       FROM evidence e
-       WHERE e.id = $3`,
-      [job.organizationId, job.spaceId, evidenceId, job.traceId],
-    );
+  if (segments.length > 0 && extractionEnabled()) {
+    await enqueueClaimExtraction(client, job, evidenceId);
   }
 
   // `available` is the terminal state of §11.1 for the text path. A capture that also needed

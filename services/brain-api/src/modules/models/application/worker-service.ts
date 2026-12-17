@@ -670,6 +670,16 @@ async function applyTranscribeResult(
            WHERE e.id = $3`,
           [job.organization_id, job.space_id, evidenceId],
         );
+
+        // And offer what the note says for review, as a typed note is (ADR 0022). Through the
+        // outbox rather than straight into `ai_jobs`: whether notes go to a model at all is
+        // the operator's switch, and it is read in brain-worker, the one place that decides it
+        // for typed and spoken notes alike.
+        await client.query(
+          `INSERT INTO outbox_jobs (organization_id, space_id, job_type, payload, trace_id)
+           VALUES ($1, $2, 'transcript.extract', $3, NULL)`,
+          [job.organization_id, job.space_id, JSON.stringify({ evidence_id: evidenceId })],
+        );
       }
 
       return 'applied';

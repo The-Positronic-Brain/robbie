@@ -1130,3 +1130,100 @@ describe('§27 Fase 5 — a voice note becomes evidence in a context pack', () =
     });
   });
 });
+
+describe('ADR 0022 — a voice note is offered for review like a typed one', () => {
+  const ctx = () => ({ userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] });
+
+  async function runTranscriptExtract(evidenceId: string): Promise<void> {
+    const queued = await withTenantTransaction(db.appPool, ctx(), async (client) => {
+      const { rows } = await client.query<{ id: string; payload: unknown }>(
+        `SELECT id, payload FROM outbox_jobs
+          WHERE job_type = 'transcript.extract' AND payload ->> 'evidence_id' = $1`,
+        [evidenceId],
+      );
+      return rows;
+    });
+    // One per applied transcript, enqueued whether or not extraction is on: the switch is
+    // brain-worker's, not the server's.
+    expect(queued).toHaveLength(1);
+
+    const { transcriptExtractHandler } =
+      await import('../../services/brain-worker/src/handlers/transcript-extract.js');
+    await withTenantTransaction(db.appPool, ctx(), async (client) => {
+      await transcriptExtractHandler(client, {
+        id: queued[0]!.id,
+        organizationId: ORG,
+        spaceId: SPACE,
+        jobType: 'transcript.extract',
+        payload: queued[0]!.payload,
+        attempts: 1,
+        maxAttempts: 3,
+        traceId: null,
+      });
+    });
+  }
+
+  const extractJobsFor = (evidenceId: string) =>
+    withTenantTransaction(db.appPool, ctx(), async (client) => {
+      const { rows } = await client.query<{
+        payload: { segments: { segment_id: string; text: string }[] };
+        sensitivity: string;
+      }>(
+        `SELECT j.payload, j.sensitivity FROM ai_jobs j
+          WHERE j.job_type = 'extract_claims'
+            AND EXISTS (SELECT 1 FROM document_segments s
+                         WHERE s.evidence_id = $1
+                           AND j.payload -> 'segments' @> jsonb_build_array(
+                                 jsonb_build_object('segment_id', s.id::text)))`,
+        [evidenceId],
+      );
+      return rows;
+    });
+
+  it('sends nothing to a model while extraction is off', async () => {
+    const previous = process.env.ROBBIE_EXTRACTION_ENABLED;
+    delete process.env.ROBBIE_EXTRACTION_ENABLED;
+    try {
+      const { evidenceId } = await transcribedNote();
+      await runTranscriptExtract(evidenceId);
+      expect(await extractJobsFor(evidenceId)).toHaveLength(0);
+    } finally {
+      if (previous !== undefined) process.env.ROBBIE_EXTRACTION_ENABLED = previous;
+    }
+  });
+
+  it('queues the transcript lines for extraction, redacted, at the note sensitivity', async () => {
+    const previous = process.env.ROBBIE_EXTRACTION_ENABLED;
+    process.env.ROBBIE_EXTRACTION_ENABLED = '1';
+    const key = ['AKIA', 'ABCDEFGHIJKLMNOP'].join('');
+    try {
+      const { evidenceId, lines } = await transcribedNote([
+        { start: 0, end: 2, text: 'the supplier pays the contractor before the twentieth' },
+        { start: 2, end: 4, text: `the deploy key is ${key}` },
+      ]);
+      await runTranscriptExtract(evidenceId);
+
+      const jobs = await extractJobsFor(evidenceId);
+      expect(jobs).toHaveLength(1);
+      const sent = jobs[0]!.payload.segments;
+      expect(sent.map((segment) => segment.segment_id)).toEqual(lines.map((line) => line.id));
+      expect(sent[0]!.text).toBe('the supplier pays the contractor before the twentieth');
+      // A secret spoken aloud is still a secret: the model sees the redacted line (ADR 0021).
+      expect(sent[1]!.text).not.toContain(key);
+      expect(sent[1]!.text).toContain('[REDACTED:aws_access_key]');
+      // And the job carries the note's sensitivity, raised by the secret, so §15.2 routing
+      // keeps it on a worker allowed to see it.
+      const sensitivity = await withTenantTransaction(db.appPool, ctx(), async (client) => {
+        const { rows } = await client.query<{ sensitivity: string }>(
+          'SELECT sensitivity FROM evidence WHERE id = $1',
+          [evidenceId],
+        );
+        return rows[0]!.sensitivity;
+      });
+      expect(jobs[0]!.sensitivity).toBe(sensitivity);
+    } finally {
+      if (previous === undefined) delete process.env.ROBBIE_EXTRACTION_ENABLED;
+      else process.env.ROBBIE_EXTRACTION_ENABLED = previous;
+    }
+  });
+});
