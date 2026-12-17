@@ -156,3 +156,57 @@ describe('POST /v1/claims/:id/retract — the response carries the whole cascade
     expect(replayed.json().spared_grounded).toEqual([]);
   });
 });
+
+describe('POST /v1/claims/:id/accept on a claim in doubt — "still holds"', () => {
+  const post = (path: string, payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: path,
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-robbie-organization': ORG,
+        'content-type': 'application/json',
+      },
+      payload: { client_command_id: crypto.randomUUID(), ...payload },
+    });
+
+  const doubtOf = async (id: string) =>
+    (
+      await db.migratorPool.query<{ review_state: string; needs_review_since: string | null }>(
+        'SELECT review_state, needs_review_since FROM claims WHERE id = $1',
+        [id],
+      )
+    ).rows[0]!;
+
+  it('clears the flag and keeps the claim accepted', async () => {
+    const premise = await claim('A premise that will be withdrawn.');
+    const dependent = await claim('Rests on it.', { dependsOn: [premise] });
+    expect((await post(`/v1/claims/${premise}/retract`, { reason: 'Wrong.' })).statusCode).toBe(
+      200,
+    );
+    expect((await doubtOf(dependent)).needs_review_since).not.toBeNull();
+
+    // The review screens send exactly this for "Still holds".
+    const reaffirmed = await post(`/v1/claims/${dependent}/accept`, { user_assertion: true });
+    expect(reaffirmed.statusCode).toBe(200);
+    expect(await doubtOf(dependent)).toEqual({
+      review_state: 'accepted',
+      needs_review_since: null,
+    });
+
+    // And it leaves the review queue.
+    const queue = await app.inject({
+      method: 'GET',
+      url: `/v1/claims/review-queue?space_ids=${SPACE}`,
+      headers: { authorization: `Bearer ${token}`, 'x-robbie-organization': ORG },
+    });
+    expect(queue.json().items.map((c: { id: string }) => c.id)).not.toContain(dependent);
+  });
+
+  it('still refuses to accept a claim that is accepted and not in doubt', async () => {
+    const settled = await claim('Settled.');
+    expect((await post(`/v1/claims/${settled}/accept`, { user_assertion: true })).statusCode).toBe(
+      400,
+    );
+  });
+});

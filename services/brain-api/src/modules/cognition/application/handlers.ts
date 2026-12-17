@@ -228,13 +228,42 @@ export async function acceptClaimHandler(
     review_state: string;
     source_type: string;
     mission_id: string | null;
+    needs_review_since: string | null;
   }>(
-    `SELECT review_state, source_type, mission_id FROM claims
+    `SELECT review_state, source_type, mission_id, needs_review_since FROM claims
      WHERE id = $1 AND deleted_at IS NULL`,
     [payload.claimId],
   );
   const claim = rows[0];
   if (!claim) throw notFound();
+  if (claim.review_state === 'accepted' && claim.needs_review_since !== null) {
+    // ADR 0012 — a premise beneath this claim moved and it was flagged, not retracted. A person
+    // accepting it again is the answer the flag asks for: "I re-read it and it still holds".
+    // The original acceptance stands (as-of queries keep reading it); only the doubt is cleared.
+    await client.query(
+      `UPDATE claims SET needs_review_reason = NULL, needs_review_since = NULL, updated_at = now()
+       WHERE id = $1`,
+      [payload.claimId],
+    );
+    return {
+      aggregateType: 'claim',
+      aggregateId: payload.claimId,
+      events: [
+        {
+          type: 'claim.reaffirmed',
+          payload: { claim_id: payload.claimId, note: payload.note ?? null },
+        },
+      ],
+      audit: {
+        action: 'claim.reaffirm',
+        resourceType: 'claim',
+        resourceId: payload.claimId,
+        detail: {},
+      },
+      result: { claimId: payload.claimId, reviewState: 'accepted' },
+      ...(claim.mission_id ? { missionId: claim.mission_id } : {}),
+    };
+  }
   if (claim.review_state === 'accepted') {
     throw badRequest('This claim is already accepted.');
   }

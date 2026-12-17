@@ -582,7 +582,9 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         description:
           'Accept a proposed claim. Only a person may accept (spec §3.4): a service principal ' +
           'gets 403 however much evidence its claim carries. The claim also needs supporting ' +
-          'evidence, or an explicit user assertion (spec §11.3).',
+          'evidence, or an explicit user assertion (spec §11.3). Accepting a claim that is ' +
+          'already accepted but flagged for review (a premise beneath it moved, ADR 0012) ' +
+          'clears the flag: the person has re-read it and it still holds.',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: AcceptClaimBody,
         response: {
