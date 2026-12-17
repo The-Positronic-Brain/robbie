@@ -16,7 +16,11 @@
 --     through;
 --   - anything that takes ai_jobs in a conflicting mode (0025's EXCLUSIVE lock, an UPDATE of the
 --     row) waits for the write in progress, and the write that follows it re-checks.
-CREATE FUNCTION hold_job_lease(
+-- An earlier draft of this migration took no attempt. Dropped if present, so a database that
+-- ran that draft (only development databases did; it was never released) ends up identical.
+DROP FUNCTION IF EXISTS hold_job_lease(uuid, uuid);
+
+CREATE OR REPLACE FUNCTION hold_job_lease(
   p_job_id               uuid,
   p_service_principal_id uuid,
   p_attempt              integer
