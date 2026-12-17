@@ -110,6 +110,9 @@ export async function importMarkdown(options: {
         space_id: options.spaceId,
         kind: 'text',
         media_type: 'text/markdown',
+        // Files the person kept, not necessarily wrote (ADR 0024): a search restricted to what
+        // they wrote themselves leaves these out.
+        source_type: 'import',
         text,
         // No title: the server takes it from front matter or the first heading. A note with
         // neither gets the file name, which is what a person would call it.

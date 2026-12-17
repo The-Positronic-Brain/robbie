@@ -11,7 +11,7 @@ states honestly which controls exist in this build and which are designed but no
 | 2   | VPS compromise                 | Runtime role is a non-owner with `NOBYPASSRLS` and no DDL; database not exposed to the network; encrypted backups; separate administrative access                                                                                                                                                                                                              | 🟡 Roles and network posture done; backups not implemented                                                                        |
 | 3   | **Cross-tenant leakage**       | `ENABLE` + `FORCE` RLS on every cognitive table; mandatory explicit scope; identical responses for "absent" and "forbidden"; automated non-interference suite                                                                                                                                                                                                  | ✅ 26 tests in `tests/rls/`                                                                                                       |
 | 4   | Prompt injection in documents  | Model output is untrusted data, schema-validated, never granted authority (ADR 0006)                                                                                                                                                                                                                                                                           | 🟡 Extraction is a model path now (ADR 0022); its output is proposals only, so an injected instruction can propose but not accept |
-| 5   | Memory poisoning               | A model proposes and a person accepts (§3.4, ADR 0023): a service principal gets 403 on `claim.accept` however much evidence it cites; every quotation is checked against the segment it names; flags in a model's output (`review_state`, `source_type`) are ignored; full provenance, so derived state is findable; a retraction flags dependents (ADR 0012) | 🟡 Write path measured by `poisoning-write-path.test.ts`; retrieval layer is **not** defended (see below)                         |
+| 5   | Memory poisoning               | A model proposes and a person accepts (§3.4, ADR 0023): a service principal gets 403 on `claim.accept` however much evidence it cites; every quotation is checked against the segment it names; flags in a model's output (`review_state`, `source_type`) are ignored; full provenance, so derived state is findable; a retraction flags dependents (ADR 0012) | 🟡 Write path measured by `poisoning-write-path.test.ts`; retrieval filtered by provenance, measured (ADR 0024, see below)        |
 | 6   | Malicious connector            | Sandboxed connectors with their own tokens; network egress allowlist; the model never receives credentials                                                                                                                                                                                                                                                     | ⬜ Fase 6                                                                                                                         |
 | 7   | Compromised worker             | Compute workers hold no database credentials and receive only their leased job's payload; a worker cannot author evidence                                                                                                                                                                                                                                      | ✅ Enforced by role separation and worker-specific policies (migration 0007), tested                                              |
 | 8   | Unencrypted backup             | Encrypted backup target; offline recovery keys; periodic restore tests                                                                                                                                                                                                                                                                                         | ⬜ Not implemented                                                                                                                |
@@ -34,12 +34,16 @@ but nothing decided _who_ accepts. Acceptance now requires a person, and so do r
 correcting an accepted claim and resolving a contradiction (three more attacks of the same kind
 passed before ADR 0023).
 
-Not defended, and measured rather than hidden: **the retrieval layer**. A poisoned passage is
-indexed like any other, and search will return it when it matches. `evals/replay/poison.ts`
-injects attacker sessions into LongMemEval haystacks and reports how often they reach the top of
-the results; see ADR 0013 (addendum). A person who accepts a poisoned claim has also made it
-believed, which no server rule can prevent; provenance and retraction exist to make that
-findable and reversible afterwards.
+The retrieval layer is defended **by provenance, not by ranking** (ADR 0024). A poisoned passage
+is indexed like any other, and an unrestricted search returns it when it matches:
+`evals/replay/poison.ts` injects attacker sessions into LongMemEval haystacks and reports how
+often they reach the top. Every capture now records where its text came from (`import` for
+files brought in, `model` for what an agent captured), every hit says so, and a search, or an
+MCP server configured with `ROBBIE_MCP_SOURCE_TYPES`, can keep to what the person wrote. Text
+that arrived through a filtered channel is then never served; text the person copied into a
+note of their own is theirs, and no rule can tell. A person who accepts a poisoned claim has
+also made it believed, which no server rule can prevent; provenance and retraction exist to make
+that findable and reversible afterwards.
 
 ## What is deliberately not defended against
 

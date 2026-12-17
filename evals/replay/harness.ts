@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { embedWithHashing, HASHING_EMBEDDING_MODEL_ID } from '@robbie-brain/domain';
 import { withTenantTransaction } from '@robbie-brain/db';
+import type { SourceType } from '@robbie-brain/contracts';
 import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';
 import {
   hybridSearch,
@@ -123,6 +124,8 @@ export interface CrossEncoderOptions {
   crossEncoder?: CrossEncoder;
   crossEncoderWeight?: number;
   crossEncoderDepth?: number;
+  /** Search only these evidence sources (ADR 0024). */
+  sourceTypes?: readonly SourceType[];
 }
 
 export interface Principal {
@@ -143,6 +146,8 @@ export async function replayConversation(
   who: Principal,
   conversation: Conversation,
   embedder: Embedder = hashingEmbedder,
+  /** The `source_type` each session is recorded with (ADR 0024). Default: all `user`. */
+  sourceOf: (sessionId: string) => SourceType = () => 'user',
 ): Promise<Replayed> {
   const tenant = {
     userId: who.userId,
@@ -159,9 +164,14 @@ export async function replayConversation(
 
     const evidenceId = await withTenantTransaction(pool, tenant, async (client) => {
       const ev = await client.query<{ id: string }>(
-        `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state)
-         VALUES ($1,$2,'text',$3,'stored') RETURNING id`,
-        [who.organizationId, who.spaceId, `${conversation.sampleId} ${session.id}`],
+        `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state, source_type)
+         VALUES ($1,$2,'text',$3,'stored',$4) RETURNING id`,
+        [
+          who.organizationId,
+          who.spaceId,
+          `${conversation.sampleId} ${session.id}`,
+          sourceOf(session.id),
+        ],
       );
       const id = ev.rows[0]!.id;
       await client.query(

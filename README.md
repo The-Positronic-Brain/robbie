@@ -36,31 +36,32 @@ authenticated user → explicit space scope → POST /v1/captures
   → and a user in another organization cannot see any of it
 ```
 
-| Area                                                       | State                                                                         | Proven by                                                                       |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                                       | `infra/migrations/0005_rls`                                                     |
-| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS**                                                | `pnpm test:rls` — 67 tests                                                      |
-| Journal: commands, events, idempotency, outbox, audit      | Working                                                                       | `tests/integration/journal.test.ts`                                             |
-| Evidence: text, audio, versions, segments                  | Working; resumable upload sessions (§17.2) for audio                          | `tests/integration/voice-notes.test.ts`                                         |
-| Markdown notes: one, or a whole folder                     | Front matter and fenced code understood; `brain import markdown <folder>`     | `tests/integration/markdown-capture.test.ts`                                    |
-| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer                       | ADR: §7.5 provider deferred                                                     |
-| Device credentials                                         | Keystore key pair, single-use pairing, signed challenges                      | `tests/integration/device-auth.test.ts` — 15                                    |
-| Attention: notifications and the interruption budget       | Server decides once and records why; inbox always complete                    | `tests/integration/attention.test.ts` — 13                                      |
-| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`                                  | `tests/integration/`                                                            |
-| Missions, claims, contradictions, truth maintenance        | Working; only a person accepts a claim (ADR 0023)                             | `tests/integration/cognition.test.ts`, `poisoning-write-path.test.ts`           |
-| Compute worker protocol                                    | Client and server endpoints                                                   | `tests/integration/worker-protocol.test.ts`                                     |
-| Embeddings and hybrid retrieval                            | Lexical + vector, fused by RRF (k=60), with citations; optional cross-encoder | `tests/integration/retrieval-benchmark.test.ts`, `cross-encoder-search.test.ts` |
-| Context compiler                                           | ContextIR, budgeting, manifest hash, deltas                                   | `packages/domain/src/context-budget`                                            |
-| MCP server and CLI                                         | 8 tools over stdio; `brain` CLI                                               | `packages/mcp-server/src/server.test.ts`                                        |
-| Web workspace                                              | Missions, review, search, audit, voice notes                                  | `robbie-web` — `apps/web/e2e`, 10 tests                                         |
-| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git                    | `robbie-web` — `cargo test` 33; e2e 20                                          |
-| Voice notes: record, upload, play, timed transcript        | Web, desktop and Android                                                      | `tests/integration/voice-notes.test.ts` — 31                                    |
-| Transcription and speaker diarization                      | Worker handler; off unless configured (§18)                                   | `services/ai-worker/tests/`                                                     |
-| Correcting a transcript, and citing a line as a claim      | Keeps what the model produced; citation reaches the pack                      | `tests/integration/voice-notes.test.ts`                                         |
-| Offline outbox: recordings **and** decisions               | `POST /v1/client-commands/batch`, ordered, not atomic                         | `tests/integration/client-commands.test.ts` — 12                                |
-| Android app                                                | Capture, correct, cite and review claims offline; plays back; pairs by key    | `robbie-android` — 71 unit tests                                                |
-| Watch apps and iOS parity                                  | **Not yet — the rest of Fase 5**                                              | ADR 0017                                                                        |
-| Actions and connectors                                     | Not yet — Fase 6                                                              | —                                                                               |
+| Area                                                       | State                                                                            | Proven by                                                                       |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                                          | `infra/migrations/0005_rls`                                                     |
+| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS**                                                   | `pnpm test:rls` — 67 tests                                                      |
+| Journal: commands, events, idempotency, outbox, audit      | Working                                                                          | `tests/integration/journal.test.ts`                                             |
+| Evidence: text, audio, versions, segments                  | Working; resumable upload sessions (§17.2) for audio                             | `tests/integration/voice-notes.test.ts`                                         |
+| Markdown notes: one, or a whole folder                     | Front matter and fenced code understood; `brain import markdown <folder>`        | `tests/integration/markdown-capture.test.ts`                                    |
+| Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer                          | ADR: §7.5 provider deferred                                                     |
+| Device credentials                                         | Keystore key pair, single-use pairing, signed challenges                         | `tests/integration/device-auth.test.ts` — 15                                    |
+| Attention: notifications and the interruption budget       | Server decides once and records why; inbox always complete                       | `tests/integration/attention.test.ts` — 13                                      |
+| Change stream                                              | `GET /v1/changes` cursor + `WS /v1/realtime`                                     | `tests/integration/`                                                            |
+| Missions, claims, contradictions, truth maintenance        | Working; only a person accepts a claim (ADR 0023)                                | `tests/integration/cognition.test.ts`, `poisoning-write-path.test.ts`           |
+| Provenance in search                                       | Every hit names its source; search can keep to the person's own words (ADR 0024) | `tests/integration/provenance-search.test.ts`                                   |
+| Compute worker protocol                                    | Client and server endpoints                                                      | `tests/integration/worker-protocol.test.ts`                                     |
+| Embeddings and hybrid retrieval                            | Lexical + vector, fused by RRF (k=60), with citations; optional cross-encoder    | `tests/integration/retrieval-benchmark.test.ts`, `cross-encoder-search.test.ts` |
+| Context compiler                                           | ContextIR, budgeting, manifest hash, deltas                                      | `packages/domain/src/context-budget`                                            |
+| MCP server and CLI                                         | 8 tools over stdio; `brain` CLI                                                  | `packages/mcp-server/src/server.test.ts`                                        |
+| Web workspace                                              | Missions, review, search, audit, voice notes                                     | `robbie-web` — `apps/web/e2e`, 10 tests                                         |
+| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git                       | `robbie-web` — `cargo test` 33; e2e 20                                          |
+| Voice notes: record, upload, play, timed transcript        | Web, desktop and Android                                                         | `tests/integration/voice-notes.test.ts` — 31                                    |
+| Transcription and speaker diarization                      | Worker handler; off unless configured (§18)                                      | `services/ai-worker/tests/`                                                     |
+| Correcting a transcript, and citing a line as a claim      | Keeps what the model produced; citation reaches the pack                         | `tests/integration/voice-notes.test.ts`                                         |
+| Offline outbox: recordings **and** decisions               | `POST /v1/client-commands/batch`, ordered, not atomic                            | `tests/integration/client-commands.test.ts` — 12                                |
+| Android app                                                | Capture, correct, cite and review claims offline; plays back; pairs by key       | `robbie-android` — 71 unit tests                                                |
+| Watch apps and iOS parity                                  | **Not yet — the rest of Fase 5**                                                 | ADR 0017                                                                        |
+| Actions and connectors                                     | Not yet — Fase 6                                                                 | —                                                                               |
 
 Fase 5's gate is _"a voice capture made offline syncs, becomes reviewable evidence, and appears
 in a context pack"_ (§27). All three clauses now hold, and each is covered by a test that walks
@@ -160,6 +161,10 @@ folders (`.git`, `.obsidian`) and `node_modules` are skipped, and links are not 
 note can be sent to `POST /v1/captures` with `"media_type": "text/markdown"`, and a capture whose
 `metadata.path` ends in `.md` (what the desktop app sends for a file in an authorised folder) is
 read as Markdown without saying so.
+
+Imported notes are recorded as `import`, not as something you typed
+([ADR 0024](adr/0024-provenance-reaches-retrieval.md)). Search finds them as usual and labels
+them; `brain search --sources user,device` keeps to what you wrote or said yourself.
 
 ### The cognitive loop
 
@@ -314,6 +319,12 @@ To wire it into an agent, add the MCP server to its config:
 It exposes eight tools. It deliberately exposes no `brain_execute`, and no way to accept or
 retract a claim — an agent proposes, a person accepts
 ([ADR 0014](adr/0014-context-compiler-and-mcp-adapter.md)).
+
+Text an agent captures through it is recorded as the agent's (`source_type: model`), and every
+search hit names its source. Add `"ROBBIE_MCP_SOURCE_TYPES": "user,device"` to the `env` above to
+let the agent search only what you wrote or said yourself: a passage planted in an imported file
+or by another agent is then never served to it
+([ADR 0024](adr/0024-provenance-reaches-retrieval.md)).
 
 ### The retrieval benchmark
 

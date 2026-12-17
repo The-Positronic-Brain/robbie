@@ -153,6 +153,64 @@ describe('calling a tool maps onto the Brain Server API', () => {
     expect(body.kind).toBe('text');
   });
 
+  it("labels what an agent captures as the agent's, whatever it asks for", async () => {
+    // ADR 0024. The credential is a device's; without the label the capture would read as
+    // something the person wrote on that device, and a search restricted to the person's
+    // own words would still serve it.
+    const capture = { calls: [] as { url: string; init: RequestInit }[] };
+    await server(okFetch(capture)).handle({
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/call',
+      params: {
+        name: 'brain_capture',
+        arguments: { space_id: 's1', text: 'hello', source_type: 'user' },
+      },
+    });
+    const body = JSON.parse(capture.calls[0]!.init.body as string);
+    expect(body.source_type).toBe('model');
+  });
+
+  describe('a server configured with allowed sources', () => {
+    const restricted = (fetchImpl: typeof fetch) =>
+      new McpServer({
+        baseUrl: 'http://brain.test',
+        token: 'device-credential',
+        organizationId: '01930000-0000-7000-8000-0000000000a0',
+        sourceTypes: ['user', 'device'],
+        fetchImpl,
+      });
+    const search = async (args: Record<string, unknown>) => {
+      const capture = { calls: [] as { url: string; init: RequestInit }[] };
+      const response = await restricted(okFetch(capture)).handle({
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'tools/call',
+        params: { name: 'brain_search', arguments: { query: 'q', space_ids: ['s1'], ...args } },
+      });
+      return { capture, response };
+    };
+
+    it('applies the restriction when the agent names none', async () => {
+      const { capture } = await search({});
+      expect(JSON.parse(capture.calls[0]!.init.body as string).source_types).toEqual([
+        'user',
+        'device',
+      ]);
+    });
+
+    it('lets the agent narrow it but never widen it', async () => {
+      const { capture } = await search({ source_types: ['device', 'import'] });
+      expect(JSON.parse(capture.calls[0]!.init.body as string).source_types).toEqual(['device']);
+    });
+
+    it('refuses, without calling the server, when nothing asked for is allowed', async () => {
+      const { capture, response } = await search({ source_types: ['import'] });
+      expect(capture.calls).toHaveLength(0);
+      expect((response!.result as { isError?: boolean }).isError).toBe(true);
+    });
+  });
+
   it('does not mint an idempotency key for reads', async () => {
     const capture = { calls: [] as { url: string; init: RequestInit }[] };
     await server(okFetch(capture)).handle({

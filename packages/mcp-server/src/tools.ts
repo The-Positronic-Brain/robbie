@@ -39,7 +39,8 @@ export const TOOLS: ToolDefinition[] = [
     risk: 'read',
     description:
       'Search evidence within explicitly named spaces. Returns hits with citations back to ' +
-      'the exact span that matched.',
+      'the exact span that matched, and the source_type of each: user and device are what ' +
+      'the person wrote or said; import, model and connector are text they did not write.',
     method: 'POST',
     path: '/v1/search',
     inputSchema: {
@@ -50,6 +51,17 @@ export const TOOLS: ToolDefinition[] = [
         space_ids: spaceIds,
         limit: { type: 'integer', minimum: 1, maximum: 50 },
         strategy: { type: 'string', enum: ['lexical', 'vector', 'hybrid'] },
+        source_types: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['user', 'device', 'import', 'model', 'connector', 'system'],
+          },
+          minItems: 1,
+          description:
+            'Only evidence from these sources. ["user","device"] keeps to what the person ' +
+            'wrote or said themselves.',
+        },
       },
     },
   },

@@ -21,6 +21,8 @@ export interface CreateCapturePayload {
   text?: string;
   title?: string;
   mediaType?: 'text/plain' | 'text/markdown';
+  /** Declared provenance (ADR 0024). Only labels further from the person are accepted. */
+  sourceType?: 'import' | 'model';
   sensitivity?: 'public' | 'internal' | 'confidential' | 'secret';
   occurredAt?: string;
   metadata?: Record<string, unknown>;
@@ -50,6 +52,15 @@ export async function createCaptureHandler(
   }
   const text = payload.text?.trim();
   if (!text) throw badRequest('A text capture requires a non-empty `text` field.');
+
+  // ADR 0024. The authenticated channel sets the default; a client may only declare a source
+  // further from the person. Anything else is refused rather than ignored: the command bus
+  // replays this payload, and a quietly dropped label would be a provenance the journal
+  // and the row disagree about.
+  if (payload.sourceType !== undefined && !['import', 'model'].includes(payload.sourceType)) {
+    throw badRequest("`source_type` may only be 'import' or 'model'.");
+  }
+  const sourceType = payload.sourceType ?? (input.actor.deviceId ? 'device' : 'user');
 
   const contentHash = hashContent(text);
 
@@ -112,7 +123,7 @@ export async function createCaptureHandler(
       input.spaceId,
       title,
       input.actor.id,
-      input.actor.deviceId ? 'device' : 'user',
+      sourceType,
       input.actor.deviceId ?? input.actor.id,
       payload.sensitivity ?? 'internal',
       contentHash,
@@ -144,6 +155,7 @@ export async function createCaptureHandler(
           title: payload.title ?? null,
           content_hash: contentHash,
           sensitivity: payload.sensitivity ?? 'internal',
+          source_type: sourceType,
         },
       },
     ],
@@ -154,7 +166,11 @@ export async function createCaptureHandler(
       resourceType: 'evidence',
       resourceId: evidence.id,
       // Non-sensitive detail only: the hash and size, never the captured text (§24).
-      detail: { content_hash: contentHash, bytes: Buffer.byteLength(text, 'utf8') },
+      detail: {
+        content_hash: contentHash,
+        bytes: Buffer.byteLength(text, 'utf8'),
+        source_type: sourceType,
+      },
     },
     result: {
       evidenceId: evidence.id,

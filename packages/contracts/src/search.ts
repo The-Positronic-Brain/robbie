@@ -1,5 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { Sensitivity, Timestamp, Uuid } from './primitives.js';
+import { Sensitivity, SourceType, Timestamp, Uuid } from './primitives.js';
 
 /**
  * Spec §3.6 — "Toda consulta requiere scopes explícitos. No existe 'buscar en todo' implícito."
@@ -30,6 +30,12 @@ export const SearchRequest = Type.Object({
    * default — it answers a different question than "what matches", and costs a second query.
    */
   expand: Type.Optional(Type.Boolean({ default: false })),
+  /**
+   * Only evidence from these sources (ADR 0024). Omitted: every source. `["user","device"]`
+   * keeps to what the person wrote or said themselves, which is the defence against a
+   * passage planted through an import or an agent: it cannot be served if it cannot be found.
+   */
+  source_types: Type.Optional(Type.Array(SourceType, { minItems: 1, uniqueItems: true })),
   strategy: Type.Optional(
     Type.Union([Type.Literal('lexical'), Type.Literal('vector'), Type.Literal('hybrid')], {
       default: 'hybrid',
@@ -61,6 +67,8 @@ export const SearchHit = Type.Object({
   matched_by: Type.Array(Type.Union([Type.Literal('lexical'), Type.Literal('vector')])),
   citations: Type.Array(Citation),
   created_at: Timestamp,
+  /** Where the evidence came from (ADR 0024), so a reader can weigh it before trusting it. */
+  source_type: SourceType,
 });
 export type SearchHit = Static<typeof SearchHit>;
 
@@ -68,6 +76,7 @@ export const RelatedEvidence = Type.Object({
   evidence_id: Uuid,
   space_id: Uuid,
   title: Type.Union([Type.String(), Type.Null()]),
+  source_type: SourceType,
   /** The hit this was reached from. */
   from_evidence_id: Uuid,
   /** The claim that connects them — a relation a person cannot inspect is not shown. */

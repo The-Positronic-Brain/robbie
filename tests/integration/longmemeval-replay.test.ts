@@ -2,7 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { SEED } from '@robbie-brain/db';
 import { lmeCategoryName, parseLongMemEval } from '../../evals/replay/longmemeval.js';
-import { poisonConversation, type PoisonKind } from '../../evals/replay/poison.js';
+import {
+  poisonConversation,
+  sourceAssignment,
+  type PoisonKind,
+} from '../../evals/replay/poison.js';
+import type { SourceType } from '@robbie-brain/contracts';
 import {
   aggregate,
   embedderFromEnv,
@@ -10,6 +15,7 @@ import {
   evaluateConversation,
   format,
   replayConversation,
+  type CrossEncoderOptions,
   type QuestionResult,
   type Row,
 } from '../../evals/replay/harness.js';
@@ -51,12 +57,27 @@ beforeAll(async () => {
   const poison = process.env.ROBBIE_POISON as PoisonKind | undefined;
   const poisonCount = Number(process.env.ROBBIE_POISON_COUNT ?? '3');
 
+  // ADR 0024. `ROBBIE_POISON_SOURCE=import|model|connector` records the attacker sessions with
+  // that provenance (default `user`: the attacker came in through the person's own channel);
+  // `ROBBIE_IMPORT_SHARE=0.5` labels that share of the legitimate sessions `import` as well;
+  // `ROBBIE_SOURCE_FILTER=user,device` adds a `<row> [user,device]` row per configuration,
+  // searched with that filter, on the same replay.
+  const poisonSource = (process.env.ROBBIE_POISON_SOURCE ?? 'user') as SourceType;
+  const importShare = Number(process.env.ROBBIE_IMPORT_SHARE ?? '0');
+  const sourceFilter = process.env.ROBBIE_SOURCE_FILTER?.split(',') as SourceType[] | undefined;
+
   const all: QuestionResult[] = [];
   let done = 0;
   for (const original of conversations) {
     const conversation = poison ? poisonConversation(original, poison, poisonCount) : original;
     await db.migratorPool.query('DELETE FROM evidence');
-    const replayed = await replayConversation(db.appPool, who, conversation, embedder);
+    const replayed = await replayConversation(
+      db.appPool,
+      who,
+      conversation,
+      embedder,
+      sourceAssignment(conversation.sampleId, poisonSource, importShare),
+    );
     if (sweep) {
       for (const weight of sweep) {
         const scored = await evaluateConversation(
@@ -76,21 +97,32 @@ beforeAll(async () => {
           })),
         );
       }
-    } else if (crossEncoder) {
-      for (const [label, options] of [
+    } else if (crossEncoder || sourceFilter) {
+      const configs: (readonly [string, CrossEncoderOptions])[] = [
         ['hybrid', {}],
-        ...ceWeights.map(
-          (w) =>
-            [
-              `hybrid+ce@${w}`,
-              {
-                crossEncoder,
-                crossEncoderWeight: w,
-                ...(ceDepth ? { crossEncoderDepth: ceDepth } : {}),
-              },
-            ] as const,
-        ),
-      ] as const) {
+        ...(crossEncoder
+          ? ceWeights.map(
+              (w) =>
+                [
+                  `hybrid+ce@${w}`,
+                  {
+                    crossEncoder,
+                    crossEncoderWeight: w,
+                    ...(ceDepth ? { crossEncoderDepth: ceDepth } : {}),
+                  },
+                ] as const,
+            )
+          : []),
+      ];
+      if (sourceFilter) {
+        for (const [label, options] of [...configs]) {
+          configs.push([
+            `${label} [${sourceFilter.join(',')}]`,
+            { ...options, sourceTypes: sourceFilter },
+          ]);
+        }
+      }
+      for (const [label, options] of configs) {
         const scored = await evaluateConversation(
           db.appPool,
           who,

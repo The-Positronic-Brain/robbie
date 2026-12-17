@@ -73,6 +73,7 @@ const USAGE = `brain — Robbie CLI (spec §14.3)
   brain capture text   --space <id> --text "..." [--title "..."]
   brain import markdown <folder> --space <id>      Load every .md note under a folder
   brain search         --space <id> --query "..." [--strategy hybrid|lexical|vector]
+                       [--sources user,device]   only evidence from these sources
   brain decision record --space <id> --mission <id> --title "..." --statement "..."
 
 Environment: ROBBIE_API_URL, ROBBIE_TOKEN, ROBBIE_ORGANIZATION_ID
@@ -253,9 +254,14 @@ async function main(): Promise<void> {
         query,
         space_ids: [space],
         strategy: flag(argv, 'strategy') ?? 'hybrid',
-      })) as { hits: { title: string | null; citations: { snippet: string }[] }[] };
+        ...(flag(argv, 'sources') ? { source_types: flag(argv, 'sources')!.split(',') } : {}),
+      })) as {
+        hits: { title: string | null; source_type: string; citations: { snippet: string }[] }[];
+      };
       for (const hit of result.hits) {
-        console.log(`— ${hit.title ?? '(untitled)'}`);
+        // What the person wrote needs no label; anything else says where it came from.
+        const origin = ['user', 'device'].includes(hit.source_type) ? '' : `  [${hit.source_type}]`;
+        console.log(`— ${hit.title ?? '(untitled)'}${origin}`);
         for (const citation of hit.citations.slice(0, 2)) {
           console.log(`    ${citation.snippet.replace(/\s+/g, ' ').slice(0, 100)}`);
         }

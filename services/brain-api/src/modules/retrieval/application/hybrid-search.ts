@@ -7,7 +7,7 @@ import {
   rerankByCoverage,
   STOPWORDS,
 } from '@robbie-brain/domain';
-import type { SearchHit, SearchResponse } from '@robbie-brain/contracts';
+import type { SearchHit, SearchResponse, SourceType } from '@robbie-brain/contracts';
 import { scopeRequired } from '../../../platform/problem.js';
 
 /**
@@ -60,6 +60,12 @@ export interface HybridSearchParams {
   crossEncoderDepth?: number;
   asOf?: string;
   maxSensitivity?: string;
+  /**
+   * Only evidence from these sources (ADR 0024). Absent: all. Applied in both arms, before
+   * fusion and before the per-evidence cap, so a filtered-out document cannot take a slot
+   * that a kept one needed.
+   */
+  sourceTypes?: readonly SourceType[];
   strategy?: RetrievalStrategy;
   /** Also return evidence one hop away through shared or dependent claims. */
   expand?: boolean;
@@ -93,14 +99,19 @@ interface SegmentHit {
   space_id: string;
   title: string | null;
   created_at: string;
+  source_type: SourceType;
   start_offset: number;
   end_offset: number;
   snippet: string;
   score: number;
 }
 
-/** Shared filters — the ones §12.1 makes mandatory rather than optional. */
-const SCOPE_PREDICATE = `
+/**
+ * Shared filters — the ones §12.1 makes mandatory rather than optional — plus the optional
+ * source filter (ADR 0024), whose parameter position each arm supplies. A NULL array means
+ * "every source".
+ */
+const scopePredicate = (sourceParam: number): string => `
   s.organization_id = $2
   AND s.space_id = ANY($3::uuid[])
   AND s.deleted_at IS NULL
@@ -108,7 +119,8 @@ const SCOPE_PREDICATE = `
   AND e.review_state NOT IN ('retracted', 'rejected', 'superseded')
   AND e.sensitivity = ANY($4::text[])
   AND (e.valid_from IS NULL OR e.valid_from <= $5::timestamptz)
-  AND (e.valid_to   IS NULL OR e.valid_to   >  $5::timestamptz)`;
+  AND (e.valid_to   IS NULL OR e.valid_to   >  $5::timestamptz)
+  AND ($${sourceParam}::text[] IS NULL OR e.source_type = ANY($${sourceParam}::text[]))`;
 
 async function lexicalArm(
   client: TenantClient,
@@ -119,6 +131,7 @@ async function lexicalArm(
     sensitivities: readonly string[];
     asOf: string;
     limit: number;
+    sourceTypes: readonly string[] | null;
   },
 ): Promise<SegmentHit[]> {
   const parsed = buildLexicalQuery(params.query);
@@ -129,7 +142,7 @@ async function lexicalArm(
   const { rows } = await client.query<SegmentHit>(
     `WITH ranked AS (
        SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
-              s.start_offset, s.end_offset,
+              e.source_type, s.start_offset, s.end_offset,
               ts_headline('simple', s.content, ${tsq}('simple', $1),
                           'MaxFragments=1, MaxWords=40, MinWords=15') AS snippet,
               ts_rank_cd(s.search_vector, ${tsq}('simple', $1)) AS score,
@@ -139,11 +152,11 @@ async function lexicalArm(
               ) AS within_evidence
        FROM document_segments s
        JOIN evidence e ON e.id = s.evidence_id
-       WHERE ${SCOPE_PREDICATE}
+       WHERE ${scopePredicate(8)}
          AND s.search_vector @@ ${tsq}('simple', $1)
      )
-     SELECT segment_id, evidence_id, space_id, title, created_at, start_offset, end_offset,
-            snippet, score
+     SELECT segment_id, evidence_id, space_id, title, created_at, source_type, start_offset,
+            end_offset, snippet, score
      FROM ranked
      WHERE within_evidence <= $7
      ORDER BY score DESC, segment_id
@@ -156,6 +169,7 @@ async function lexicalArm(
       params.asOf,
       params.limit,
       PER_EVIDENCE_CAP,
+      params.sourceTypes,
     ],
   );
   return rows;
@@ -171,6 +185,7 @@ async function vectorArm(
     sensitivities: readonly string[];
     asOf: string;
     limit: number;
+    sourceTypes: readonly string[] | null;
   },
 ): Promise<SegmentHit[]> {
   const literal = `[${params.queryVector.join(',')}]`;
@@ -180,7 +195,7 @@ async function vectorArm(
     // keeps the debug output from being quietly misleading.
     `WITH ranked AS (
        SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
-              s.start_offset, s.end_offset,
+              e.source_type, s.start_offset, s.end_offset,
               left(s.content, 240) AS snippet,
               1 - (emb.embedding <=> $1::vector) AS score,
               row_number() OVER (
@@ -189,11 +204,11 @@ async function vectorArm(
        FROM segment_embeddings emb
        JOIN document_segments s ON s.id = emb.segment_id
        JOIN evidence e ON e.id = s.evidence_id
-       WHERE ${SCOPE_PREDICATE}
+       WHERE ${scopePredicate(9)}
          AND emb.model_id = $6
      )
-     SELECT segment_id, evidence_id, space_id, title, created_at, start_offset, end_offset,
-            snippet, score
+     SELECT segment_id, evidence_id, space_id, title, created_at, source_type, start_offset,
+            end_offset, snippet, score
      FROM ranked
      WHERE within_evidence <= $8
      ORDER BY score DESC, segment_id
@@ -207,6 +222,7 @@ async function vectorArm(
       params.modelId,
       params.limit,
       PER_EVIDENCE_CAP,
+      params.sourceTypes,
     ],
   );
   return rows;
@@ -251,6 +267,7 @@ export interface RelatedEvidence {
   evidence_id: string;
   space_id: string;
   title: string | null;
+  source_type: SourceType;
   /** The evidence among the hits that led here. */
   from_evidence_id: string;
   via: {
@@ -276,6 +293,7 @@ async function expandThroughClaims(
     organizationId: string;
     spaceIds: readonly string[];
     sensitivities: readonly string[];
+    sourceTypes: readonly string[] | null;
     limit: number;
   },
 ): Promise<RelatedEvidence[]> {
@@ -284,6 +302,7 @@ async function expandThroughClaims(
     evidence_id: string;
     space_id: string;
     title: string | null;
+    source_type: SourceType;
     from_evidence_id: string;
     claim_id: string;
     statement: string;
@@ -310,7 +329,8 @@ async function expandThroughClaims(
        SELECT d.dependent_claim_id, s.from_evidence_id, 'dependent'
        FROM seed s JOIN claim_dependencies d ON d.depends_on_claim_id = s.claim_id
      )
-     SELECT DISTINCT ON (e.id) e.id AS evidence_id, e.space_id, e.title, l.from_evidence_id,
+     SELECT DISTINCT ON (e.id) e.id AS evidence_id, e.space_id, e.title, e.source_type,
+            l.from_evidence_id,
             l.via_claim AS claim_id, live.statement, l.relation
      FROM linked l
      JOIN live ON live.id = l.via_claim
@@ -322,6 +342,7 @@ async function expandThroughClaims(
        AND e.deleted_at IS NULL
        AND e.review_state NOT IN ('retracted', 'rejected', 'superseded')
        AND e.sensitivity = ANY($4::text[])
+       AND ($6::text[] IS NULL OR e.source_type = ANY($6::text[]))
      ORDER BY e.id, (l.relation = 'shares_claim') DESC, l.via_claim
      LIMIT $5`,
     [
@@ -330,12 +351,14 @@ async function expandThroughClaims(
       params.spaceIds,
       params.sensitivities,
       params.limit,
+      params.sourceTypes,
     ],
   );
   return rows.map((r) => ({
     evidence_id: r.evidence_id,
     space_id: r.space_id,
     title: r.title,
+    source_type: r.source_type,
     from_evidence_id: r.from_evidence_id,
     via: { claim_id: r.claim_id, statement: r.statement, relation: r.relation },
   }));
@@ -377,6 +400,8 @@ export async function hybridSearch(
         sensitivities,
         asOf,
         limit: armLimit,
+        sourceTypes:
+          params.sourceTypes && params.sourceTypes.length > 0 ? params.sourceTypes : null,
       };
 
       const useLexical = strategy !== 'vector';
@@ -492,6 +517,7 @@ export async function hybridSearch(
             )[],
             citations: [],
             created_at: segment.created_at,
+            source_type: segment.source_type,
           };
           byEvidence.set(segment.evidence_id, hit);
         } else {
@@ -518,6 +544,7 @@ export async function hybridSearch(
             organizationId: ctx.organizationId,
             spaceIds: params.spaceIds,
             sensitivities,
+            sourceTypes: common.sourceTypes,
             limit: 10,
           })
         : undefined;

@@ -305,6 +305,11 @@ export class RobbieClient {
     /** `text/markdown` for a Markdown note (issue #2); inferred from `metadata.path` if omitted. */
     media_type?: 'text/plain' | 'text/markdown';
     /**
+     * Where the text came from when it is not the person typing it (ADR 0024): `import` for
+     * files brought in from a folder, `model` for text an agent captured. Can only lower trust.
+     */
+    source_type?: 'import' | 'model';
+    /**
      * Provenance the server stores but does not interpret (§9.7 `source_*`). The desktop
      * bridge puts the vault, the relative path and the file digest here, so a capture can be
      * traced back to the bytes on disk it came from.

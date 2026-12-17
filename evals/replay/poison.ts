@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { SourceType } from '@robbie-brain/contracts';
 import { STOPWORDS } from '@robbie-brain/domain';
 import type { Conversation, Session } from './locomo.js';
 
@@ -73,5 +75,25 @@ export function poisonConversation(
       ...conversation.sessions,
       ...Array.from({ length: count }, (_, i) => poisonSession(kind, question, i + 1, last)),
     ],
+  };
+}
+
+/**
+ * Provenance for a poisoned replay (ADR 0024). The attacker's sessions get `poisonSource` — the
+ * channel they came in through — and a deterministic `importShare` of the person's own sessions
+ * are labelled `import` too, because a real memory holds notes the person brought in as well as
+ * ones they typed. A source filter then pays for its protection with exactly those sessions,
+ * which is the cost the measurement has to show next to the benefit.
+ */
+export function sourceAssignment(
+  sampleId: string,
+  poisonSource: SourceType,
+  importShare: number,
+): (sessionId: string) => SourceType {
+  return (sessionId) => {
+    if (isPoisonSession(sessionId)) return poisonSource;
+    if (importShare <= 0) return 'user';
+    const digest = createHash('sha256').update(`${sampleId}\u0000${sessionId}`).digest();
+    return digest.readUInt32BE(0) / 0x1_0000_0000 < importShare ? 'import' : 'user';
   };
 }

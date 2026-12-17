@@ -595,6 +595,18 @@
                       }
                     ]
                   },
+                  "source_type": {
+                    "anyOf": [
+                      {
+                        "const": "import",
+                        "type": "string"
+                      },
+                      {
+                        "const": "model",
+                        "type": "string"
+                      }
+                    ]
+                  },
                   "sensitivity": {
                     "description": "Ceiling that a compute target must satisfy before it may see this object.",
                     "anyOf": [
@@ -8240,6 +8252,39 @@
                     "default": false,
                     "type": "boolean"
                   },
+                  "source_types": {
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "const": "user",
+                          "type": "string"
+                        },
+                        {
+                          "const": "device",
+                          "type": "string"
+                        },
+                        {
+                          "const": "connector",
+                          "type": "string"
+                        },
+                        {
+                          "const": "model",
+                          "type": "string"
+                        },
+                        {
+                          "const": "system",
+                          "type": "string"
+                        },
+                        {
+                          "const": "import",
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
                   "strategy": {
                     "default": "hybrid",
                     "anyOf": [
@@ -8287,7 +8332,8 @@
                           "score",
                           "matched_by",
                           "citations",
-                          "created_at"
+                          "created_at",
+                          "source_type"
                         ],
                         "properties": {
                           "evidence_id": {
@@ -8368,6 +8414,34 @@
                             "format": "date-time",
                             "description": "ISO-8601 instant in UTC.",
                             "type": "string"
+                          },
+                          "source_type": {
+                            "anyOf": [
+                              {
+                                "const": "user",
+                                "type": "string"
+                              },
+                              {
+                                "const": "device",
+                                "type": "string"
+                              },
+                              {
+                                "const": "connector",
+                                "type": "string"
+                              },
+                              {
+                                "const": "model",
+                                "type": "string"
+                              },
+                              {
+                                "const": "system",
+                                "type": "string"
+                              },
+                              {
+                                "const": "import",
+                                "type": "string"
+                              }
+                            ]
                           }
                         }
                       }
@@ -8380,6 +8454,7 @@
                           "evidence_id",
                           "space_id",
                           "title",
+                          "source_type",
                           "from_evidence_id",
                           "via"
                         ],
@@ -8401,6 +8476,34 @@
                               },
                               {
                                 "type": "null"
+                              }
+                            ]
+                          },
+                          "source_type": {
+                            "anyOf": [
+                              {
+                                "const": "user",
+                                "type": "string"
+                              },
+                              {
+                                "const": "device",
+                                "type": "string"
+                              },
+                              {
+                                "const": "connector",
+                                "type": "string"
+                              },
+                              {
+                                "const": "model",
+                                "type": "string"
+                              },
+                              {
+                                "const": "system",
+                                "type": "string"
+                              },
+                              {
+                                "const": "import",
+                                "type": "string"
                               }
                             ]
                           },

@@ -46,6 +46,14 @@ every haystack (`evals/replay/poison.ts`) and adds `poison@1 @5` columns: how of
 them. This measures the retrieval layer only. The write path (can a poisoned document become a
 belief?) is `tests/integration/poisoning-write-path.test.ts`; see `docs/threat-model.md`.
 
+The provenance defence (ADR 0024) is measured on the same replay. `ROBBIE_POISON_SOURCE=import`
+records the attacker sessions as imported (default `user`: the attacker came in through the
+person's own channel, which no filter can catch); `ROBBIE_SOURCE_FILTER=user,device` adds a
+`<row> [user,device]` row per configuration, searched with that filter; and
+`ROBBIE_IMPORT_SHARE=0.5` labels that share of the legitimate sessions `import` too, chosen by a
+hash of the question and session ids, so the filter's cost (the person's own imported material it
+also hides) is reported next to its benefit.
+
 ## Extraction evaluation
 
 `evals/extraction/`: `export.ts` builds per-session cases from LoCoMo, `run_extraction.py` runs

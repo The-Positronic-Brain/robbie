@@ -176,6 +176,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
             ...(body.text !== undefined ? { text: body.text } : {}),
             ...(body.title !== undefined ? { title: body.title } : {}),
             ...(body.media_type !== undefined ? { mediaType: body.media_type } : {}),
+            ...(body.source_type !== undefined ? { sourceType: body.source_type } : {}),
             ...(body.sensitivity !== undefined ? { sensitivity: body.sensitivity } : {}),
             ...(body.occurred_at !== undefined ? { occurredAt: body.occurred_at } : {}),
             ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
@@ -268,6 +269,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
           ...(body.limit !== undefined ? { limit: body.limit } : {}),
           ...(body.as_of !== undefined ? { asOf: body.as_of } : {}),
           ...(body.max_sensitivity !== undefined ? { maxSensitivity: body.max_sensitivity } : {}),
+          ...(body.source_types !== undefined ? { sourceTypes: body.source_types } : {}),
         },
       );
     },

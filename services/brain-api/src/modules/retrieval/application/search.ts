@@ -60,6 +60,7 @@ export async function search(
         space_id: string;
         title: string | null;
         created_at: string;
+        source_type: SearchHit['source_type'];
         score: string;
         segment_id: string;
         start_offset: number;
@@ -89,7 +90,7 @@ export async function search(
              AND (e.valid_to   IS NULL OR e.valid_to   >  $5::timestamptz)
              AND s.search_vector @@ websearch_to_tsquery('simple', $1)
          )
-         SELECT m.*, e.title, e.created_at
+         SELECT m.*, e.title, e.created_at, e.source_type
          FROM matches m
          JOIN evidence e ON e.id = m.evidence_id
          ORDER BY m.score DESC, m.evidence_id, m.segment_id
@@ -118,6 +119,7 @@ export async function search(
             matched_by: ['lexical'],
             citations: [],
             created_at: row.created_at,
+            source_type: row.source_type,
           };
           byEvidence.set(row.evidence_id, hit);
         }

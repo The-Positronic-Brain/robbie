@@ -20,6 +20,14 @@ export const TextMediaType = Type.Union([
 ]);
 export type TextMediaType = Static<typeof TextMediaType>;
 
+/**
+ * The provenance a client may declare for its own capture. Only labels *further* from the
+ * person are accepted: declaring one can lower how a capture is trusted, never raise it, so an
+ * honest client loses nothing by being precise and a dishonest one gains nothing by lying.
+ */
+export const DeclaredSourceType = Type.Union([Type.Literal('import'), Type.Literal('model')]);
+export type DeclaredSourceType = Static<typeof DeclaredSourceType>;
+
 /** Spec §11.1 — every state has retry, error code and observability. */
 export const IngestState = Type.Union([
   Type.Literal('received'),
@@ -51,6 +59,12 @@ export const CreateCaptureBody = Type.Object({
    * otherwise plain text.
    */
   media_type: Type.Optional(TextMediaType),
+  /**
+   * Where this text came from, when it is not the person typing it (ADR 0024): `import` for
+   * files brought in from a folder, `model` for text an agent captured. Omitted: `user`, or
+   * `device` for a paired device. A declaration can only lower trust, never raise it.
+   */
+  source_type: Type.Optional(DeclaredSourceType),
   sensitivity: Type.Optional(Sensitivity),
   occurred_at: Type.Optional(Timestamp),
   metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),

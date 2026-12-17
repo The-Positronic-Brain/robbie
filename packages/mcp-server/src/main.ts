@@ -9,6 +9,10 @@ import { runStdio } from './server.js';
 const baseUrl = process.env.ROBBIE_API_URL ?? 'http://localhost:8080';
 const token = process.env.ROBBIE_MCP_TOKEN;
 const organizationId = process.env.ROBBIE_ORGANIZATION_ID;
+// ADR 0024: e.g. `user,device` to let the agent search only what the person wrote themselves.
+const sourceTypes = process.env.ROBBIE_MCP_SOURCE_TYPES?.split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 if (!token || !organizationId) {
   // stderr, not stdout: stdout is the JSON-RPC channel and anything else on it corrupts the
@@ -21,4 +25,9 @@ if (!token || !organizationId) {
   process.exit(1);
 }
 
-await runStdio({ baseUrl, token, organizationId });
+await runStdio({
+  baseUrl,
+  token,
+  organizationId,
+  ...(sourceTypes && sourceTypes.length > 0 ? { sourceTypes } : {}),
+});

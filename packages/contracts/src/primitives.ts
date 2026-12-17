@@ -58,7 +58,18 @@ export const ReviewState = Type.Union([
 ]);
 export type ReviewState = Static<typeof ReviewState>;
 
-/** Spec §9.7 — provenance: what kind of thing produced this row. */
+/**
+ * Spec §9.7 — provenance: what kind of thing produced this row. For evidence (ADR 0024):
+ *
+ *   user, device  written or spoken by the person, through a session or a paired device
+ *   import        files the person brought in (a notes folder, `brain import markdown`): kept by
+ *                 them, not necessarily written by them
+ *   model         captured by an agent (the MCP `brain_capture` tool)
+ *   connector     pulled from another system (Fase 6)
+ *   system        written by the Brain Server itself
+ *
+ * Every search hit carries it, and search can be restricted to some of them.
+ */
 export const SourceType = Type.Union([
   Type.Literal('user'),
   Type.Literal('device'),

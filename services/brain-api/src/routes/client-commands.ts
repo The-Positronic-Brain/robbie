@@ -7,6 +7,7 @@ import { hashPayload } from '@robbie-brain/domain';
 import {
   ClientCommandBatch,
   ClientCommandBatchResult,
+  DeclaredSourceType,
   ProblemDetails,
   ProblemType,
   Sensitivity,
@@ -126,6 +127,7 @@ const REGISTRY: Record<string, Registered> = {
       media_type: Type.Optional(
         Type.Union([Type.Literal('text/plain'), Type.Literal('text/markdown')]),
       ),
+      source_type: Type.Optional(DeclaredSourceType),
       sensitivity: Type.Optional(Sensitivity),
       occurred_at: Type.Optional(Timestamp),
       metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
@@ -137,6 +139,7 @@ const REGISTRY: Record<string, Registered> = {
       ...(p.media_type !== undefined
         ? { mediaType: p.media_type as 'text/plain' | 'text/markdown' }
         : {}),
+      ...(p.source_type !== undefined ? { sourceType: p.source_type as DeclaredSourceType } : {}),
       ...(p.sensitivity !== undefined
         ? { sensitivity: p.sensitivity as 'public' | 'internal' | 'confidential' | 'secret' }
         : {}),
