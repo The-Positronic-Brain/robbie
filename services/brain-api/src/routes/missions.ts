@@ -785,6 +785,10 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           known_at: Type.Optional(Type.String({ format: 'date-time' })),
           valid_at: Type.Optional(Type.String({ format: 'date-time' })),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+          // Which end of the list a `limit` keeps. `oldest` (the default) replays history in
+          // order; `newest` is what a person browsing their beliefs wants, so that past the
+          // limit it is the old claims that are cut, not the ones just accepted.
+          order: Type.Optional(Type.Union([Type.Literal('oldest'), Type.Literal('newest')])),
         }),
         response: { 400: ProblemDetails },
       },
@@ -796,9 +800,11 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         known_at?: string;
         valid_at?: string;
         limit?: number;
+        order?: 'oldest' | 'newest';
       };
       const ctx = readContext(request, spaceIdsFrom(query.space_ids));
       return getBeliefsAsOf(pool, ctx, {
+        ...(query.order !== undefined ? { order: query.order } : {}),
         ...(query.mission_id !== undefined ? { missionId: query.mission_id } : {}),
         ...(query.known_at !== undefined ? { knownAt: query.known_at } : {}),
         ...(query.valid_at !== undefined ? { validAt: query.valid_at } : {}),

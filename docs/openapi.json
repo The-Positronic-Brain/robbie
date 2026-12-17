@@ -1083,6 +1083,23 @@
               "maximum": 500,
               "type": "integer"
             }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "oldest",
+                  "type": "string"
+                },
+                {
+                  "const": "newest",
+                  "type": "string"
+                }
+              ]
+            }
           }
         ],
         "responses": {

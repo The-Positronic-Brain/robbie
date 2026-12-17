@@ -132,3 +132,22 @@ describe('beliefs as of a moment', () => {
     expect(await statements(tAccepted, tCorrected)).toEqual([]);
   });
 });
+
+describe('which end of the list a limit keeps', () => {
+  it('keeps the newest when asked, so recent claims are not the ones cut', async () => {
+    for (const statement of ['First of three.', 'Second of three.', 'Third of three.']) {
+      const proposed = await run('claim.propose', { statement }, proposeClaimHandler);
+      const id = (proposed.result as { claimId: string }).claimId;
+      await run('claim.accept', { claimId: id, userAssertion: true }, acceptClaimHandler);
+      await dbNow();
+    }
+
+    const oldest = await getBeliefsAsOf(db.appPool, ctx, { limit: 2 });
+    expect(oldest.items.map((i) => i.statement)).toEqual(['First of three.', 'Second of three.']);
+    expect(oldest.truncated).toBe(true);
+
+    const newest = await getBeliefsAsOf(db.appPool, ctx, { limit: 2, order: 'newest' });
+    expect(newest.items.map((i) => i.statement)).toEqual(['Third of three.', 'Second of three.']);
+    expect(newest.truncated).toBe(true);
+  });
+});

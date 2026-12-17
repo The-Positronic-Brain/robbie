@@ -158,7 +158,13 @@ export async function listClaimsForReview(
 export async function getBeliefsAsOf(
   pool: Pool,
   ctx: QueryContext,
-  options: { missionId?: string; knownAt?: string; validAt?: string; limit?: number } = {},
+  options: {
+    missionId?: string;
+    knownAt?: string;
+    validAt?: string;
+    limit?: number;
+    order?: 'oldest' | 'newest';
+  } = {},
 ): Promise<{
   known_at: string;
   valid_at: string;
@@ -202,7 +208,7 @@ export async function getBeliefsAsOf(
          AND (superseded_at IS NULL OR superseded_at > $4::timestamptz)
          AND (valid_from IS NULL OR valid_from <= $5::timestamptz)
          AND (valid_to IS NULL OR valid_to > $5::timestamptz)
-       ORDER BY accepted_at, id
+       ORDER BY ${options.order === 'newest' ? 'accepted_at DESC, id DESC' : 'accepted_at, id'}
        LIMIT $6`,
       [ctx.organizationId, ctx.spaceIds, options.missionId ?? null, knownAt, validAt, limit + 1],
     );
