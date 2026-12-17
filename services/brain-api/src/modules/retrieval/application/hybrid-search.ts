@@ -3,8 +3,10 @@ import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
 import {
   blendWithCrossEncoder,
   buildLexicalQuery,
+  HEADLINE_MARKERS_SQL,
   reciprocalRankFusion,
   rerankByCoverage,
+  safeSnippet,
   STOPWORDS,
 } from '@robbie-brain/domain';
 import type { SearchHit, SearchResponse, SourceType } from '@robbie-brain/contracts';
@@ -144,7 +146,8 @@ async function lexicalArm(
        SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
               e.source_type, s.start_offset, s.end_offset,
               ts_headline('simple', s.content, ${tsq}('simple', $1),
-                          'MaxFragments=1, MaxWords=40, MinWords=15') AS snippet,
+                          'MaxFragments=1, MaxWords=40, MinWords=15, ' || ${HEADLINE_MARKERS_SQL})
+                AS snippet,
               ts_rank_cd(s.search_vector, ${tsq}('simple', $1)) AS score,
               row_number() OVER (
                 PARTITION BY s.evidence_id
@@ -533,7 +536,8 @@ export async function hybridSearch(
           evidence_id: segment.evidence_id,
           start_offset: segment.start_offset,
           end_offset: segment.end_offset,
-          snippet: segment.snippet,
+          // Escaped here, once, for every arm: the text is the document's own (see safeSnippet).
+          snippet: safeSnippet(segment.snippet),
         });
       }
 

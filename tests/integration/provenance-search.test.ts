@@ -192,3 +192,26 @@ describe('search', () => {
     expect((await search({ source_types: ['email'] })).statusCode).toBe(400);
   });
 });
+
+describe('a planted passage cannot carry markup into a snippet', () => {
+  it('escapes the document text and keeps only the highlight', async () => {
+    // Found while labelling sources: ts_headline copies the document's own text, and the web
+    // client renders snippets as HTML, so this ran script in the reader's session.
+    const created = await capture('Osprey ledger <img src=x onerror=alert(1)> closes Friday.', {
+      source_type: 'model',
+    });
+    expect(created.statusCode).toBe(201);
+    await indexAll();
+    for (const strategy of ['lexical', 'hybrid']) {
+      const response = await search({ query: 'osprey ledger', strategy });
+      const snippets = (response.json().hits as { citations: { snippet: string }[] }[]).flatMap(
+        (h) => h.citations.map((c) => c.snippet),
+      );
+      const planted = snippets.find((s) => s.includes('closes Friday'));
+      expect(planted, strategy).toBeDefined();
+      expect(planted, strategy).not.toMatch(/<(?!\/?b>)/);
+      expect(planted, strategy).toContain('&lt;img');
+      expect(planted, strategy).toContain('<b>');
+    }
+  });
+});

@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
+import { HEADLINE_MARKERS_SQL, safeSnippet } from '@robbie-brain/domain';
 import type { SearchHit, SearchResponse } from '@robbie-brain/contracts';
 import { scopeRequired } from '../../../platform/problem.js';
 
@@ -75,7 +76,8 @@ export async function search(
                   s.end_offset,
                   ts_rank_cd(s.search_vector, websearch_to_tsquery('simple', $1)) AS score,
                   ts_headline('simple', s.content, websearch_to_tsquery('simple', $1),
-                              'MaxFragments=1, MaxWords=40, MinWords=15') AS snippet
+                              'MaxFragments=1, MaxWords=40, MinWords=15, ' || ${HEADLINE_MARKERS_SQL})
+                    AS snippet
            FROM document_segments s
            JOIN evidence e ON e.id = s.evidence_id
            WHERE s.organization_id = $2
@@ -128,7 +130,7 @@ export async function search(
           evidence_id: row.evidence_id,
           start_offset: row.start_offset,
           end_offset: row.end_offset,
-          snippet: row.snippet,
+          snippet: safeSnippet(row.snippet),
         });
       }
 
