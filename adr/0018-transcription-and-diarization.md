@@ -284,6 +284,17 @@ what the decoder reported, not a calibrated probability that the words are right
 be tempting to threshold on it as though it were. It is recorded as the _model's_ confidence
 precisely so that nothing downstream can mistake it for the server's judgement (§11.3).
 
+Addendum (2026-12-17), two things found by recording real notes on a phone:
+
+- `faster-whisper` 1.2.1 opens audio with an argument PyAV 19 removed, so an unpinned install
+  failed every transcription with a `TypeError`. The `transcription` extra holds PyAV below 19.
+- Proper nouns come back as the nearest common word (the project's own name, spoken, was
+  written "Robby"). `ROBBIE_TRANSCRIPTION_VOCABULARY` lists names and terms that reach the
+  decoder as Whisper hotwords: a hint, not a filter, capped at 40 terms and 400 characters
+  because it shares the prompt window with the preceding text. It is set per worker, which in
+  a self-hosted install is per person; a vocabulary stored per person on the server is not
+  built.
+
 ## What this does not include
 
 The transcribe handler is complete and the worker announces the capability. The server side of

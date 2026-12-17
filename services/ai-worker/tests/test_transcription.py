@@ -12,13 +12,18 @@ that what a model proposes can be traced to what it actually observed.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from robbie_ai_worker.transcription import (
+    MAX_VOCABULARY_TERMS,
+    FasterWhisperProvider,
     SpeakerTurn,
     TranscriptSegment,
     Word,
     assign_speakers,
+    parse_vocabulary,
     relabel_speakers,
     speaker_at,
 )
@@ -365,3 +370,45 @@ def test_the_checkpoint_allowlist_is_four_named_things_and_not_the_whole_guard(
 
     names = [getattr(entry, "__name__", str(entry)) for entry in allowlisted]
     assert names == ["object", "Specifications", "Problem", "Resolution"]
+
+
+def test_vocabulary_is_trimmed_and_deduplicated() -> None:
+    assert parse_vocabulary(" Robbie ,robbie,  Positronic   Brain ,, ") == [
+        "Robbie",
+        "Positronic Brain",
+    ]
+    assert parse_vocabulary(None) == []
+    assert parse_vocabulary("") == []
+
+
+def test_a_vocabulary_too_long_is_cut_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    terms = ",".join(f"term{i}" for i in range(100))
+    with caplog.at_level("WARNING"):
+        kept = parse_vocabulary(terms)
+    assert len(kept) == MAX_VOCABULARY_TERMS
+    assert "too long" in caplog.text
+
+
+def test_the_vocabulary_reaches_whisper_as_hotwords() -> None:
+    seen: dict[str, object] = {}
+
+    class FakeInfo:
+        language = "es"
+        language_probability = 0.99
+        duration = 1.0
+
+    class FakeModel:
+        def transcribe(self, audio: str, **kwargs: object) -> tuple[object, object]:
+            seen.update(kwargs)
+            return iter(()), FakeInfo()
+
+    provider = FasterWhisperProvider.__new__(FasterWhisperProvider)
+    provider._model = FakeModel()
+    provider.vocabulary = ["Robbie", "Positronic Brain"]
+    provider.model_id = "faster-whisper/test"
+    provider.transcribe(Path("note.wav"))
+    assert seen["hotwords"] == "Robbie, Positronic Brain"
+
+    provider.vocabulary = []
+    provider.transcribe(Path("note.wav"))
+    assert seen["hotwords"] is None

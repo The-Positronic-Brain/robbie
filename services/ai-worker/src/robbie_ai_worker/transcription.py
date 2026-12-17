@@ -254,7 +254,13 @@ class FasterWhisperProvider(TranscriptionProvider):
         *,
         device: str = "auto",
         compute_type: str | None = None,
+        vocabulary: list[str] | None = None,
     ) -> None:
+        # Names and terms the model would otherwise spell as the nearest common word: a
+        # project called "Robbie" comes back as "Robby", a colleague's surname as a noun.
+        # Passed to Whisper as hotwords, a hint for the decoder and not a filter: a word that
+        # is not said is not inserted.
+        self.vocabulary = vocabulary or []
         try:
             from faster_whisper import WhisperModel
         except ImportError as error:  # pragma: no cover - depends on optional install
@@ -315,6 +321,7 @@ class FasterWhisperProvider(TranscriptionProvider):
             vad_filter=True,
             # Needed to split a segment where the speaker changes; see assign_speakers.
             word_timestamps=True,
+            hotwords=", ".join(self.vocabulary) if self.vocabulary else None,
         )
 
         out: list[TranscriptSegment] = []
@@ -554,6 +561,42 @@ def _confidence_from_logprob(avg_logprob: float | None) -> float | None:
 # ---------------------------------------------------------------------------
 
 
+#: Whisper's prompt window is 224 tokens and hotwords share it with the previous text. A long
+#: list crowds out the context that helps more, so the list is capped rather than trusted.
+MAX_VOCABULARY_TERMS = 40
+MAX_VOCABULARY_CHARS = 400
+
+
+def parse_vocabulary(raw: str | None) -> list[str]:
+    """``ROBBIE_TRANSCRIPTION_VOCABULARY``: comma-separated names and terms, deduplicated.
+
+    Capped by count and length; what does not fit is dropped from the end with a warning, so
+    the operator learns that the list was too long instead of wondering why a name was missed.
+    """
+    if not raw:
+        return []
+    terms: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        term = " ".join(part.split())
+        if term and term.casefold() not in seen:
+            seen.add(term.casefold())
+            terms.append(term)
+    kept: list[str] = []
+    length = 0
+    for term in terms:
+        if len(kept) >= MAX_VOCABULARY_TERMS or length + len(term) > MAX_VOCABULARY_CHARS:
+            logger.warning(
+                "ROBBIE_TRANSCRIPTION_VOCABULARY is too long: kept %d of %d terms",
+                len(kept),
+                len(terms),
+            )
+            break
+        kept.append(term)
+        length += len(term) + 2
+    return kept
+
+
 def build_transcription_provider(name: str | None = None) -> TranscriptionProvider | None:
     """The configured provider, or ``None`` when transcription is switched off."""
     provider = (name or os.environ.get("ROBBIE_TRANSCRIPTION_PROVIDER", "none")).lower()
@@ -566,6 +609,7 @@ def build_transcription_provider(name: str | None = None) -> TranscriptionProvid
             os.environ.get("ROBBIE_TRANSCRIPTION_MODEL", "large-v3-turbo"),
             device=os.environ.get("ROBBIE_TRANSCRIPTION_DEVICE", "auto"),
             compute_type=os.environ.get("ROBBIE_TRANSCRIPTION_COMPUTE_TYPE") or None,
+            vocabulary=parse_vocabulary(os.environ.get("ROBBIE_TRANSCRIPTION_VOCABULARY")),
         )
     raise RuntimeError(f"Unknown transcription provider: {provider}")
 
