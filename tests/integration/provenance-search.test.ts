@@ -6,6 +6,10 @@ import { buildApp } from '../../services/brain-api/src/app.js';
 import { DevIssuerProvider } from '../../services/brain-api/src/modules/identity/infrastructure/dev-issuer.js';
 import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';
 import { leaseJobs, runJob } from '../../services/brain-worker/src/queue.js';
+import { executeCommand } from '../../services/brain-api/src/modules/journal/application/command-bus.js';
+import { createMissionHandler } from '../../services/brain-api/src/modules/missions/application/handlers.js';
+import { proposeClaimHandler } from '../../services/brain-api/src/modules/cognition/application/handlers.js';
+import { compileContext } from '../../services/brain-api/src/modules/context/application/compiler.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 
 /**
@@ -213,5 +217,59 @@ describe('a planted passage cannot carry markup into a snippet', () => {
       expect(planted, strategy).toContain('&lt;img');
       expect(planted, strategy).toContain('<b>');
     }
+  });
+});
+
+describe('a context pack', () => {
+  it('says where the evidence behind each claim came from', async () => {
+    // The poisoning chain ADR 0024 is about: an agent captures text, a claim cites it, and the
+    // next agent reads the claim. The citation now carries the provenance with it.
+    const run = <P, R>(
+      type: string,
+      payload: P,
+      handler: Parameters<typeof executeCommand<P, R>>[2],
+    ) =>
+      executeCommand<P, R>(
+        db.appPool,
+        {
+          clientCommandId: crypto.randomUUID(),
+          commandType: type,
+          organizationId: ORG,
+          spaceId: SPACE,
+          actor: { type: 'user', id: SEED.alice.userId, deviceId: SEED.alice.deviceId },
+          payload,
+        },
+        handler,
+      );
+    const mission = await run(
+      'mission.create',
+      { title: 'Kestrel survey', objective: 'Count kestrels', definitionOfDone: 'Counted' },
+      createMissionHandler,
+    );
+    const missionId = (mission.result as { missionId: string }).missionId;
+    await run(
+      'claim.propose',
+      {
+        statement: 'The kestrel migration window moved.',
+        missionId,
+        support: [{ evidenceId: ids.planted }, { evidenceId: ids.own }],
+      },
+      proposeClaimHandler,
+    );
+
+    const compile = (format: 'json' | 'markdown') =>
+      compileContext(db.appPool, { userId: SEED.alice.userId, organizationId: ORG }, {
+        mission_id: missionId,
+        space_ids: [SPACE],
+        consumer: { type: 'mcp' },
+        format,
+      } as never);
+    const pack = await compile('json');
+    const claim = pack.context!.uncertain_claims.find((c) => c.statement.includes('kestrel'))!;
+    const sources = Object.fromEntries(claim.citations.map((c) => [c.evidence_id, c.source_type]));
+    expect(sources).toEqual({ [ids.planted]: 'model', [ids.own]: 'device' });
+    const rendered = (await compile('markdown')).rendered!;
+    expect(rendered).toContain(`${ids.planted} (model)`);
+    expect(rendered).not.toContain(`${ids.own} (`);
   });
 });

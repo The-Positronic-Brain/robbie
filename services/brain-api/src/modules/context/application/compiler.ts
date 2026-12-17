@@ -16,6 +16,7 @@ import {
   type ContextIR,
   type ContextPack,
   type ContextRequest,
+  type SourceType,
 } from '@robbie-brain/contracts';
 import { badRequest, notFound, scopeRequired } from '../../../platform/problem.js';
 import { renderMarkdown, renderMobile } from '../domain/render.js';
@@ -182,16 +183,28 @@ async function loadMissionContext(
     claim_id: string;
     evidence_id: string | null;
     segment_id: string | null;
+    source_type: SourceType | null;
   }>(
-    `SELECT claim_id, evidence_id, segment_id FROM claim_support
-     WHERE claim_id = ANY($1::uuid[]) AND deleted_at IS NULL AND support_type = 'supports'`,
+    // The evidence's provenance rides along (ADR 0024). LEFT JOIN: a citation whose evidence
+    // this caller cannot read still names it, as before, just without a source.
+    `SELECT cs.claim_id, cs.evidence_id, cs.segment_id, e.source_type
+     FROM claim_support cs LEFT JOIN evidence e ON e.id = cs.evidence_id
+     WHERE cs.claim_id = ANY($1::uuid[]) AND cs.deleted_at IS NULL
+       AND cs.support_type = 'supports'`,
     [claimIds.length > 0 ? claimIds : [null]],
   );
-  const citationsByClaim = new Map<string, { evidence_id: string; segment_id: string | null }[]>();
+  const citationsByClaim = new Map<
+    string,
+    { evidence_id: string; segment_id: string | null; source_type?: SourceType }[]
+  >();
   for (const s of support.rows) {
     if (!s.evidence_id) continue;
     const list = citationsByClaim.get(s.claim_id) ?? [];
-    list.push({ evidence_id: s.evidence_id, segment_id: s.segment_id });
+    list.push({
+      evidence_id: s.evidence_id,
+      segment_id: s.segment_id,
+      ...(s.source_type ? { source_type: s.source_type } : {}),
+    });
     citationsByClaim.set(s.claim_id, list);
   }
 

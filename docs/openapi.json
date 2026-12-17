@@ -2881,6 +2881,34 @@
                                           "type": "null"
                                         }
                                       ]
+                                    },
+                                    "source_type": {
+                                      "anyOf": [
+                                        {
+                                          "const": "user",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "device",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "connector",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "model",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "system",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "import",
+                                          "type": "string"
+                                        }
+                                      ]
                                     }
                                   }
                                 }
@@ -2955,6 +2983,34 @@
                                         },
                                         {
                                           "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "source_type": {
+                                      "anyOf": [
+                                        {
+                                          "const": "user",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "device",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "connector",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "model",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "system",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "import",
+                                          "type": "string"
                                         }
                                       ]
                                     }

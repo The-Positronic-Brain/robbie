@@ -46,6 +46,11 @@ applied inside both arms, before fusion and before the per-document cap, so excl
 cannot take a slot a kept document needed. `["user","device"]` keeps to what the person wrote or
 said themselves.
 
+**A context pack carries it too.** Each claim's citations name their evidence's `source_type`,
+and the Markdown rendering marks any that is not the person's own (`<id> (model)`), for accepted
+claims and proposals alike. A proposal resting only on text an agent captured is the shape a
+poisoning chain leaves, and the next agent, or the person reviewing, sees it.
+
 **An operator can restrict what an agent searches.** `ROBBIE_MCP_SOURCE_TYPES=user,device` on the
 MCP server is a ceiling: the agent's own `source_types` can narrow it, never widen it, and a call
 asking only for excluded sources is refused without reaching the server. The default is every

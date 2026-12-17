@@ -77,14 +77,21 @@ export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string
   // heading, after the settled claims, saying what to do about it.
   const settled = ir.verified_claims.filter((c) => !c.needs_review_reason);
   const contested = ir.verified_claims.filter((c) => c.needs_review_reason);
+  // The person's own words need no label; anything else says where it came from (ADR 0024).
+  const evidence = (claim: ContextIR['verified_claims'][number]) => {
+    if (claim.citations.length === 0) return;
+    const cite = (c: (typeof claim.citations)[number]) =>
+      c.source_type && !['user', 'device'].includes(c.source_type)
+        ? `${c.evidence_id} (${c.source_type})`
+        : c.evidence_id;
+    out.push(`  _evidence: ${claim.citations.map(cite).join(', ')}_`);
+  };
   const renderClaim = (claim: ContextIR['verified_claims'][number]) => {
     const confidence =
       claim.confidence === null ? '' : ` _(confidence ${claim.confidence.toFixed(2)})_`;
     out.push(bullet(`${claim.statement}${confidence}`));
     if (claim.needs_review_reason) out.push(`  > ⚠ Needs review — ${claim.needs_review_reason}`);
-    if (claim.citations.length > 0) {
-      out.push(`  _evidence: ${claim.citations.map((c) => c.evidence_id).join(', ')}_`);
-    }
+    evidence(claim);
   };
 
   if (settled.length > 0) {
@@ -111,6 +118,9 @@ export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string
     out.push('_Proposals awaiting review. Do not treat these as settled._', '');
     for (const claim of ir.uncertain_claims) {
       out.push(bullet(claim.statement));
+      // A proposal's evidence is what a reviewer weighs first, and text an agent captured is
+      // the shape a poisoning chain leaves.
+      evidence(claim);
     }
     out.push('');
   }

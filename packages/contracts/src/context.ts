@@ -1,5 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { Sensitivity, Timestamp, Uuid } from './primitives.js';
+import { Sensitivity, SourceType, Timestamp, Uuid } from './primitives.js';
 
 /**
  * The Context Compiler's contract (spec §13).
@@ -93,7 +93,16 @@ export const ContextClaim = Type.Object({
    */
   needs_review_reason: Type.Union([Type.String(), Type.Null()]),
   citations: Type.Array(
-    Type.Object({ evidence_id: Uuid, segment_id: Type.Union([Uuid, Type.Null()]) }),
+    Type.Object({
+      evidence_id: Uuid,
+      segment_id: Type.Union([Uuid, Type.Null()]),
+      /**
+       * Where the cited evidence came from (ADR 0024). A claim resting only on text an agent
+       * captured is the shape a poisoning chain leaves, and the next agent should see it.
+       * Optional only because packs cached before it existed do not carry it.
+       */
+      source_type: Type.Optional(SourceType),
+    }),
   ),
 });
 export type ContextClaim = Static<typeof ContextClaim>;
