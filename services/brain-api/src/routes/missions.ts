@@ -822,18 +822,25 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         description:
           'What is believed now, as a graph: accepted claims, the evidence supporting them, ' +
           'their missions, and dependency and contradiction edges between them. Past `limit` ' +
-          'claims the newest are kept and `truncated` is true. Edges join only nodes returned.',
+          'claims the newest are kept and `truncated` is true. Edges join only nodes returned. ' +
+          'With `entities=true`, also the people, organisations, projects and places the ' +
+          'claims name (`entity` nodes, `mentions` edges); off by default, so a client that ' +
+          'predates them never receives a kind it does not know.',
         querystring: Type.Object({
           space_ids: Type.String(),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+          entities: Type.Optional(Type.Boolean()),
         }),
         response: { 400: ProblemDetails },
       },
     },
     async (request) => {
-      const query = request.query as { space_ids: string; limit?: number };
+      const query = request.query as { space_ids: string; limit?: number; entities?: boolean };
       const ctx = readContext(request, spaceIdsFrom(query.space_ids));
-      return getBeliefGraph(pool, ctx, query.limit !== undefined ? { limit: query.limit } : {});
+      return getBeliefGraph(pool, ctx, {
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+        entities: query.entities === true,
+      });
     },
   );
 

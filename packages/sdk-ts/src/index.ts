@@ -229,9 +229,14 @@ export class RobbieClient {
    * missions, and dependency and contradiction edges. Past `limit` the newest claims are kept
    * and `truncated` says so; an edge appears only when both its ends are in the graph.
    */
-  beliefGraph(spaceIds: readonly string[], limit?: number) {
+  /**
+   * What is believed now, as a graph. `entities: true` adds the people, organisations,
+   * projects and places the claims name (`entity` nodes joined by `mentions` edges).
+   */
+  beliefGraph(spaceIds: readonly string[], limit?: number, options: { entities?: boolean } = {}) {
     const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
     if (limit !== undefined) query.set('limit', String(limit));
+    if (options.entities) query.set('entities', 'true');
     return this.#request<BeliefGraphView>('GET', `/v1/graph?${query}`);
   }
 
@@ -572,17 +577,18 @@ export interface ClaimProvenanceView {
 export interface BeliefGraphView {
   nodes: {
     id: string;
-    kind: 'claim' | 'evidence' | 'mission';
+    /** `entity` only when asked for with `entities: true`. */
+    kind: 'claim' | 'evidence' | 'mission' | 'entity';
     label: string;
     space_id: string;
-    /** Claim type, evidence source type, or mission state. */
+    /** Claim type, evidence source type, mission state, or entity kind. */
     detail: string | null;
     at: string | null;
   }[];
   edges: {
     source: string;
     target: string;
-    kind: 'supports' | 'refutes' | 'depends_on' | 'contradicts' | 'in_mission';
+    kind: 'supports' | 'refutes' | 'depends_on' | 'contradicts' | 'in_mission' | 'mentions';
     detail: string | null;
   }[];
   truncated: boolean;

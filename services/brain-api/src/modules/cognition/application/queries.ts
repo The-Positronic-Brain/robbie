@@ -237,9 +237,14 @@ async function selectBeliefs(
   };
 }
 
-/** Kinds of node in the belief graph. Entities (people, projects) are not extracted yet. */
-export type GraphNodeKind = 'claim' | 'evidence' | 'mission';
-export type GraphEdgeKind = 'supports' | 'refutes' | 'depends_on' | 'contradicts' | 'in_mission';
+/**
+ * Kinds of node in the belief graph. `entity` (a person, organisation, project or place a claim
+ * names) is only sent to a caller that asks for it: a client written before it existed may not
+ * know how to draw a kind it has never seen.
+ */
+export type GraphNodeKind = 'claim' | 'evidence' | 'mission' | 'entity';
+export type GraphEdgeKind =
+  'supports' | 'refutes' | 'depends_on' | 'contradicts' | 'in_mission' | 'mentions';
 
 export interface BeliefGraph {
   nodes: {
@@ -266,7 +271,7 @@ export interface BeliefGraph {
 export async function getBeliefGraph(
   pool: Pool,
   ctx: QueryContext,
-  options: { limit?: number } = {},
+  options: { limit?: number; entities?: boolean } = {},
 ): Promise<BeliefGraph> {
   return withTenantTransaction(pool, ctx, async (client) => {
     const beliefs = await selectBeliefs(client, ctx, {
@@ -405,6 +410,41 @@ export async function getBeliefGraph(
           detail: null,
         })),
     ];
+    if (options.entities) {
+      // Only entities a returned claim names, so every entity node has at least one line.
+      const mentions = await client.query<{
+        claim_id: string;
+        entity_id: string;
+        entity_type: string;
+        canonical_name: string;
+        space_id: string;
+        created_at: Date;
+      }>(
+        `SELECT ce.claim_id, en.id AS entity_id, en.entity_type, en.canonical_name,
+                en.space_id, en.created_at
+           FROM claim_entities ce
+           JOIN entities en ON en.id = ce.entity_id
+          WHERE ce.claim_id = ANY($1::uuid[]) AND en.deleted_at IS NULL
+            AND en.space_id = ANY($2::uuid[])
+          ORDER BY en.canonical_name, ce.claim_id`,
+        [claimIds, ctx.spaceIds],
+      );
+      const entitySeen = new Set<string>();
+      for (const m of mentions.rows) {
+        if (!entitySeen.has(m.entity_id)) {
+          entitySeen.add(m.entity_id);
+          nodes.push({
+            id: m.entity_id,
+            kind: 'entity',
+            label: m.canonical_name,
+            space_id: m.space_id,
+            detail: m.entity_type,
+            at: m.created_at.toISOString(),
+          });
+        }
+        edges.push({ source: m.claim_id, target: m.entity_id, kind: 'mentions', detail: null });
+      }
+    }
     return { nodes, edges, truncated: beliefs.truncated };
   });
 }
