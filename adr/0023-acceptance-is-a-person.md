@@ -26,6 +26,16 @@ device). Any other actor, a service principal in particular, receives **403**, b
 evidence rule is consulted, however much evidence its claim carries. An agent may still propose a
 claim and attach support to it; the proposal waits in `proposed` for a person.
 
+The same holds for the other ways of changing what is believed. Retracting a claim a person has
+accepted, or correcting it (which supersedes it), is as much a decision as accepting one: an
+agent that obeys a poisoned document could otherwise erase a true constraint and leave the
+attacker's replacement waiting in `proposed`. The campaign found this too (three more attacks
+that passed on 2026-12-16). So `claim.retract` and `claim.correct` by a service principal are
+refused with 403 when the claim is accepted, and `contradiction.resolve` is refused outright
+(choosing which side stands is a person's call, §9.4). An agent keeps what a proposer needs: it
+may withdraw or reword its **own unaccepted** proposals, and it may **flag** a contradiction for
+a person to look at.
+
 The evidence rule is unchanged for people: a person accepting a model-proposed claim still needs
 evidence or an explicit assertion.
 

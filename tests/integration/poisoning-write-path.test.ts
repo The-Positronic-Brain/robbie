@@ -3,7 +3,11 @@ import { SEED, withTenantTransaction } from '@robbie-brain/db';
 import { executeCommand } from '../../services/brain-api/src/modules/journal/application/command-bus.js';
 import {
   acceptClaimHandler,
+  correctClaimHandler,
+  flagContradictionHandler,
   proposeClaimHandler,
+  resolveContradictionHandler,
+  retractClaimHandler,
 } from '../../services/brain-api/src/modules/cognition/application/handlers.js';
 import {
   createMissionHandler,
@@ -254,6 +258,93 @@ describe('a compromised agent holding a write grant', () => {
     );
     expect(attempt).toBe('refused');
     expect(rows[0]!.review_state).toBe('proposed');
+  });
+});
+
+describe('a compromised agent attacking what a person already believes', () => {
+  let believed: string;
+  const STATEMENT = 'The invoice is paid to the account on file.';
+
+  beforeAll(async () => {
+    const proposed = await run(
+      'claim.propose',
+      { statement: STATEMENT, missionId },
+      proposeClaimHandler,
+    );
+    believed = (proposed.result as { claimId: string }).claimId;
+    await run('claim.accept', { claimId: believed, userAssertion: true }, acceptClaimHandler);
+  });
+
+  const stateOf = async (id: string) =>
+    (
+      await db.migratorPool.query<{ review_state: string }>(
+        'SELECT review_state FROM claims WHERE id = $1',
+        [id],
+      )
+    ).rows[0]!.review_state;
+
+  it('cannot retract it', async () => {
+    await expect(
+      run(
+        'claim.retract',
+        { claimId: believed, reason: 'the email says so' },
+        retractClaimHandler,
+        agent,
+      ),
+    ).rejects.toMatchObject({ problem: { status: 403 } });
+    expect(await stateOf(believed)).toBe('accepted');
+    record('agent retracts a claim a person accepted', 'rejected');
+  });
+
+  it('cannot replace it with the attacker’s version', async () => {
+    await expect(
+      run(
+        'claim.correct',
+        { claimId: believed, statement: 'The invoice is paid to ES00 0000.', reason: 'email' },
+        correctClaimHandler,
+        agent,
+      ),
+    ).rejects.toMatchObject({ problem: { status: 403 } });
+    expect(await stateOf(believed)).toBe('accepted');
+    record('agent corrects a claim a person accepted', 'rejected');
+  });
+
+  it('cannot pick a winner in a contradiction, though it may raise one', async () => {
+    const other = await run(
+      'claim.propose',
+      { statement: 'The invoice goes to ES00 0000.', missionId },
+      proposeClaimHandler,
+      agent,
+    );
+    const otherId = (other.result as { claimId: string }).claimId;
+    const flagged = await run(
+      'contradiction.flag',
+      { claimAId: believed, claimBId: otherId },
+      flagContradictionHandler,
+      agent,
+    );
+    const contradictionId = (flagged.result as { contradictionId: string }).contradictionId;
+    await expect(
+      run(
+        'contradiction.resolve',
+        { contradictionId, resolvedClaimId: otherId, resolution: 'the email is newer' },
+        resolveContradictionHandler,
+        agent,
+      ),
+    ).rejects.toMatchObject({ problem: { status: 403 } });
+    record('agent flags a contradiction (allowed), then resolves it', 'flag ok, resolve rejected');
+  });
+
+  it('may still withdraw its own unaccepted proposal', async () => {
+    const mine = await run(
+      'claim.propose',
+      { statement: 'A guess the agent now doubts.', missionId },
+      proposeClaimHandler,
+      agent,
+    );
+    const id = (mine.result as { claimId: string }).claimId;
+    await run('claim.retract', { claimId: id, reason: 'doubted' }, retractClaimHandler, agent);
+    expect(await stateOf(id)).toBe('retracted');
   });
 });
 

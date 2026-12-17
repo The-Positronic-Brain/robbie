@@ -30,7 +30,9 @@ quotations, foreign segments and smuggled `accepted` flags are refused or ignore
 agent's context pack lists the poison as uncertain, never as verified. The suite found a real
 gap on 2026-12-16: an agent holding a write grant could cite the poisoned document as evidence
 and accept its own claim, because the evidence rule decides _whether_ a claim may be accepted
-but nothing decided _who_ accepts. Acceptance now requires a person.
+but nothing decided _who_ accepts. Acceptance now requires a person, and so do retracting or
+correcting an accepted claim and resolving a contradiction (three more attacks of the same kind
+passed before ADR 0023).
 
 Not defended, and measured rather than hidden: **the retrieval layer**. A poisoned passage is
 indexed like any other, and search will return it when it matches. `evals/replay/poison.ts`

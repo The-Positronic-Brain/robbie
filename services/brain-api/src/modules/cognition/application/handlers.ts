@@ -174,6 +174,26 @@ export async function proposeClaimHandler(
   };
 }
 
+/**
+ * What an agent may do to a claim a person already believes: nothing destructive. Taking a belief
+ * away (retracting it) or replacing it (correcting it) is as much a decision as accepting one, and
+ * an agent that obeys a poisoned document could otherwise erase a true constraint and leave the
+ * attacker's replacement waiting in `proposed`. An agent may still withdraw or reword its own
+ * unaccepted proposals, and may flag a contradiction for a person to look at (ADR 0023).
+ */
+function requirePersonForBelief(
+  actor: CommandInput['actor'],
+  reviewState: string,
+  verb: 'retract' | 'correct',
+): void {
+  if (actor.type === 'user') return;
+  if (reviewState === 'proposed' || reviewState === 'tentative') return;
+  throw forbidden(
+    `An agent cannot ${verb} a claim a person has accepted. Flag a contradiction or propose a ` +
+      `new claim, and a person will decide (§3.4).`,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // claim.accept
 // ---------------------------------------------------------------------------
@@ -385,13 +405,18 @@ export async function retractClaimHandler(
 > {
   const { payload } = input;
 
-  const { rows } = await client.query<{ retracted_at: string | null; mission_id: string | null }>(
-    'SELECT retracted_at, mission_id FROM claims WHERE id = $1 AND deleted_at IS NULL',
+  const { rows } = await client.query<{
+    retracted_at: string | null;
+    mission_id: string | null;
+    review_state: string;
+  }>(
+    'SELECT retracted_at, mission_id, review_state FROM claims WHERE id = $1 AND deleted_at IS NULL',
     [payload.claimId],
   );
   const claim = rows[0];
   if (!claim) throw notFound();
   if (claim.retracted_at) throw badRequest('This claim is already retracted.');
+  requirePersonForBelief(input.actor, claim.review_state, 'retract');
 
   // The row is kept and marked, never deleted: §19.5 separates withdrawing a belief from
   // erasing the record that it was once held.
@@ -491,6 +516,7 @@ export async function correctClaimHandler(
   if (original.retracted_at) {
     throw badRequest('A retracted claim cannot be corrected. Propose a new claim instead.');
   }
+  requirePersonForBelief(input.actor, original.review_state, 'correct');
 
   const replacement = await client.query<{ id: string }>(
     `INSERT INTO claims (organization_id, space_id, mission_id, statement, claim_type,
@@ -669,6 +695,11 @@ export async function resolveContradictionHandler(
   input: CommandInput<ResolveContradictionPayload>,
 ): Promise<HandlerOutcome<{ contradictionId: string; status: string }>> {
   const { payload } = input;
+
+  // Choosing which side of a contradiction stands is a person's call (§9.4); an agent may flag.
+  if (input.actor.type !== 'user') {
+    throw forbidden('A contradiction is resolved by a person. An agent may flag one (§9.4).');
+  }
 
   const { rows } = await client.query<{
     status: string;

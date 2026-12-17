@@ -627,10 +627,16 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         operationId: 'correctClaim',
         description:
           'Supersede a claim with a corrected statement. The original is kept and marked; ' +
-          'dependents are flagged for review, never auto-retracted (ADR 0012).',
+          'dependents are flagged for review, never auto-retracted (ADR 0012). A service ' +
+          'principal may correct only claims no person has accepted (403 otherwise; ADR 0023).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: CorrectClaimBody,
-        response: { 200: RetractionResult, 400: ProblemDetails, 404: ProblemDetails },
+        response: {
+          200: RetractionResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+        },
       },
     },
     async (request) => {
@@ -686,10 +692,16 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         operationId: 'retractClaim',
         description:
           'Withdraw a claim. The row is kept and marked retracted; dependents are flagged ' +
-          'for review, never auto-retracted (ADR 0012).',
+          'for review, never auto-retracted (ADR 0012). A service principal may withdraw only ' +
+          'claims no person has accepted (403 otherwise; ADR 0023).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: RetractClaimBody,
-        response: { 200: RetractionResult, 400: ProblemDetails, 404: ProblemDetails },
+        response: {
+          200: RetractionResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+        },
       },
     },
     async (request) => {
@@ -951,10 +963,16 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         operationId: 'resolveContradiction',
         description:
           'Record how a contradiction was settled. Does not retract the losing claim — ' +
-          'that is a separate command with its own reason and cascade.',
+          'that is a separate command with its own reason and cascade. Only a person may ' +
+          'resolve (403 for a service principal, which may flag; ADR 0023).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: ResolveContradictionBody,
-        response: { 200: Type.Unknown(), 400: ProblemDetails, 404: ProblemDetails },
+        response: {
+          200: Type.Unknown(),
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+        },
       },
     },
     async (request) => {

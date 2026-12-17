@@ -1602,7 +1602,7 @@
     "/v1/claims/{id}/correct": {
       "post": {
         "operationId": "correctClaim",
-        "summary": "Supersede a claim with a corrected statement. The original is kept and marked; dependents are flagged for review, never auto-retracted (ADR 0012).",
+        "summary": "Supersede a claim with a corrected statement. The original is kept and marked; dependents are flagged for review, never auto-retracted (ADR 0012). A service principal may correct only claims no person has accepted (403 otherwise; ADR 0023).",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -1738,6 +1738,52 @@
             }
           },
           "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
             "description": "Problem Details (RFC 9457)",
             "content": {
               "application/problem+json": {
@@ -1948,7 +1994,7 @@
     "/v1/claims/{id}/retract": {
       "post": {
         "operationId": "retractClaim",
-        "summary": "Withdraw a claim. The row is kept and marked retracted; dependents are flagged for review, never auto-retracted (ADR 0012).",
+        "summary": "Withdraw a claim. The row is kept and marked retracted; dependents are flagged for review, never auto-retracted (ADR 0012). A service principal may withdraw only claims no person has accepted (403 otherwise; ADR 0023).",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -2053,6 +2099,52 @@
             }
           },
           "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
             "description": "Problem Details (RFC 9457)",
             "content": {
               "application/problem+json": {
@@ -3544,7 +3636,7 @@
     "/v1/contradictions/{id}/resolve": {
       "post": {
         "operationId": "resolveContradiction",
-        "summary": "Record how a contradiction was settled. Does not retract the losing claim — that is a separate command with its own reason and cascade.",
+        "summary": "Record how a contradiction was settled. Does not retract the losing claim — that is a separate command with its own reason and cascade. Only a person may resolve (403 for a service principal, which may flag; ADR 0023).",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -3590,6 +3682,52 @@
             }
           },
           "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
             "description": "Problem Details (RFC 9457)",
             "content": {
               "application/problem+json": {
