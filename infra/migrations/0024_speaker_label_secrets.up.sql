@@ -62,9 +62,17 @@ UPDATE document_segments
 -- Jobs already queued for those rows were classified before the rescan, and §15.2 routes by the
 -- job's own sensitivity. Raise every job that has not finished and carries one of the segments,
 -- or the note itself, so a retry or a first lease cannot reach a lower-ceiling worker. A job
--- that already ran cannot be recalled; that is the gap this migration closes going forward.
+-- that is leased right now is taken back as well: its holder was chosen for the old rating, and
+-- leaving the lease would let it fetch the input and complete. Back to `pending`, it is leased
+-- again by a worker allowed to see it. What a worker already received cannot be recalled.
 UPDATE ai_jobs j
-   SET sensitivity = 'secret', updated_at = now()
+   SET sensitivity = 'secret',
+       status = CASE WHEN j.status = 'leased' THEN 'pending' ELSE j.status END,
+       leased_by_worker = CASE WHEN j.status = 'leased' THEN NULL ELSE j.leased_by_worker END,
+       leased_at = CASE WHEN j.status = 'leased' THEN NULL ELSE j.leased_at END,
+       lease_until = CASE WHEN j.status = 'leased' THEN NULL ELSE j.lease_until END,
+       run_after = CASE WHEN j.status = 'leased' THEN now() ELSE j.run_after END,
+       updated_at = now()
  WHERE j.status IN ('pending', 'leased', 'failed')
    AND j.sensitivity <> 'secret'
    AND EXISTS (

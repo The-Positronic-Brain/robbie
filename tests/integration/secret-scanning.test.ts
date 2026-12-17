@@ -194,11 +194,17 @@ describe('Migration 0024 — speaker labels are scanned too', () => {
     } finally {
       await db.migratorPool.query('ALTER TABLE document_segments ENABLE TRIGGER USER');
     }
+    // Held by a worker right now, chosen for the old rating.
+    const worker = await db.migratorPool.query<{ id: string }>(
+      `SELECT id FROM compute_workers LIMIT 1`,
+    );
+    const leasedTo = worker.rows[0]?.id ?? null;
     await db.migratorPool.query(
-      `UPDATE ai_jobs SET status = 'pending'
+      `UPDATE ai_jobs SET status = 'leased', leased_by_worker = $2, leased_at = now(),
+                          lease_until = now() + interval '10 minutes'
         WHERE payload -> 'segments' @> jsonb_build_array(jsonb_build_object('segment_id',
               (SELECT id::text FROM document_segments WHERE evidence_id = $1)))`,
-      [id],
+      [id, leasedTo],
     );
     expect((await classification(id)).evidence).toBe('internal');
 
@@ -213,6 +219,17 @@ describe('Migration 0024 — speaker labels are scanned too', () => {
     const jobs = await jobTextFor(id);
     expect(jobs.length).toBeGreaterThan(0);
     expect(jobs.every((job) => job.sensitivity === 'secret')).toBe(true);
+    // And the lease is taken back, so the job is routed again at its new rating.
+    const leases = await db.migratorPool.query<{ status: string; leased_by_worker: string | null }>(
+      `SELECT status, leased_by_worker FROM ai_jobs
+        WHERE payload -> 'segments' @> jsonb_build_array(jsonb_build_object('segment_id',
+              (SELECT id::text FROM document_segments WHERE evidence_id = $1)))`,
+      [id],
+    );
+    expect(leases.rows.length).toBeGreaterThan(0);
+    expect(leases.rows.every((row) => row.status === 'pending' && !row.leased_by_worker)).toBe(
+      true,
+    );
   });
 
   it('leaves an ordinary label alone', async () => {
