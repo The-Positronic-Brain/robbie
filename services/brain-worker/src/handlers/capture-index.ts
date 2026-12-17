@@ -16,16 +16,20 @@ import type { Job } from '../queue.js';
  * makes deleting them safe.
  */
 
-const PARSER = 'text/plain';
-const PARSER_VERSION = '0.1.0';
+const PARSER_VERSION = '0.2.0';
 
 export async function captureIndexHandler(client: TenantClient, job: Job): Promise<void> {
   const payload = job.payload as { evidence_id?: string };
   const evidenceId = payload.evidence_id;
   if (!evidenceId) throw new Error('capture.index job has no evidence_id');
 
-  const evidence = await client.query<{ id: string; current_version: number; kind: string }>(
-    `SELECT id, current_version, kind FROM evidence
+  const evidence = await client.query<{
+    id: string;
+    current_version: number;
+    kind: string;
+    media_type: string | null;
+  }>(
+    `SELECT id, current_version, kind, media_type FROM evidence
      WHERE id = $1 AND deleted_at IS NULL`,
     [evidenceId],
   );
@@ -54,12 +58,21 @@ export async function captureIndexHandler(client: TenantClient, job: Job): Promi
                             language)
      VALUES ($1,$2,$3,$4,$5,$6)
      RETURNING id`,
-    [evidenceId, job.organizationId, job.spaceId, PARSER, PARSER_VERSION, 'und'],
+    [
+      evidenceId,
+      job.organizationId,
+      job.spaceId,
+      row.media_type === 'text/markdown' ? 'text/markdown' : 'text/plain',
+      PARSER_VERSION,
+      'und',
+    ],
   );
   const documentId = document.rows[0]?.id;
   if (!documentId) throw new Error('failed to create document');
 
-  const segments = segmentText(text);
+  // Issue #2: a Markdown note keeps fenced code whole and leaves its front matter uncited.
+  const markdown = row.media_type === 'text/markdown';
+  const segments = segmentText(text, { markdown });
   for (const segment of segments) {
     await client.query(
       `INSERT INTO document_segments (organization_id, space_id, evidence_id, document_id,
@@ -171,7 +184,10 @@ export async function captureIndexHandler(client: TenantClient, job: Job): Promi
       job.spaceId,
       evidenceId,
       job.traceId,
-      JSON.stringify({ segment_count: segments.length, parser: PARSER }),
+      JSON.stringify({
+        segment_count: segments.length,
+        parser: markdown ? 'text/markdown' : 'text/plain',
+      }),
     ],
   );
 }

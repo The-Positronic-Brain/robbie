@@ -42,6 +42,7 @@ authenticated user → explicit space scope → POST /v1/captures
 | Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS**                                                | `pnpm test:rls` — 67 tests                                                      |
 | Journal: commands, events, idempotency, outbox, audit      | Working                                                                       | `tests/integration/journal.test.ts`                                             |
 | Evidence: text, audio, versions, segments                  | Working; resumable upload sessions (§17.2) for audio                          | `tests/integration/voice-notes.test.ts`                                         |
+| Markdown notes: one, or a whole folder                     | Front matter and fenced code understood; `brain import markdown <folder>`     | `tests/integration/markdown-capture.test.ts`                                    |
 | Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer                       | ADR: §7.5 provider deferred                                                     |
 | Device credentials                                         | Keystore key pair, single-use pairing, signed challenges                      | `tests/integration/device-auth.test.ts` — 15                                    |
 | Attention: notifications and the interruption budget       | Server decides once and records why; inbox always complete                    | `tests/integration/attention.test.ts` — 13                                      |
@@ -57,7 +58,7 @@ authenticated user → explicit space scope → POST /v1/captures
 | Transcription and speaker diarization                      | Worker handler; off unless configured (§18)                                   | `services/ai-worker/tests/`                                                     |
 | Correcting a transcript, and citing a line as a claim      | Keeps what the model produced; citation reaches the pack                      | `tests/integration/voice-notes.test.ts`                                         |
 | Offline outbox: recordings **and** decisions               | `POST /v1/client-commands/batch`, ordered, not atomic                         | `tests/integration/client-commands.test.ts` — 12                                |
-| Android app                                                | Capture, correct and cite offline; plays back; pairs by key                   | `robbie-android` — 66 unit tests                                                |
+| Android app                                                | Capture, correct, cite and review claims offline; plays back; pairs by key    | `robbie-android` — 71 unit tests                                                |
 | Watch apps and iOS parity                                  | **Not yet — the rest of Fase 5**                                              | ADR 0017                                                                        |
 | Actions and connectors                                     | Not yet — Fase 6                                                              | —                                                                               |
 
@@ -140,6 +141,25 @@ curl -s -X POST localhost:8080/v1/search \
 The seed creates **two** organizations that must never see each other. Try Alice's token with
 Bob's organization id — you should get a 403, and Bob searching Alice's space should return
 nothing at all.
+
+### Loading Markdown notes
+
+A folder of notes (an Obsidian vault, a docs directory) loads in one command. Each `.md` file
+becomes one capture, declared as Markdown: front matter is kept but not cited, a fenced code block
+is one citation however many blank lines it has, and the title comes from the front matter or the
+first heading.
+
+```bash
+export ROBBIE_TOKEN=$TOKEN ROBBIE_ORGANIZATION_ID=$ORG
+pnpm exec tsc --build
+node packages/cli/dist/main.js import markdown ~/notes --space $SPACE
+```
+
+Running it again captures only what changed; unchanged files replay their first result. Hidden
+folders (`.git`, `.obsidian`) and `node_modules` are skipped, and links are not followed. A single
+note can be sent to `POST /v1/captures` with `"media_type": "text/markdown"`, and a capture whose
+`metadata.path` ends in `.md` (what the desktop app sends for a file in an authorised folder) is
+read as Markdown without saying so.
 
 ### The cognitive loop
 

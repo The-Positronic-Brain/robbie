@@ -23,6 +23,13 @@ export { MIN_QUOTE_LENGTH, normaliseStatement, quoteIsGrounded } from './claim-g
 export { backoffDelayMs, isDeadLettered, type BackoffOptions } from './backoff.js';
 export { segmentText, type Segment, type SegmentOptions } from './segmentation.js';
 export {
+  isMarkdownPath,
+  markdownTitle,
+  parseFrontMatter,
+  type FrontMatter,
+  type TextMediaType,
+} from './markdown.js';
+export {
   estimateTokens,
   estimateJsonTokens,
   planBudget,

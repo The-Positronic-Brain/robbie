@@ -12,6 +12,7 @@
     "build": "tsc --build"
   },
   "dependencies": {
-    "@robbie-brain/contracts": "workspace:*"
+    "@robbie-brain/contracts": "workspace:*",
+    "@robbie-brain/domain": "workspace:*"
   }
 }

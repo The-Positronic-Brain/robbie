@@ -64,6 +64,9 @@ importers:
       '@robbie-brain/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@robbie-brain/domain':
+        specifier: workspace:*
+        version: link:../domain
 
   packages/contracts:
     dependencies:

@@ -13,6 +13,13 @@ export const CaptureKind = Type.Union([
 ]);
 export type CaptureKind = Static<typeof CaptureKind>;
 
+/** The text formats a text capture can declare (issue #2). */
+export const TextMediaType = Type.Union([
+  Type.Literal('text/plain'),
+  Type.Literal('text/markdown'),
+]);
+export type TextMediaType = Static<typeof TextMediaType>;
+
 /** Spec §11.1 — every state has retry, error code and observability. */
 export const IngestState = Type.Union([
   Type.Literal('received'),
@@ -37,6 +44,13 @@ export const CreateCaptureBody = Type.Object({
   kind: CaptureKind,
   text: Type.Optional(Type.String({ maxLength: 1_000_000 })),
   title: Type.Optional(Type.String({ maxLength: 500 })),
+  /**
+   * How the text is written (issue #2). `text/markdown` keeps fenced code whole, leaves front
+   * matter out of the citable segments, and takes the title from the note when none is given.
+   * Omitted: Markdown when `metadata.path` ends in `.md` (what the desktop bridge sends),
+   * otherwise plain text.
+   */
+  media_type: Type.Optional(TextMediaType),
   sensitivity: Type.Optional(Sensitivity),
   occurred_at: Type.Optional(Timestamp),
   metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),

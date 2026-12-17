@@ -1,4 +1,4 @@
-import { hashContent } from '@robbie-brain/domain';
+import { hashContent, isMarkdownPath, markdownTitle } from '@robbie-brain/domain';
 import type { TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
 import { badRequest } from '../../../platform/problem.js';
@@ -20,6 +20,7 @@ export interface CreateCapturePayload {
   kind: 'text' | 'file' | 'audio' | 'image';
   text?: string;
   title?: string;
+  mediaType?: 'text/plain' | 'text/markdown';
   sensitivity?: 'public' | 'internal' | 'confidential' | 'secret';
   occurredAt?: string;
   metadata?: Record<string, unknown>;
@@ -51,6 +52,15 @@ export async function createCaptureHandler(
   if (!text) throw badRequest('A text capture requires a non-empty `text` field.');
 
   const contentHash = hashContent(text);
+
+  // Issue #2. Declared, or inferred from the file name a client already sends as provenance,
+  // so the desktop bridge's existing captures of `.md` files are read as Markdown unchanged.
+  const pathHint = payload.metadata?.path;
+  const mediaType =
+    payload.mediaType ??
+    (typeof pathHint === 'string' && isMarkdownPath(pathHint) ? 'text/markdown' : 'text/plain');
+  // A note's own title beats none. An explicit title still wins: the person chose it.
+  const title = payload.title ?? (mediaType === 'text/markdown' ? markdownTitle(text) : null);
 
   // Spec §11.2 step 4 — deduplicate within the space, never across spaces. Two organizations
   // holding identical bytes must not be able to learn that about each other, so the lookup is
@@ -95,12 +105,12 @@ export async function createCaptureHandler(
     `INSERT INTO evidence (organization_id, space_id, kind, title, media_type, ingest_state,
                            created_by, source_type, source_id, sensitivity, content_hash,
                            valid_from, metadata)
-     VALUES ($1,$2,'text',$3,'text/plain','stored',$4,$5,$6,$7,$8,$9,$10)
+     VALUES ($1,$2,'text',$3,$11,'stored',$4,$5,$6,$7,$8,$9,$10)
      RETURNING id, created_at`,
     [
       input.organizationId,
       input.spaceId,
-      payload.title ?? null,
+      title,
       input.actor.id,
       input.actor.deviceId ? 'device' : 'user',
       input.actor.deviceId ?? input.actor.id,
@@ -108,6 +118,7 @@ export async function createCaptureHandler(
       contentHash,
       payload.occurredAt ?? null,
       JSON.stringify(payload.metadata ?? {}),
+      mediaType,
     ],
   );
   const evidence = inserted.rows[0];

@@ -583,6 +583,18 @@
                     "maxLength": 500,
                     "type": "string"
                   },
+                  "media_type": {
+                    "anyOf": [
+                      {
+                        "const": "text/plain",
+                        "type": "string"
+                      },
+                      {
+                        "const": "text/markdown",
+                        "type": "string"
+                      }
+                    ]
+                  },
                   "sensitivity": {
                     "description": "Ceiling that a compute target must satisfy before it may see this object.",
                     "anyOf": [

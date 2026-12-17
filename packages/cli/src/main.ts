@@ -14,6 +14,7 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { importMarkdown } from './import-markdown.js';
 
 const API = process.env.ROBBIE_API_URL ?? 'http://localhost:8080';
 const TOKEN = process.env.ROBBIE_TOKEN ?? '';
@@ -30,6 +31,17 @@ function requireAuth(): void {
 }
 
 async function api(method: 'GET' | 'POST', route: string, body?: unknown): Promise<unknown> {
+  try {
+    return await request(method, route, body);
+  } catch (error) {
+    // Problem Details carry an actionable `detail`; printing the raw body keeps it.
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}
+
+/** The same call, failing with an error instead of exiting — for loops that must go on. */
+async function request(method: 'GET' | 'POST', route: string, body?: unknown): Promise<unknown> {
   const response = await fetch(new URL(route, API), {
     method,
     headers: {
@@ -40,11 +52,7 @@ async function api(method: 'GET' | 'POST', route: string, body?: unknown): Promi
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const text = await response.text();
-  if (!response.ok) {
-    // Problem Details carry an actionable `detail`; printing the raw body keeps it.
-    console.error(`${response.status} ${text}`);
-    process.exit(1);
-  }
+  if (!response.ok) throw new Error(`${response.status} ${text}`);
   return text.length > 0 ? JSON.parse(text) : null;
 }
 
@@ -63,6 +71,7 @@ const USAGE = `brain — Robbie CLI (spec §14.3)
   brain context compile --mission <id> --space <id> [--consumer codex] [--format markdown]
                                                     [--known-revision <n>] [--max-tokens <n>]
   brain capture text   --space <id> --text "..." [--title "..."]
+  brain import markdown <folder> --space <id>      Load every .md note under a folder
   brain search         --space <id> --query "..." [--strategy hybrid|lexical|vector]
   brain decision record --space <id> --mission <id> --title "..." --statement "..."
 
@@ -207,6 +216,31 @@ async function main(): Promise<void> {
         ...(flag(argv, 'title') ? { title: flag(argv, 'title') } : {}),
       })) as { evidence_id: string; status: string };
       console.log(`${result.status}: ${result.evidence_id}`);
+      break;
+    }
+
+    case 'import markdown': {
+      requireAuth();
+      const space = flag(argv, 'space');
+      const folder = rest.find((arg, i) => !arg.startsWith('--') && rest[i - 1] !== '--space');
+      if (!space || !folder) throw new Error('usage: brain import markdown <folder> --space <id>');
+      const outcomes = await importMarkdown({
+        root: folder,
+        spaceId: space,
+        send: (body) =>
+          request('POST', '/v1/captures', { device_id: uuid(), ...body }) as Promise<{
+            evidence_id: string;
+            status: string;
+          }>,
+        onFile: (o) =>
+          console.log(`${o.outcome.padEnd(9)} ${o.path}${o.detail ? `  (${o.detail})` : ''}`),
+      });
+      const count = (kind: string) => outcomes.filter((o) => o.outcome === kind).length;
+      console.log(
+        `\n${count('captured')} captured, ${count('unchanged')} unchanged, ` +
+          `${count('skipped')} skipped, ${count('failed')} failed`,
+      );
+      if (count('failed') > 0) process.exit(1);
       break;
     }
 

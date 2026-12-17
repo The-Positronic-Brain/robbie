@@ -123,6 +123,9 @@ const REGISTRY: Record<string, Registered> = {
       kind: Type.Literal('text'),
       text: Type.String({ minLength: 1 }),
       title: Type.Optional(Type.String({ maxLength: 500 })),
+      media_type: Type.Optional(
+        Type.Union([Type.Literal('text/plain'), Type.Literal('text/markdown')]),
+      ),
       sensitivity: Type.Optional(Sensitivity),
       occurred_at: Type.Optional(Timestamp),
       metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
@@ -131,6 +134,9 @@ const REGISTRY: Record<string, Registered> = {
       kind: 'text' as const,
       text: p.text as string,
       ...(p.title !== undefined ? { title: p.title as string } : {}),
+      ...(p.media_type !== undefined
+        ? { mediaType: p.media_type as 'text/plain' | 'text/markdown' }
+        : {}),
       ...(p.sensitivity !== undefined
         ? { sensitivity: p.sensitivity as 'public' | 'internal' | 'confidential' | 'secret' }
         : {}),

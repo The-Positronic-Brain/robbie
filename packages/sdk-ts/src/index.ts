@@ -302,6 +302,8 @@ export class RobbieClient {
     space_id: string;
     text: string;
     title?: string;
+    /** `text/markdown` for a Markdown note (issue #2); inferred from `metadata.path` if omitted. */
+    media_type?: 'text/plain' | 'text/markdown';
     /**
      * Provenance the server stores but does not interpret (§9.7 `source_*`). The desktop
      * bridge puts the vault, the relative path and the file digest here, so a capture can be
