@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
-import { groundedEntities, normaliseStatement, quoteIsGrounded } from '@robbie-brain/domain';
+import {
+  entityIsGrounded,
+  entityKey,
+  groundedEntities,
+  isEntityKind,
+  normaliseStatement,
+  quoteIsGrounded,
+} from '@robbie-brain/domain';
 import { executeCommand } from '../../journal/application/command-bus.js';
 import { proposeClaimHandler } from '../../cognition/application/handlers.js';
 import { holdJobLease } from './lease-fence.js';
@@ -16,8 +23,10 @@ import { holdJobLease } from './lease-fence.js';
  *     shown);
  *   - the quotation must appear verbatim in that segment's text — fabricated provenance is
  *     rejected, not down-weighted;
- *   - an entity the claim names is kept only if its name occurs in that segment, as whole
- *     words: a model cannot introduce a person the note never mentioned;
+ *   - the model lists the entities once for the whole job; one is linked to a claim only when
+ *     the claim's statement names it AND the cited segment (its text or its speaker label)
+ *     contains it, as whole words. The model cannot introduce a person the note never
+ *     mentioned, nor attach one to a claim that does not name them;
  *   - a restatement of something already believed or proposed in the space is skipped, so a
  *     re-run or a re-ingest does not bury the review queue in duplicates.
  *
@@ -31,7 +40,7 @@ export interface ExtractionJob {
   attempts: number;
   organization_id: string;
   space_id: string;
-  payload: { segments?: { segment_id: string; text: string }[] };
+  payload: { segments?: { segment_id: string; text: string; speaker?: string | null }[] };
 }
 
 export interface ExtractionOutcome {
@@ -39,8 +48,8 @@ export interface ExtractionOutcome {
   rejectedUngrounded: number;
   rejectedUnknownSegment: number;
   duplicates: number;
-  /** Entities dropped from claims that were proposed: unknown kind, or not in the segment. */
-  entitiesUngrounded: number;
+  /** Entities the model listed that ended up linked to no proposed claim. */
+  entitiesUnlinked: number;
 }
 
 export interface ProposedFromModel {
@@ -49,7 +58,6 @@ export interface ProposedFromModel {
   segment_id: string;
   quote: string;
   confidence?: number | undefined;
-  entities?: { name: string; kind: string }[] | undefined;
 }
 
 const CLAIM_TYPES = new Set([
@@ -77,15 +85,20 @@ export async function applyExtraction(
   worker: { servicePrincipalId: string },
   claims: readonly ProposedFromModel[],
   provenance: { modelId?: string | undefined; promptVersion?: string | undefined },
+  listed: readonly { name: string; kind: string }[] = [],
 ): Promise<ExtractionOutcome> {
   const outcome: ExtractionOutcome = {
     proposed: 0,
     rejectedUngrounded: 0,
     rejectedUnknownSegment: 0,
     duplicates: 0,
-    entitiesUngrounded: 0,
+    entitiesUnlinked: 0,
   };
   const shown = new Map((job.payload.segments ?? []).map((s) => [s.segment_id, s.text]));
+  const speakerOf = new Map(
+    (job.payload.segments ?? []).map((s) => [s.segment_id, s.speaker ?? '']),
+  );
+  const linkedKeys = new Set<string>();
 
   const tenant = {
     userId: null,
@@ -161,8 +174,14 @@ export async function applyExtraction(
       continue;
     }
     existing.set(key, RANK.indexOf(sensitivity as never));
-    const entities = groundedEntities(claim.entities, source);
-    outcome.entitiesUngrounded += entities.dropped;
+    // Named by the statement, and present in what was shown: the label counts, because a
+    // diarized "I" is written with the speaker's name (extract-v4) and that name is data the
+    // model was shown, not something it made up.
+    const entities = groundedEntities(
+      listed.filter((e) => typeof e.name === 'string' && entityIsGrounded(e.name, claim.statement)),
+      `${source}\n${speakerOf.get(claim.segment_id) ?? ''}`,
+    );
+    for (const e of entities.kept) linkedKeys.add(entityKey(e.name));
     // Part of the command key, for the same reason as sensitivity: a retry whose model names
     // different entities carries a different payload and must not collide with the first.
     const entityPart = entities.kept.map((e) => `${e.kind}:${e.name}`).join('|');
@@ -212,5 +231,13 @@ export async function applyExtraction(
     );
     outcome.proposed += 1;
   }
+  const listedKeys = new Set(
+    listed.flatMap((e) =>
+      typeof e.name === 'string' && isEntityKind(e.kind) && entityKey(e.name)
+        ? [entityKey(e.name)]
+        : [],
+    ),
+  );
+  outcome.entitiesUnlinked = [...listedKeys].filter((k) => !linkedKeys.has(k)).length;
   return outcome;
 }

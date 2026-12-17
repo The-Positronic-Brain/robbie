@@ -415,16 +415,21 @@ describe('ADR 0022 — extract_claims over the wire', () => {
             statement: 'Mariana signed the Northwind renewal in Lisbon.',
             segment_id: segmentId,
             quote: 'signed the Northwind renewal',
-            entities: [
-              { name: 'Mariana', kind: 'person' },
-              { name: 'northwind', kind: 'organization' },
-              { name: 'Lisbon', kind: 'place' },
-              // Not in the segment: injected text cannot plant a person.
-              { name: 'Contoso', kind: 'organization' },
-              // A kind the server does not know.
-              { name: 'renewal', kind: 'event' },
-            ],
           },
+          {
+            statement: 'The renewal runs for two years.',
+            segment_id: segmentId,
+            quote: 'signed the Northwind renewal in Lisbon',
+          },
+        ],
+        entities: [
+          { name: 'Mariana', kind: 'person' },
+          { name: 'northwind', kind: 'organization' },
+          { name: 'Lisbon', kind: 'place' },
+          // Not in the segment: injected text cannot plant a person.
+          { name: 'Contoso', kind: 'organization' },
+          // A kind the server does not know.
+          { name: 'renewal', kind: 'event' },
         ],
       },
       model_id: 'test-model',
@@ -445,11 +450,72 @@ describe('ADR 0022 — extract_claims over the wire', () => {
       { canonical_name: 'Mariana', entity_type: 'person' },
       { canonical_name: 'northwind', entity_type: 'organization' },
     ]);
-    const attempt = await db.migratorPool.query<{ result: { entitiesUngrounded: number } }>(
+    // The second claim names nobody, so it is linked to nobody, though the segment names three.
+    const second = await db.migratorPool.query(
+      `SELECT 1 FROM claim_entities ce JOIN claims c ON c.id = ce.claim_id
+        WHERE c.statement = 'The renewal runs for two years.'`,
+    );
+    expect(second.rows).toHaveLength(0);
+    const attempt = await db.migratorPool.query<{ result: { entitiesUnlinked: number } }>(
       `SELECT result FROM ai_job_attempts WHERE ai_job_id = $1`,
       [job.id],
     );
-    expect(attempt.rows[0]!.result.entitiesUngrounded).toBe(2);
+    expect(attempt.rows[0]!.result.entitiesUnlinked).toBe(1);
+  });
+
+  it('takes a speaker label as naming the person who said the line', async () => {
+    const text = 'I will present the quarterly figures on Monday.';
+    const segmentId = await createSegment(text);
+    await withTenantTransaction(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },
+      (client) =>
+        client.query(
+          `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                                required_capability)
+           VALUES ($1,$2,'extract_claims',$3::jsonb,'internal','extract_claims')`,
+          [
+            ORG,
+            SPACE,
+            JSON.stringify({ segments: [{ segment_id: segmentId, text, speaker: 'Tomás' }] }),
+          ],
+        ),
+    );
+    const registered = await post('/v1/workers/register', {
+      name: 'speaker-extractor',
+      capabilities: ['extract_claims'],
+      sensitivity_ceiling: 'internal',
+    });
+    const lease = await post('/v1/workers/jobs/lease', {
+      worker_id: registered.json().worker_id,
+      capabilities: ['extract_claims'],
+      max_jobs: 5,
+    });
+    const job = lease
+      .json()
+      .jobs.find((j: { job_type: string }) => j.job_type === 'extract_claims');
+    const completion = await post(`/v1/workers/jobs/${job.id}/complete`, {
+      output: {
+        claims: [
+          {
+            statement: 'Tomas will present the quarterly figures on Monday.',
+            segment_id: segmentId,
+            quote: 'present the quarterly figures on Monday',
+          },
+        ],
+        entities: [{ name: 'Tomas', kind: 'person' }],
+      },
+      model_id: 'test-model',
+      prompt_version: 'extract-v5',
+    });
+    expect(completion.statusCode, completion.body).toBe(200);
+    const linked = await db.migratorPool.query<{ canonical_name: string }>(
+      `SELECT en.canonical_name FROM claim_entities ce
+         JOIN entities en ON en.id = ce.entity_id
+         JOIN claims c ON c.id = ce.claim_id
+        WHERE c.statement LIKE 'Tomas will present%'`,
+    );
+    expect(linked.rows).toEqual([{ canonical_name: 'Tomas' }]);
   });
 
   it('refuses an extract_claims result that does not match the schema', async () => {

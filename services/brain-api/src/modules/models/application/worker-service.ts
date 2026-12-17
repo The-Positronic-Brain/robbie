@@ -338,6 +338,7 @@ export async function completeJob(
       worker,
       (completion.output as ExtractClaimsJobOutput).claims,
       { modelId: completion.modelId, promptVersion: completion.promptVersion },
+      (completion.output as ExtractClaimsJobOutput).entities ?? [],
     );
     await withSystemTransaction(pool, async (client) => {
       await holdJobLease(client, job, worker.servicePrincipalId);
