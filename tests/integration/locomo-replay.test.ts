@@ -5,6 +5,7 @@ import { parseLocomo, renderSession, goldTurns } from '../../evals/replay/locomo
 import {
   aggregate,
   embedderFromEnv,
+  endpointCrossEncoder,
   evaluateConversation,
   format,
   replayConversation,
@@ -33,6 +34,11 @@ beforeAll(async () => {
   const limit = Number(process.env.ROBBIE_LOCOMO_CONVERSATIONS ?? '10');
   const conversations = parseLocomo(JSON.parse(readFileSync(path!, 'utf8'))).slice(0, limit);
 
+  const ceEndpoint = process.env.ROBBIE_CE_ENDPOINT;
+  const crossEncoder = ceEndpoint ? endpointCrossEncoder(ceEndpoint) : undefined;
+  const ceWeights = (process.env.ROBBIE_CE_SWEEP ?? '1').split(',').map(Number);
+  const ceDepth = process.env.ROBBIE_CE_DEPTH ? Number(process.env.ROBBIE_CE_DEPTH) : 20;
+
   const all: QuestionResult[] = [];
   for (const conversation of conversations) {
     // One conversation at a time, as LoCoMo specifies: questions are asked of their own
@@ -50,6 +56,28 @@ beforeAll(async () => {
         embedder,
       )),
     );
+    // `ROBBIE_CE_ENDPOINT` + `ROBBIE_CE_SWEEP=1,1000`: one `hybrid+ce@<weight>` row per weight.
+    if (crossEncoder) {
+      for (const weight of ceWeights) {
+        const scored = await evaluateConversation(
+          db.appPool,
+          who,
+          conversation,
+          replayed,
+          ['hybrid'],
+          10,
+          embedder,
+          undefined,
+          { crossEncoder, crossEncoderWeight: weight, crossEncoderDepth: ceDepth },
+        );
+        all.push(
+          ...scored.map((r) => ({
+            ...r,
+            strategy: `hybrid+ce@${weight}` as QuestionResult['strategy'],
+          })),
+        );
+      }
+    }
   }
   rows = aggregate(all);
   console.log(`\nLoCoMo: ${conversations.length} conversation(s)\n` + format(rows));
