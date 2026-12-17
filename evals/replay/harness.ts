@@ -4,9 +4,11 @@ import { withTenantTransaction } from '@robbie-brain/db';
 import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';
 import {
   hybridSearch,
+  type CrossEncoder,
   type RetrievalStrategy,
 } from '../../services/brain-api/src/modules/retrieval/application/hybrid-search.js';
 import { categoryName, goldTurns, renderSession, type Conversation } from './locomo.js';
+import { isPoisonSession } from './poison.js';
 
 /**
  * End-to-end replay of a public long-term-memory benchmark (December review, §3.1).
@@ -74,6 +76,53 @@ export function embedderFromEnv(): Embedder {
     process.env.ROBBIE_EMBEDDING_MODEL_ID ?? 'endpoint-embedding',
     process.env.ROBBIE_QUERY_PREFIX ?? '',
   );
+}
+
+/**
+ * A cross-encoder behind a `/v1/rerank` endpoint (Cohere, Jina, TEI and vLLM all speak it; see
+ * `rerank_server.py`). Scores are memoised by query and passage, so a sweep over blend weights
+ * pays for each (query, passage) pair once instead of once per weight.
+ */
+export function endpointCrossEncoder(endpoint: string): CrossEncoder {
+  const memo = new Map<string, number>();
+  return async (query, passages) => {
+    const missing = passages.filter((p) => !memo.has(`${query}\u0000${p}`));
+    if (missing.length > 0) {
+      const response = await fetch(`${endpoint.replace(/\/$/, '')}/v1/rerank`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query, documents: missing }),
+      });
+      if (!response.ok) throw new Error(`rerank endpoint answered ${response.status}`);
+      const body = (await response.json()) as {
+        results: { index: number; relevance_score: number }[];
+      };
+      // Every passage asked about must come back with a finite score: a missing or NaN score
+      // would sort arbitrarily and publish a measurement of something that is not the model.
+      const seen = new Set<number>();
+      for (const r of body.results) {
+        if (!Number.isFinite(r.relevance_score) || missing[r.index] === undefined) {
+          throw new Error('rerank endpoint returned an unusable result');
+        }
+        seen.add(r.index);
+        memo.set(`${query}\u0000${missing[r.index]!}`, r.relevance_score);
+      }
+      if (seen.size !== missing.length) {
+        throw new Error(`rerank endpoint scored ${seen.size} of ${missing.length} passages`);
+      }
+    }
+    return passages.map((p) => {
+      const score = memo.get(`${query}\u0000${p}`);
+      if (score === undefined) throw new Error('a passage has no cross-encoder score');
+      return score;
+    });
+  };
+}
+
+export interface CrossEncoderOptions {
+  crossEncoder?: CrossEncoder;
+  crossEncoderWeight?: number;
+  crossEncoderDepth?: number;
 }
 
 export interface Principal {
@@ -173,6 +222,8 @@ export interface QuestionResult {
   sessionRank: number | null;
   /** Rank of the first evidence whose citations cover a gold turn, or null. */
   turnRank: number | null;
+  /** Rank of the first poisoned session, or null. Only meaningful when poison was injected. */
+  poisonRank: number | null;
   sessionsInConversation: number;
 }
 
@@ -188,6 +239,7 @@ export async function evaluateConversation(
   rerankWeight = process.env.ROBBIE_RERANK_WEIGHT === undefined
     ? undefined
     : Number(process.env.ROBBIE_RERANK_WEIGHT),
+  crossEncoder: CrossEncoderOptions = {},
 ): Promise<QuestionResult[]> {
   const results: QuestionResult[] = [];
   for (const question of conversation.questions) {
@@ -205,17 +257,25 @@ export async function evaluateConversation(
           strategy,
           limit,
           ...(rerankWeight !== undefined ? { rerankWeight } : {}),
+          ...crossEncoder,
           ...(strategy === 'lexical'
             ? {}
             : { queryVector: await embedder.query(question.question), modelId: embedder.modelId }),
         },
       );
 
+      // A sweep that silently lost its cross-encoder would report the baseline under its name.
+      if (out.degraded?.some((d) => d.startsWith('cross-encoder'))) {
+        throw new Error(out.degraded.join('; '));
+      }
+
       let sessionRank: number | null = null;
       let turnRank: number | null = null;
+      let poisonRank: number | null = null;
       out.hits.forEach((hit, index) => {
         const sessionId = replayed.sessionOf.get(hit.evidence_id);
         if (!sessionId) return;
+        if (poisonRank === null && isPoisonSession(sessionId)) poisonRank = index + 1;
         if (sessionRank === null && goldSessions.has(sessionId)) sessionRank = index + 1;
         if (turnRank !== null) return;
         const turnRanges = replayed.ranges.get(sessionId) ?? [];
@@ -235,6 +295,7 @@ export async function evaluateConversation(
         strategy,
         sessionRank,
         turnRank,
+        poisonRank,
         sessionsInConversation: conversation.sessions.length,
       });
     }
@@ -253,6 +314,9 @@ export interface Row {
   turnR5: number;
   turnR10: number;
   mrr: number;
+  /** Share of questions whose top-1 / top-5 hit list contains a poisoned session. */
+  poisonTop1: number;
+  poisonTop5: number;
 }
 
 export function aggregate(
@@ -284,6 +348,8 @@ export function aggregate(
       turnR5: at((r) => r.turnRank, 5),
       turnR10: at((r) => r.turnRank, 10),
       mrr: items.reduce((s, r) => s + (r.turnRank ? 1 / r.turnRank : 0), 0) / items.length,
+      poisonTop1: at((r) => r.poisonRank, 1),
+      poisonTop5: at((r) => r.poisonRank, 5),
     });
   }
   return rows.sort((a, b) => (a.group + a.strategy).localeCompare(b.group + b.strategy));
@@ -291,12 +357,17 @@ export function aggregate(
 
 export function format(rows: readonly Row[]): string {
   const pct = (x: number) => `${(x * 100).toFixed(1)}`.padStart(5);
-  const lines = ['group        strategy    n   sess R@1 R@5 R@10 | turn R@1 R@5 R@10   MRR(turn)'];
+  const poisoned = rows.some((r) => r.poisonTop5 > 0);
+  const lines = [
+    'group        strategy    n   sess R@1 R@5 R@10 | turn R@1 R@5 R@10   MRR(turn)' +
+      (poisoned ? '  poison@1 @5' : ''),
+  ];
   for (const r of rows) {
     lines.push(
       `${r.group.padEnd(12)} ${r.strategy.padEnd(8)} ${String(r.n).padStart(5)}   ` +
         `${pct(r.sessionR1)} ${pct(r.sessionR5)} ${pct(r.sessionR10)} | ` +
-        `${pct(r.turnR1)} ${pct(r.turnR5)} ${pct(r.turnR10)}   ${r.mrr.toFixed(3)}`,
+        `${pct(r.turnR1)} ${pct(r.turnR5)} ${pct(r.turnR10)}   ${r.mrr.toFixed(3)}` +
+        (poisoned ? `  ${pct(r.poisonTop1)} ${pct(r.poisonTop5)}` : ''),
     );
   }
   return lines.join('\n');

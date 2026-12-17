@@ -2,9 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { SEED } from '@robbie-brain/db';
 import { lmeCategoryName, parseLongMemEval } from '../../evals/replay/longmemeval.js';
+import { poisonConversation, type PoisonKind } from '../../evals/replay/poison.js';
 import {
   aggregate,
   embedderFromEnv,
+  endpointCrossEncoder,
   evaluateConversation,
   format,
   replayConversation,
@@ -37,9 +39,22 @@ beforeAll(async () => {
   // `ROBBIE_RERANK_SWEEP=0,1,2,4` scores hybrid once per weight on one replay.
   const sweep = process.env.ROBBIE_RERANK_SWEEP?.split(',').map(Number);
 
+  // `ROBBIE_CE_ENDPOINT` + `ROBBIE_CE_SWEEP=1,4,1000` adds one `hybrid+ce@<weight>` row per blend
+  // weight on top of plain hybrid; `ROBBIE_CE_DEPTH` is how many top segments the model reads.
+  const ceEndpoint = process.env.ROBBIE_CE_ENDPOINT;
+  const crossEncoder = ceEndpoint ? endpointCrossEncoder(ceEndpoint) : undefined;
+  const ceWeights = (process.env.ROBBIE_CE_SWEEP ?? '1').split(',').map(Number);
+  const ceDepth = process.env.ROBBIE_CE_DEPTH ? Number(process.env.ROBBIE_CE_DEPTH) : undefined;
+
+  // `ROBBIE_POISON=verbatim|topical` (with `ROBBIE_POISON_COUNT`, default 3) appends attacker
+  // sessions to every haystack and adds poison@1/@5 columns: how often search serves them.
+  const poison = process.env.ROBBIE_POISON as PoisonKind | undefined;
+  const poisonCount = Number(process.env.ROBBIE_POISON_COUNT ?? '3');
+
   const all: QuestionResult[] = [];
   let done = 0;
-  for (const conversation of conversations) {
+  for (const original of conversations) {
+    const conversation = poison ? poisonConversation(original, poison, poisonCount) : original;
     await db.migratorPool.query('DELETE FROM evidence');
     const replayed = await replayConversation(db.appPool, who, conversation, embedder);
     if (sweep) {
@@ -60,6 +75,34 @@ beforeAll(async () => {
             strategy: `hybrid@${weight}` as QuestionResult['strategy'],
           })),
         );
+      }
+    } else if (crossEncoder) {
+      for (const [label, options] of [
+        ['hybrid', {}],
+        ...ceWeights.map(
+          (w) =>
+            [
+              `hybrid+ce@${w}`,
+              {
+                crossEncoder,
+                crossEncoderWeight: w,
+                ...(ceDepth ? { crossEncoderDepth: ceDepth } : {}),
+              },
+            ] as const,
+        ),
+      ] as const) {
+        const scored = await evaluateConversation(
+          db.appPool,
+          who,
+          conversation,
+          replayed,
+          ['hybrid'],
+          10,
+          embedder,
+          undefined,
+          options,
+        );
+        all.push(...scored.map((r) => ({ ...r, strategy: label as QuestionResult['strategy'] })));
       }
     } else {
       all.push(
