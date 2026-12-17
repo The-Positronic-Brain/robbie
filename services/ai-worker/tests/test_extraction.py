@@ -18,8 +18,10 @@ class FakeChat:
     def __init__(self, reply: str) -> None:
         self.reply = reply
         self.seen_user: str | None = None
+        self.seen_system: str | None = None
 
     def complete(self, system: str, user: str) -> str:
+        self.seen_system = system
         self.seen_user = user
         return self.reply
 
@@ -95,3 +97,14 @@ def test_a_segment_cannot_close_its_own_cage() -> None:
 def test_no_segments_is_refused() -> None:
     with pytest.raises(ValueError):
         extract_claims(FakeChat(reply(GOOD)), [])
+
+
+def test_asks_for_statements_in_the_note_language() -> None:
+    # A Spanish note reviewed as English statements is a translation the person never wrote,
+    # and quotes in one language under statements in another read as a mismatch. The model was
+    # doing exactly that (Qwen3-14B, extract-v2) on notes captured from a phone.
+    chat = FakeChat(reply(GOOD))
+    extract_claims(chat, SEGMENTS)
+    assert chat.seen_system is not None
+    assert "language of the segment" in chat.seen_system
+    assert "Never translate" in chat.seen_system

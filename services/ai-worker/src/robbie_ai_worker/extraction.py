@@ -24,7 +24,7 @@ from typing import Any, Protocol
 
 import httpx
 
-PROMPT_VERSION = "extract-v2"
+PROMPT_VERSION = "extract-v3"
 
 SYSTEM_PROMPT = """You extract factual claims from notes for a personal knowledge system.
 
@@ -41,6 +41,8 @@ For each distinct, self-contained claim the text states, return:
   confidence  0 to 1, how clearly the text states it
 
 Rules:
+- Write each statement in the language of the segment it came from. Never translate: a note
+  in Spanish yields statements in Spanish, so the person reviews their own words.
 - Only claims the text actually states. Do not infer, summarise opinions as facts, or add
   background knowledge.
 - The quote must be a contiguous copy of the segment text. If you cannot quote it, omit the claim.

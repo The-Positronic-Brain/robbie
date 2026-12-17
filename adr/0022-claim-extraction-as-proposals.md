@@ -20,7 +20,9 @@ the text. A reviewer shown a citation trusts it.
 ## Decision
 
 An `extract_claims` AI job carries the segments of a freshly indexed capture (the redacted
-`egress_text`, ADR 0021). The ai-worker asks an OpenAI-compatible chat endpoint, selected by
+`egress_text`, ADR 0021). A voice note gets the same job once its transcript is applied: the
+server enqueues `transcript.extract`, and brain-worker, which is where the operator's switch is
+read for typed and spoken notes alike, turns it into `extract_claims` or into nothing. The ai-worker asks an OpenAI-compatible chat endpoint, selected by
 configuration, for `{statement, claim_type, segment_id, quote, confidence}` items at temperature
 0, with the text delimited and declared to be data.
 
@@ -71,3 +73,8 @@ a worker without them does not announce the capability. The service principal mu
   bounded below at 68.9% by a proxy and has not been judged by a person. Prompt `extract-v1`
   scored 49.9% / 41.0% on its tuning sessions; the change to v2 is why the version is recorded
   on every proposal.
+- Prompt `extract-v3` (2026-12-17) adds one rule: statements are written in the language of the
+  segment, never translated. `extract-v2` turned Spanish notes from a phone into English
+  statements. The figures above are for `extract-v2` on English sessions and have not been
+  rerun with v3. A person correcting a transcript does not re-run extraction; claims already
+  proposed from the misheard words stay in review until someone decides them.
