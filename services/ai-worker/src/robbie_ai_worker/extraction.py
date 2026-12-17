@@ -19,10 +19,13 @@ runs — Ollama, llama.cpp, vLLM, or a hosted one — selected by configuration,
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Protocol
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "extract-v4"
 
@@ -234,7 +237,10 @@ def extract(chat: ChatClient, segments: list[dict[str, str]]) -> dict[str, Any]:
     claims = extract_claims(chat, segments)
     try:
         entities = extract_entities(chat, [claim["statement"] for claim in claims])
-    except (ValueError, httpx.HTTPError):
+    except Exception as error:  # noqa: BLE001 - any failure here must not cost the claims
+        # Not only bad JSON: an endpoint that answers in an unexpected shape raises KeyError or
+        # TypeError from the client, and that is no reason to lose what was already extracted.
+        logger.warning("entity extraction failed, claims kept without entities: %s", error)
         entities = []
     return {"claims": claims, "entities": entities}
 

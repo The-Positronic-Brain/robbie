@@ -518,6 +518,55 @@ describe('ADR 0022 — extract_claims over the wire', () => {
     expect(linked.rows).toEqual([{ canonical_name: 'Tomas' }]);
   });
 
+  it('drops malformed entities instead of failing valid claims', async () => {
+    const text = 'The archive migration finishes before the audit.';
+    const segmentId = await createSegment(text);
+    await withTenantTransaction(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },
+      (client) =>
+        client.query(
+          `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                                required_capability)
+           VALUES ($1,$2,'extract_claims',$3::jsonb,'internal','extract_claims')`,
+          [ORG, SPACE, JSON.stringify({ segments: [{ segment_id: segmentId, text }] })],
+        ),
+    );
+    const registered = await post('/v1/workers/register', {
+      name: 'sloppy-extractor',
+      capabilities: ['extract_claims'],
+      sensitivity_ceiling: 'internal',
+    });
+    const lease = await post('/v1/workers/jobs/lease', {
+      worker_id: registered.json().worker_id,
+      capabilities: ['extract_claims'],
+      max_jobs: 5,
+    });
+    const job = lease
+      .json()
+      .jobs.find((j: { job_type: string }) => j.job_type === 'extract_claims');
+    const completion = await post(`/v1/workers/jobs/${job.id}/complete`, {
+      output: {
+        claims: [
+          {
+            statement: 'The archive migration finishes before the audit.',
+            segment_id: segmentId,
+            quote: 'archive migration finishes before the audit',
+          },
+        ],
+        // Over the schema's limit: the list goes, the claim stays.
+        entities: Array.from({ length: 61 }, (_, i) => ({ name: `Name ${i}`, kind: 'person' })),
+      },
+      model_id: 'test-model',
+      prompt_version: 'extract-v4+entities-v1',
+    });
+    expect(completion.statusCode, completion.body).toBe(200);
+    const claims = await db.migratorPool.query(
+      `SELECT 1 FROM claims WHERE statement = 'The archive migration finishes before the audit.'`,
+    );
+    expect(claims.rows).toHaveLength(1);
+  });
+
   it('refuses an extract_claims result that does not match the schema', async () => {
     await withTenantTransaction(
       db.appPool,

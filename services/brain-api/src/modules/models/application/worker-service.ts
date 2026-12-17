@@ -322,7 +322,19 @@ export async function completeJob(
   }
 
   if (job.job_type === 'extract_claims') {
-    if (!Value.Check(ExtractClaimsJobOutput, completion.output)) {
+    // Entities are optional and only connect claims (ADR 0025): a malformed list is dropped,
+    // not allowed to fail an extraction whose claims are valid.
+    let output: unknown = completion.output;
+    if (
+      output !== null &&
+      typeof output === 'object' &&
+      'entities' in output &&
+      !Value.Check(ExtractClaimsJobOutput, output)
+    ) {
+      const { entities: _dropped, ...withoutEntities } = output as Record<string, unknown>;
+      if (Value.Check(ExtractClaimsJobOutput, withoutEntities)) output = withoutEntities;
+    }
+    if (!Value.Check(ExtractClaimsJobOutput, output)) {
       return recordFailure(
         pool,
         job,
@@ -336,9 +348,9 @@ export async function completeJob(
       pool,
       job as never,
       worker,
-      (completion.output as ExtractClaimsJobOutput).claims,
+      (output as ExtractClaimsJobOutput).claims,
       { modelId: completion.modelId, promptVersion: completion.promptVersion },
-      (completion.output as ExtractClaimsJobOutput).entities ?? [],
+      (output as ExtractClaimsJobOutput).entities ?? [],
     );
     await withSystemTransaction(pool, async (client) => {
       await holdJobLease(client, job, worker.servicePrincipalId);

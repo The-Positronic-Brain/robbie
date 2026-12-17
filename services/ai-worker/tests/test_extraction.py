@@ -205,6 +205,21 @@ def test_a_failed_entity_call_keeps_the_claims() -> None:
     assert result["entities"] == []
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [KeyError("choices"), TypeError("NoneType is not subscriptable"), IndexError("0")],
+)
+def test_an_entity_reply_in_an_unexpected_shape_keeps_the_claims(failure: Exception) -> None:
+    result = extract(ScriptedChat(reply(GOOD), failure), SEGMENTS)
+    assert len(result["claims"]) == 1
+    assert result["entities"] == []
+
+
+def test_entities_that_are_not_a_list_are_ignored() -> None:
+    result = extract(ScriptedChat(reply(GOOD), json.dumps({"entities": {"name": "X"}})), SEGMENTS)
+    assert result["entities"] == []
+
+
 def test_no_claims_means_no_entity_call() -> None:
     chat = ScriptedChat(reply())
     assert extract(chat, SEGMENTS) == {"claims": [], "entities": []}
