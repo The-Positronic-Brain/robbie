@@ -67,6 +67,26 @@ async function appliedVersions(pool: Pool): Promise<Map<string, string>> {
 const checksum = (sql: string) => createHash('sha256').update(sql).digest('hex');
 
 /**
+ * Earlier checksums of a migration whose file changed in a comment only, accepted as the same
+ * migration.
+ *
+ * The rule below stays: editing applied SQL is an error. This is the record of the one time it
+ * happened anyway — the package rename to `@robbie-brain` touched a comment in 0021, so a
+ * database migrated before the rename refused every later migration. The SQL that runs is
+ * byte-for-byte the same apart from that comment. Add to this list only for a change that
+ * cannot alter what the migration does, and say what changed.
+ */
+const EQUIVALENT_CHECKSUMS: Record<string, readonly string[]> = {
+  // 0021_attention: "@robbie/domain" -> "@robbie-brain/domain" in a comment (2026-12-16).
+  '0021': ['8c9acd2803e2af614405466f52c31639dd1d1c1518ad46da37f184f278eb1cbc'],
+};
+
+/** Whether a recorded checksum is this file's, or a recorded comment-only predecessor of it. */
+export function sameMigration(version: string, recorded: string, current: string): boolean {
+  return recorded === current || (EQUIVALENT_CHECKSUMS[version] ?? []).includes(recorded);
+}
+
+/**
  * Apply every pending migration, each in its own transaction so a failure leaves the database
  * at the last good version rather than half-migrated.
  *
@@ -85,7 +105,7 @@ export async function migrateUp(pool: Pool, dir?: string): Promise<string[]> {
     const previous = applied.get(migration.version);
 
     if (previous !== undefined) {
-      if (previous !== sum) {
+      if (!sameMigration(migration.version, previous, sum)) {
         throw new Error(
           `Migration ${migration.name} was already applied but its file has changed ` +
             `(recorded ${previous.slice(0, 12)}, found ${sum.slice(0, 12)}). ` +
