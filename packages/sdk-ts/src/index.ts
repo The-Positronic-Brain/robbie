@@ -582,7 +582,7 @@ export interface BeliefGraphView {
   edges: {
     source: string;
     target: string;
-    kind: 'supports' | 'depends_on' | 'contradicts' | 'in_mission';
+    kind: 'supports' | 'refutes' | 'depends_on' | 'contradicts' | 'in_mission';
     detail: string | null;
   }[];
   truncated: boolean;

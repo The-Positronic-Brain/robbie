@@ -111,6 +111,33 @@ describe('the belief graph', () => {
     expect(graph.truncated).toBe(false);
   });
 
+  it('draws evidence that counts against a claim as refuting it, not supporting it', async () => {
+    const against = await withTenantTransaction(db.appPool, ctx, async (client) => {
+      const ev = await client.query<{ id: string }>(
+        `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state)
+         VALUES ($1,$2,'text','Supplier email','available') RETURNING id`,
+        [ORG, SPACE],
+      );
+      const seg = await client.query<{ id: string }>(
+        `INSERT INTO document_segments (organization_id, space_id, evidence_id, ordinal, content)
+         VALUES ($1,$2,$3,0,'Hiring cannot start before March.') RETURNING id`,
+        [ORG, SPACE, ev.rows[0]!.id],
+      );
+      return { evidence: ev.rows[0]!.id, segment: seg.rows[0]!.id };
+    });
+    await db.migratorPool.query(
+      `INSERT INTO claim_support (organization_id, space_id, claim_id, evidence_id, segment_id,
+                                  support_type)
+       VALUES ($1,$2,$3,$4,$5,'refutes')`,
+      [ORG, SPACE, derived, against.evidence, against.segment],
+    );
+    const graph = await getBeliefGraph(db.appPool, ctx);
+    const edges = graph.edges.filter((e) => e.source === against.evidence);
+    expect(edges).toEqual([
+      { source: against.evidence, target: derived, kind: 'refutes', detail: 'refutes' },
+    ]);
+  });
+
   it('leaves out a withdrawn claim and every line to it', async () => {
     const graph = await getBeliefGraph(db.appPool, ctx);
     expect(graph.nodes.map((n) => n.id)).not.toContain(withdrawn);
@@ -122,7 +149,8 @@ describe('the belief graph', () => {
     const graph = await getBeliefGraph(db.appPool, ctx, { limit: 1 });
     expect(graph.nodes.filter((n) => n.kind === 'claim').map((n) => n.id)).toEqual([derived]);
     expect(graph.truncated).toBe(true);
-    expect(graph.edges).toEqual([]);
+    // Only edges with both ends drawn: nothing to the premise that was cut.
+    expect(graph.edges.filter((e) => e.target === premise || e.source === premise)).toEqual([]);
   });
 
   it('shows another tenant nothing of this one', async () => {

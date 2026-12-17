@@ -239,7 +239,7 @@ async function selectBeliefs(
 
 /** Kinds of node in the belief graph. Entities (people, projects) are not extracted yet. */
 export type GraphNodeKind = 'claim' | 'evidence' | 'mission';
-export type GraphEdgeKind = 'supports' | 'depends_on' | 'contradicts' | 'in_mission';
+export type GraphEdgeKind = 'supports' | 'refutes' | 'depends_on' | 'contradicts' | 'in_mission';
 
 export interface BeliefGraph {
   nodes: {
@@ -377,7 +377,9 @@ export async function getBeliefGraph(
       ...support.rows.map((r) => ({
         source: r.evidence_id,
         target: r.claim_id,
-        kind: 'supports' as const,
+        // Evidence can count against a claim (`refutes`); drawing it as support would show the
+        // opposite of what the record says.
+        kind: r.support_type === 'refutes' ? ('refutes' as const) : ('supports' as const),
         detail: r.support_type,
       })),
       ...dependencies.rows.map((d) => ({
