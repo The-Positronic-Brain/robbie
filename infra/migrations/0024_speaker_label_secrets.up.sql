@@ -70,6 +70,11 @@ UPDATE document_segments
 -- workers (or let the leases finish or expire) and run the migration again. Nothing above has
 -- been committed when this raises.
 --
+-- "Held" means what it means to the queue: a lease whose `lease_until` has passed is free to be
+-- leased again (lease_ai_jobs, migration 0016), and the server refuses a completion on it
+-- (resolve_leased_job requires an unexpired lease). Such a job is treated as queued and raised
+-- below, so a lease left behind by a worker that stopped cannot block this migration forever.
+--
 -- Writes to ai_jobs wait until this transaction ends, so no job can be leased between the check
 -- and the update below. Reads go on; the wait lasts as long as this migration does.
 LOCK TABLE ai_jobs IN EXCLUSIVE MODE;
@@ -81,6 +86,7 @@ BEGIN
   SELECT count(*) INTO held
     FROM ai_jobs j
    WHERE j.status = 'leased'
+     AND j.lease_until >= now()
      AND j.sensitivity <> 'secret'
      AND EXISTS (
        SELECT 1 FROM document_segments s
@@ -99,7 +105,7 @@ $$;
 
 UPDATE ai_jobs j
    SET sensitivity = 'secret', updated_at = now()
- WHERE j.status IN ('pending', 'failed')
+ WHERE (j.status IN ('pending', 'failed') OR (j.status = 'leased' AND j.lease_until < now()))
    AND j.sensitivity <> 'secret'
    AND EXISTS (
      SELECT 1 FROM document_segments s

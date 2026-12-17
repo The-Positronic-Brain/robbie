@@ -221,11 +221,11 @@ describe('Migration 0024 — speaker labels are scanned too', () => {
     await expect(db.migratorPool.query(sql)).rejects.toThrow(/leased right now/);
     expect((await classification(id)).evidence).toBe('internal');
 
-    // Once the lease is over (here: it expired and the job went back to the queue), it runs.
+    // Once the lease has expired it runs, even though nothing has put the job back in the queue
+    // yet: a worker that stopped must not block the migration forever. The expired job is
+    // raised like a queued one, which is how the queue already treats it.
     await db.migratorPool.query(
-      `UPDATE ai_jobs SET status = 'pending', leased_by_worker = NULL, leased_at = NULL,
-                          lease_until = NULL
-        WHERE leased_by_worker = $1`,
+      `UPDATE ai_jobs SET lease_until = now() - interval '1 minute' WHERE leased_by_worker = $1`,
       [leasedTo],
     );
     await db.migratorPool.query(sql);
