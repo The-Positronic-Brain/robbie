@@ -1213,6 +1213,39 @@ describe('ADR 0022 — a voice note is offered for review like a typed one', () 
       const sent = jobs[0]!.payload.segments;
       // Who said each line travels with it, so one voice's "I" is not read as another's.
       expect(sent.map((segment) => segment.speaker)).toEqual(['speaker_1', 'speaker_2']);
+
+      // A label is text a person can type when correcting the transcript, so a secret in it
+      // is redacted on the way out like one in the words.
+      await correct(evidenceId, [{ id: lines[1]!.id, speaker: `ops ${key}` }]);
+      await withTenantTransaction(db.appPool, ctx(), async (client) => {
+        await client.query(
+          `DELETE FROM ai_jobs WHERE job_type = 'extract_claims'
+             AND payload -> 'segments' @> jsonb_build_array(
+                   jsonb_build_object('segment_id', $1::text))`,
+          [lines[0]!.id],
+        );
+      });
+      const { enqueueClaimExtraction } =
+        await import('../../services/brain-worker/src/extraction.js');
+      await withTenantTransaction(db.appPool, ctx(), async (client) => {
+        await enqueueClaimExtraction(
+          client,
+          {
+            id: crypto.randomUUID(),
+            organizationId: ORG,
+            spaceId: SPACE,
+            jobType: 'transcript.extract',
+            payload: { evidence_id: evidenceId },
+            attempts: 1,
+            maxAttempts: 3,
+            traceId: null,
+          },
+          evidenceId,
+        );
+      });
+      const relabelled = (await extractJobsFor(evidenceId))[0]!.payload.segments[1]!.speaker;
+      expect(relabelled).not.toContain(key);
+      expect(relabelled).toContain('[REDACTED:aws_access_key]');
       expect(sent.map((segment) => segment.segment_id)).toEqual(lines.map((line) => line.id));
       expect(sent[0]!.text).toBe('the supplier pays the contractor before the twentieth');
       // A secret spoken aloud is still a secret: the model sees the redacted line (ADR 0021).
