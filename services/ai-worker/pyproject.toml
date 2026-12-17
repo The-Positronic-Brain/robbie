@@ -30,12 +30,12 @@ transcription = ["faster-whisper>=1.1", "av>=12,<19"]
 # `use_auth_token` argument, and it points at a new set of gated repositories. Moving to it is
 # a decision with its own ADR entry, not a version range that quietly drifts across it.
 #
-# `huggingface_hub<1` belongs to the same pin. pyannote 3.x calls `hf_hub_download` with
+# `huggingface_hub<3` belongs to the same pin. pyannote 3.x calls `hf_hub_download` with
 # `use_auth_token`, an argument that library never had — it was translated to `token` by the
 # `@validate_hf_hub_args` decorator, and 1.0 removed the translation. Without the bound the
 # worker installs cleanly, imports pyannote cleanly, and then fails to fetch the pipeline with
 # `hf_hub_download() got an unexpected keyword argument 'use_auth_token'`.
-diarization = ["pyannote.audio>=3.3,<4", "huggingface_hub<1"]
+diarization = ["pyannote.audio>=3.3,<4", "huggingface_hub<3"]
 
 [project.scripts]
 robbie-ai-worker = "robbie_ai_worker.main:run"
