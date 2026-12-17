@@ -132,3 +132,62 @@ describe('§11.4 — secrets never reach an AI job', () => {
     expect(rows.every((r) => r.egress_text === null)).toBe(true);
   });
 });
+
+describe('Migration 0024 — speaker labels are scanned too', () => {
+  const classification = async (evidenceId: string) => {
+    const { rows } = await db.migratorPool.query<{
+      evidence: string;
+      segment: string;
+      kinds: string[] | null;
+      egress: string | null;
+      speaker: string | null;
+    }>(
+      `SELECT e.sensitivity AS evidence, s.sensitivity AS segment, s.secret_kinds AS kinds,
+              s.egress_text AS egress, s.speaker
+         FROM document_segments s JOIN evidence e ON e.id = s.evidence_id
+        WHERE s.evidence_id = $1`,
+      [evidenceId],
+    );
+    return rows[0]!;
+  };
+
+  it('classifies a note whose speaker label carries a secret, from any writer', async () => {
+    const id = await capture('the quarterly numbers look fine');
+    expect((await classification(id)).evidence).toBe('internal');
+
+    // A writer that skips the application checks: the trigger is the guarantee.
+    await db.migratorPool.query(
+      `UPDATE document_segments SET speaker = $2 WHERE evidence_id = $1`,
+      [id, `ops ${AWS}`],
+    );
+    const after = await classification(id);
+    expect(after.evidence).toBe('secret');
+    expect(after.segment).toBe('secret');
+    expect(after.kinds).toEqual(['aws_access_key']);
+    // The label is evidence and is not rewritten; only content has an egress form.
+    expect(after.speaker).toBe(`ops ${AWS}`);
+    expect(after.egress).toBeNull();
+  });
+
+  it('classifies a secret kept in the machine label a person replaced', async () => {
+    const id = await capture('the deploy went out on time');
+    await db.migratorPool.query(
+      `UPDATE document_segments SET speaker = 'Ana', original_speaker = $2 WHERE evidence_id = $1`,
+      [id, GITHUB],
+    );
+    const after = await classification(id);
+    expect(after.evidence).toBe('secret');
+    expect(after.kinds).toEqual(['github_token']);
+  });
+
+  it('leaves an ordinary label alone', async () => {
+    const id = await capture('lunch is at noon');
+    await db.migratorPool.query(
+      `UPDATE document_segments SET speaker = 'speaker_2' WHERE evidence_id = $1`,
+      [id],
+    );
+    const after = await classification(id);
+    expect(after.evidence).toBe('internal');
+    expect(after.kinds).toBeNull();
+  });
+});
