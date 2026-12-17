@@ -4,7 +4,7 @@
 # migrations. It talks to brain-api over HTTP and nothing else, which is the whole point of
 # keeping it outside the trust boundary.
 
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 
