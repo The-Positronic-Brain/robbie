@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie-brain/db';
+import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
 import type { ClaimProvenance } from '@robbie-brain/contracts';
 import { notFound } from '../../../platform/problem.js';
 import type { QueryContext } from '../../missions/application/queries.js';
@@ -178,52 +178,229 @@ export async function getBeliefsAsOf(
    */
   order: 'oldest' | 'newest';
 }> {
-  return withTenantTransaction(pool, ctx, async (client) => {
-    const now = (await client.query<{ now: string }>('SELECT now()::text AS now')).rows[0]!.now;
-    const knownAt = options.knownAt ?? now;
-    const validAt = options.validAt ?? knownAt;
+  return withTenantTransaction(pool, ctx, (client) => selectBeliefs(client, ctx, options));
+}
 
-    const limit = Math.min(options.limit ?? 100, 500);
-    const { rows } = await client.query<Record<string, unknown>>(
-      `WITH timed AS (
-         SELECT c.id, c.space_id, c.mission_id, c.statement, c.claim_type, c.confidence,
-                c.sensitivity, c.supersedes, c.superseded_by, c.retracted_at,
-                c.valid_from, c.valid_to, c.created_at,
-                COALESCE(
-                  (SELECT min(e.occurred_at) FROM events e
-                    WHERE e.aggregate_type = 'claim' AND e.aggregate_id = c.id
-                      AND e.event_type = 'claim.accepted'),
-                  -- A correction by a person is accepted at creation and emits no
-                  -- claim.accepted event of its own.
-                  CASE WHEN c.supersedes IS NOT NULL AND c.source_type = 'user'
-                       THEN c.created_at END
-                ) AS accepted_at,
-                (SELECT s.created_at FROM claims s WHERE s.id = c.superseded_by) AS superseded_at
-         FROM claims c
-         WHERE c.organization_id = $1
-           AND c.space_id = ANY($2::uuid[])
-           AND c.deleted_at IS NULL
-           AND c.review_state <> 'rejected'
-           AND ($3::uuid IS NULL OR c.mission_id = $3::uuid)
-       )
-       SELECT id, space_id, mission_id, statement, claim_type, confidence, sensitivity,
-              accepted_at, retracted_at, superseded_at, valid_from, valid_to
-       FROM timed
-       WHERE accepted_at IS NOT NULL AND accepted_at <= $4::timestamptz
-         AND (retracted_at IS NULL OR retracted_at > $4::timestamptz)
-         AND (superseded_at IS NULL OR superseded_at > $4::timestamptz)
-         AND (valid_from IS NULL OR valid_from <= $5::timestamptz)
-         AND (valid_to IS NULL OR valid_to > $5::timestamptz)
-       ORDER BY ${options.order === 'newest' ? 'accepted_at DESC, id DESC' : 'accepted_at, id'}
-       LIMIT $6`,
-      [ctx.organizationId, ctx.spaceIds, options.missionId ?? null, knownAt, validAt, limit + 1],
+type BeliefOptions = Parameters<typeof getBeliefsAsOf>[2];
+
+/** The body of [getBeliefsAsOf], inside a transaction the caller already holds. */
+async function selectBeliefs(
+  client: TenantClient,
+  ctx: QueryContext,
+  options: NonNullable<BeliefOptions>,
+): Promise<Awaited<ReturnType<typeof getBeliefsAsOf>>> {
+  const now = (await client.query<{ now: string }>('SELECT now()::text AS now')).rows[0]!.now;
+  const knownAt = options.knownAt ?? now;
+  const validAt = options.validAt ?? knownAt;
+
+  const limit = Math.min(options.limit ?? 100, 500);
+  const { rows } = await client.query<Record<string, unknown>>(
+    `WITH timed AS (
+       SELECT c.id, c.space_id, c.mission_id, c.statement, c.claim_type, c.confidence,
+              c.sensitivity, c.supersedes, c.superseded_by, c.retracted_at,
+              c.valid_from, c.valid_to, c.created_at,
+              COALESCE(
+                (SELECT min(e.occurred_at) FROM events e
+                  WHERE e.aggregate_type = 'claim' AND e.aggregate_id = c.id
+                    AND e.event_type = 'claim.accepted'),
+                -- A correction by a person is accepted at creation and emits no
+                -- claim.accepted event of its own.
+                CASE WHEN c.supersedes IS NOT NULL AND c.source_type = 'user'
+                     THEN c.created_at END
+              ) AS accepted_at,
+              (SELECT s.created_at FROM claims s WHERE s.id = c.superseded_by) AS superseded_at
+       FROM claims c
+       WHERE c.organization_id = $1
+         AND c.space_id = ANY($2::uuid[])
+         AND c.deleted_at IS NULL
+         AND c.review_state <> 'rejected'
+         AND ($3::uuid IS NULL OR c.mission_id = $3::uuid)
+     )
+     SELECT id, space_id, mission_id, statement, claim_type, confidence, sensitivity,
+            accepted_at, retracted_at, superseded_at, valid_from, valid_to
+     FROM timed
+     WHERE accepted_at IS NOT NULL AND accepted_at <= $4::timestamptz
+       AND (retracted_at IS NULL OR retracted_at > $4::timestamptz)
+       AND (superseded_at IS NULL OR superseded_at > $4::timestamptz)
+       AND (valid_from IS NULL OR valid_from <= $5::timestamptz)
+       AND (valid_to IS NULL OR valid_to > $5::timestamptz)
+     ORDER BY ${options.order === 'newest' ? 'accepted_at DESC, id DESC' : 'accepted_at, id'}
+     LIMIT $6`,
+    [ctx.organizationId, ctx.spaceIds, options.missionId ?? null, knownAt, validAt, limit + 1],
+  );
+  return {
+    known_at: knownAt,
+    valid_at: validAt,
+    items: rows.slice(0, limit),
+    truncated: rows.length > limit,
+    order: options.order ?? 'oldest',
+  };
+}
+
+/** Kinds of node in the belief graph. Entities (people, projects) are not extracted yet. */
+export type GraphNodeKind = 'claim' | 'evidence' | 'mission';
+export type GraphEdgeKind = 'supports' | 'depends_on' | 'contradicts' | 'in_mission';
+
+export interface BeliefGraph {
+  nodes: {
+    id: string;
+    kind: GraphNodeKind;
+    label: string;
+    space_id: string;
+    detail: string | null;
+    at: string | null;
+  }[];
+  edges: { source: string; target: string; kind: GraphEdgeKind; detail: string | null }[];
+  /** More claims were believed than `limit`; the newest were kept. */
+  truncated: boolean;
+}
+
+/**
+ * What the brain believes now, as a graph: accepted claims, the evidence that supports them,
+ * the missions they belong to, and how claims rest on or contradict one another.
+ *
+ * Built from the same belief set as `getBeliefsAsOf` (newest kept past the limit), in one
+ * transaction so the edges match the nodes. An edge appears only when both its ends are in
+ * the graph: a dependency on a claim since withdrawn is not drawn as a line to nowhere.
+ */
+export async function getBeliefGraph(
+  pool: Pool,
+  ctx: QueryContext,
+  options: { limit?: number } = {},
+): Promise<BeliefGraph> {
+  return withTenantTransaction(pool, ctx, async (client) => {
+    const beliefs = await selectBeliefs(client, ctx, {
+      order: 'newest',
+      limit: Math.min(options.limit ?? 200, 500),
+    });
+    const claims = beliefs.items as {
+      id: string;
+      space_id: string;
+      mission_id: string | null;
+      statement: string;
+      claim_type: string | null;
+      accepted_at: string | Date | null;
+    }[];
+    const claimIds = claims.map((c) => c.id);
+    const iso = (v: string | Date | null) =>
+      v === null ? null : v instanceof Date ? v.toISOString() : v;
+
+    const support = await client.query<{
+      claim_id: string;
+      evidence_id: string;
+      support_type: string;
+      space_id: string;
+      title: string | null;
+      kind: string;
+      source_type: string;
+      created_at: Date;
+    }>(
+      `SELECT DISTINCT ON (s.claim_id, s.evidence_id)
+              s.claim_id, s.evidence_id, s.support_type,
+              e.space_id, e.title, e.kind, e.source_type, e.created_at
+         FROM claim_support s
+         JOIN evidence e ON e.id = s.evidence_id
+        WHERE s.claim_id = ANY($1::uuid[]) AND s.deleted_at IS NULL
+          AND e.deleted_at IS NULL AND e.space_id = ANY($2::uuid[])
+        ORDER BY s.claim_id, s.evidence_id, s.created_at`,
+      [claimIds, ctx.spaceIds],
     );
-    return {
-      known_at: knownAt,
-      valid_at: validAt,
-      items: rows.slice(0, limit),
-      truncated: rows.length > limit,
-      order: options.order ?? 'oldest',
-    };
+    const dependencies = await client.query<{
+      dependent_claim_id: string;
+      depends_on_claim_id: string;
+      dependency_type: string;
+    }>(
+      `SELECT dependent_claim_id, depends_on_claim_id, dependency_type
+         FROM claim_dependencies
+        WHERE dependent_claim_id = ANY($1::uuid[]) AND depends_on_claim_id = ANY($1::uuid[])`,
+      [claimIds],
+    );
+    const contradictions = await client.query<{
+      claim_a_id: string;
+      claim_b_id: string;
+      status: string;
+    }>(
+      `SELECT claim_a_id, claim_b_id, status
+         FROM claim_contradictions
+        WHERE claim_a_id = ANY($1::uuid[]) AND claim_b_id = ANY($1::uuid[])`,
+      [claimIds],
+    );
+    const missionIds = [...new Set(claims.flatMap((c) => (c.mission_id ? [c.mission_id] : [])))];
+    const missions = await client.query<{
+      id: string;
+      space_id: string;
+      title: string;
+      state: string;
+      created_at: Date;
+    }>(
+      `SELECT id, space_id, title, state, created_at
+         FROM missions
+        WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL AND space_id = ANY($2::uuid[])`,
+      [missionIds, ctx.spaceIds],
+    );
+
+    const nodes: BeliefGraph['nodes'] = claims.map((c) => ({
+      id: c.id,
+      kind: 'claim',
+      label: c.statement,
+      space_id: c.space_id,
+      detail: c.claim_type,
+      at: iso(c.accepted_at),
+    }));
+    const evidenceSeen = new Set<string>();
+    for (const row of support.rows) {
+      if (evidenceSeen.has(row.evidence_id)) continue;
+      evidenceSeen.add(row.evidence_id);
+      nodes.push({
+        id: row.evidence_id,
+        kind: 'evidence',
+        label: row.title ?? `Untitled ${row.kind}`,
+        space_id: row.space_id,
+        detail: row.source_type,
+        at: row.created_at.toISOString(),
+      });
+    }
+    const missionSeen = new Set<string>();
+    for (const m of missions.rows) {
+      missionSeen.add(m.id);
+      nodes.push({
+        id: m.id,
+        kind: 'mission',
+        label: m.title,
+        space_id: m.space_id,
+        detail: m.state,
+        at: m.created_at.toISOString(),
+      });
+    }
+
+    const edges: BeliefGraph['edges'] = [
+      ...support.rows.map((r) => ({
+        source: r.evidence_id,
+        target: r.claim_id,
+        kind: 'supports' as const,
+        detail: r.support_type,
+      })),
+      ...dependencies.rows.map((d) => ({
+        source: d.dependent_claim_id,
+        target: d.depends_on_claim_id,
+        kind: 'depends_on' as const,
+        detail: d.dependency_type,
+      })),
+      ...contradictions.rows.map((c) => ({
+        source: c.claim_a_id,
+        target: c.claim_b_id,
+        kind: 'contradicts' as const,
+        detail: c.status,
+      })),
+      ...claims
+        .filter((c) => c.mission_id !== null && missionSeen.has(c.mission_id))
+        .map((c) => ({
+          source: c.id,
+          target: c.mission_id!,
+          kind: 'in_mission' as const,
+          detail: null,
+        })),
+    ];
+    return { nodes, edges, truncated: beliefs.truncated };
   });
 }

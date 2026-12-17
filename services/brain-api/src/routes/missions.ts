@@ -45,6 +45,7 @@ import {
   retractClaimHandler,
 } from '../modules/cognition/application/handlers.js';
 import {
+  getBeliefGraph,
   getBeliefsAsOf,
   getClaimProvenance,
   listClaimsForReview,
@@ -810,6 +811,29 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         ...(query.valid_at !== undefined ? { validAt: query.valid_at } : {}),
         ...(query.limit !== undefined ? { limit: query.limit } : {}),
       });
+    },
+  );
+
+  app.get(
+    '/v1/graph',
+    {
+      schema: {
+        operationId: 'getBeliefGraph',
+        description:
+          'What is believed now, as a graph: accepted claims, the evidence supporting them, ' +
+          'their missions, and dependency and contradiction edges between them. Past `limit` ' +
+          'claims the newest are kept and `truncated` is true. Edges join only nodes returned.',
+        querystring: Type.Object({
+          space_ids: Type.String(),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+        }),
+        response: { 400: ProblemDetails },
+      },
+    },
+    async (request) => {
+      const query = request.query as { space_ids: string; limit?: number };
+      const ctx = readContext(request, spaceIdsFrom(query.space_ids));
+      return getBeliefGraph(pool, ctx, query.limit !== undefined ? { limit: query.limit } : {});
     },
   );
 

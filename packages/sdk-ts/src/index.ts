@@ -224,6 +224,17 @@ export class RobbieClient {
     return this.#request<{ items: ReviewQueueClaim[] }>('GET', `/v1/claims/review-queue?${query}`);
   }
 
+  /**
+   * What is believed now, as a graph: accepted claims, the evidence supporting them, their
+   * missions, and dependency and contradiction edges. Past `limit` the newest claims are kept
+   * and `truncated` says so; an edge appears only when both its ends are in the graph.
+   */
+  beliefGraph(spaceIds: readonly string[], limit?: number) {
+    const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
+    if (limit !== undefined) query.set('limit', String(limit));
+    return this.#request<BeliefGraphView>('GET', `/v1/graph?${query}`);
+  }
+
   claimProvenance(claimId: string, spaceIds: readonly string[]) {
     return this.#request<ClaimProvenanceView>(
       'GET',
@@ -556,6 +567,25 @@ export interface ClaimProvenanceView {
   dependents: { claim_id: string; statement: string }[];
   contradictions: { id: string; other_claim_id: string; status: string }[];
   history: { sequence: number; event_type: string; occurred_at: string }[];
+}
+
+export interface BeliefGraphView {
+  nodes: {
+    id: string;
+    kind: 'claim' | 'evidence' | 'mission';
+    label: string;
+    space_id: string;
+    /** Claim type, evidence source type, or mission state. */
+    detail: string | null;
+    at: string | null;
+  }[];
+  edges: {
+    source: string;
+    target: string;
+    kind: 'supports' | 'depends_on' | 'contradicts' | 'in_mission';
+    detail: string | null;
+  }[];
+  truncated: boolean;
 }
 
 export interface RetractionResultView {
