@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: If you use Robbie in research, please cite it as below.
+title: 'Robbie: an open, self-hostable second brain where models propose and a person accepts'
+type: software
+authors:
+  - name: The Positronic Brain
+repository-code: https://github.com/The-Positronic-Brain/robbie
+license: AGPL-3.0-or-later
+keywords:
+  - agent memory
+  - second brain
+  - provenance
+  - retrieval
+  - memory poisoning
