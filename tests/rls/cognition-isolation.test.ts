@@ -59,6 +59,16 @@ beforeAll(async () => {
        VALUES ($1,$2,$3,$4)`,
       [org, space, derived.rows[0]!.id, premiseId],
     );
+    const entity = await db.migratorPool.query<{ id: string }>(
+      `INSERT INTO entities (organization_id, space_id, entity_type, canonical_name, name_key)
+       VALUES ($1,$2,'person',$3,$4) RETURNING id`,
+      [org, space, `${label} PERSON`, `${label.toLowerCase()} person`],
+    );
+    await db.migratorPool.query(
+      `INSERT INTO claim_entities (organization_id, space_id, claim_id, entity_id)
+       VALUES ($1,$2,$3,$4)`,
+      [org, space, premiseId, entity.rows[0]!.id],
+    );
     await db.migratorPool.query(
       `INSERT INTO open_loops (organization_id, space_id, mission_id, question)
        VALUES ($1,$2,$3,$4)`,
@@ -105,6 +115,8 @@ describe('§8.4 — no cross-tenant reads of cognitive state', () => {
     'open_loops',
     'decisions',
     'claim_dependencies',
+    'entities',
+    'claim_entities',
     'observations',
     'outcomes',
     'artifacts',
@@ -173,6 +185,34 @@ describe('§8.4 — no cross-tenant reads of cognitive state', () => {
     for (const bobRow of bobDependents.rows) {
       expect(ids).not.toContain(bobRow.id);
     }
+  });
+
+  it('forces row level security on the entity tables (0026)', async () => {
+    const { rows } = await db.migratorPool.query<{ relname: string; forced: boolean }>(
+      `SELECT relname, relforcerowsecurity AS forced FROM pg_class
+       WHERE relnamespace = 'public'::regnamespace
+         AND relname IN ('entities','claim_entities')`,
+    );
+    expect(rows).toHaveLength(2);
+    for (const table of rows) {
+      expect(table.forced, `${table.relname} must FORCE row level security`).toBe(true);
+    }
+  });
+
+  it('refuses to link a claim to another tenant entity, even with both visible ids', async () => {
+    const bobEntity = await db.migratorPool.query<{ id: string }>(
+      `SELECT id FROM entities WHERE space_id = $1 LIMIT 1`,
+      [SEED.bob.spaceId],
+    );
+    await expect(
+      withTenantTransaction(db.appPool, alice, async (client) =>
+        client.query(
+          `INSERT INTO claim_entities (organization_id, space_id, claim_id, entity_id)
+           VALUES ($1,$2,$3,$4)`,
+          [alice.organizationId, SEED.alice.spaceId, aliceClaimId, bobEntity.rows[0]!.id],
+        ),
+      ),
+    ).rejects.toThrow(/not visible|share one space/);
   });
 
   it('refuses to write a claim into another tenant space', async () => {

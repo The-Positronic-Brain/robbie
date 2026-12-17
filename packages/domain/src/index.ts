@@ -89,3 +89,15 @@ export {
   type InterruptionRefusal,
   type NotificationPriority,
 } from './attention.js';
+export {
+  ENTITY_KINDS,
+  MAX_ENTITIES_PER_CLAIM,
+  MAX_ENTITY_NAME,
+  cleanEntityName,
+  entityIsGrounded,
+  entityKey,
+  groundedEntities,
+  isEntityKind,
+  type EntityKind,
+  type ProposedEntity,
+} from './entities.js';

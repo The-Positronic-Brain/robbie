@@ -132,6 +132,19 @@ export const ExtractClaimsJobOutput = Type.Object({
       segment_id: Uuid,
       quote: Type.String({ minLength: 1, maxLength: 600 }),
       confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+      /**
+       * What the claim names (§9.4). Optional, so a worker from before entities is still
+       * valid; the server keeps only known kinds whose name occurs in the cited segment.
+       */
+      entities: Type.Optional(
+        Type.Array(
+          Type.Object({
+            name: Type.String({ minLength: 1, maxLength: 120 }),
+            kind: Type.String({ maxLength: 40 }),
+          }),
+          { maxItems: 20 },
+        ),
+      ),
     }),
     { maxItems: 50 },
   ),

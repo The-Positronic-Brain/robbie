@@ -1,5 +1,13 @@
 import type { TenantClient } from '@robbie-brain/db';
-import { claimIsAcceptable, collectDependents, orderContradictionPair } from '@robbie-brain/domain';
+import {
+  MAX_ENTITIES_PER_CLAIM,
+  claimIsAcceptable,
+  cleanEntityName,
+  collectDependents,
+  entityKey,
+  isEntityKind,
+  orderContradictionPair,
+} from '@robbie-brain/domain';
 import type { ClaimNode } from '@robbie-brain/domain';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
 import { badRequest, forbidden, notFound } from '../../../platform/problem.js';
@@ -69,6 +77,57 @@ export interface ProposeClaimPayload {
   jobId?: string;
   support?: SupportInput[];
   dependsOn?: string[];
+  /**
+   * People, organisations, projects and places the claim names (§9.4, migration 0026).
+   * Extraction grounds them in the source before they get here; this handler only refuses
+   * what could never be stored — an unknown kind or a name with nothing left in it.
+   */
+  entities?: { name: string; kind: string }[];
+}
+
+/**
+ * Link a claim to the entities it names, creating each entity the first time its space sees
+ * it. Matching is by key within the claim's own space; 0026's trigger refuses a link across
+ * spaces whatever this code does.
+ */
+async function linkEntities(
+  client: TenantClient,
+  input: { organizationId: string; spaceId: string; actorId: string | null },
+  claimId: string,
+  entities: readonly { name: string; kind: string }[],
+): Promise<number> {
+  const seen = new Set<string>();
+  let linked = 0;
+  for (const entity of entities) {
+    if (seen.size >= MAX_ENTITIES_PER_CLAIM) break;
+    const name = cleanEntityName(entity.name);
+    const key = entityKey(name);
+    if (!key || !isEntityKind(entity.kind) || seen.has(key)) continue;
+    seen.add(key);
+    // No conflict target: either unique index (the key, or 0008's type+name) means "it is
+    // already there", and the lookup below finds the live one or nothing.
+    await client.query(
+      `INSERT INTO entities (organization_id, space_id, entity_type, canonical_name, name_key,
+                             created_by)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT DO NOTHING`,
+      [input.organizationId, input.spaceId, entity.kind, name, key, input.actorId],
+    );
+    const { rows } = await client.query<{ id: string }>(
+      `SELECT id FROM entities WHERE space_id = $1 AND name_key = $2 AND deleted_at IS NULL`,
+      [input.spaceId, key],
+    );
+    const entityId = rows[0]?.id;
+    if (!entityId) continue;
+    const inserted = await client.query(
+      `INSERT INTO claim_entities (organization_id, space_id, claim_id, entity_id)
+       VALUES ($1,$2,$3,$4)
+       ON CONFLICT (claim_id, entity_id) DO NOTHING`,
+      [input.organizationId, input.spaceId, claimId, entityId],
+    );
+    linked += inserted.rowCount ?? 0;
+  }
+  return linked;
 }
 
 export async function proposeClaimHandler(
@@ -119,6 +178,17 @@ export async function proposeClaimHandler(
     },
     claim.id,
     support,
+  );
+
+  await linkEntities(
+    client,
+    {
+      organizationId: input.organizationId,
+      spaceId: input.spaceId,
+      actorId: input.actor.type === 'user' ? input.actor.id : null,
+    },
+    claim.id,
+    payload.entities ?? [],
   );
 
   // Dependency edges. These are what a later retraction walks, so recording them at proposal

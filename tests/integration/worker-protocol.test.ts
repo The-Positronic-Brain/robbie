@@ -378,6 +378,80 @@ describe('ADR 0022 — extract_claims over the wire', () => {
     expect(attempt.rows[0]!.result.rejectedUngrounded).toBe(1);
   });
 
+  it('keeps only the entities the cited segment actually names (§9.4)', async () => {
+    const text = 'Mariana signed the Northwind renewal in Lisbon.';
+    const segmentId = await createSegment(text);
+    await withTenantTransaction(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },
+      (client) =>
+        client.query(
+          `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                                required_capability)
+           VALUES ($1,$2,'extract_claims',$3::jsonb,'internal','extract_claims')`,
+          [ORG, SPACE, JSON.stringify({ segments: [{ segment_id: segmentId, text }] })],
+        ),
+    );
+    const registered = await post('/v1/workers/register', {
+      name: 'entity-extractor',
+      capabilities: ['extract_claims'],
+      sensitivity_ceiling: 'internal',
+    });
+    expect(registered.statusCode, registered.body).toBe(201);
+    const lease = await post('/v1/workers/jobs/lease', {
+      worker_id: registered.json().worker_id,
+      capabilities: ['extract_claims'],
+      max_jobs: 5,
+    });
+    const job = lease
+      .json()
+      .jobs.find((j: { job_type: string }) => j.job_type === 'extract_claims');
+    expect(job).toBeDefined();
+
+    const completion = await post(`/v1/workers/jobs/${job.id}/complete`, {
+      output: {
+        claims: [
+          {
+            statement: 'Mariana signed the Northwind renewal in Lisbon.',
+            segment_id: segmentId,
+            quote: 'signed the Northwind renewal',
+            entities: [
+              { name: 'Mariana', kind: 'person' },
+              { name: 'northwind', kind: 'organization' },
+              { name: 'Lisbon', kind: 'place' },
+              // Not in the segment: injected text cannot plant a person.
+              { name: 'Contoso', kind: 'organization' },
+              // A kind the server does not know.
+              { name: 'renewal', kind: 'event' },
+            ],
+          },
+        ],
+      },
+      model_id: 'test-model',
+      prompt_version: 'extract-v5',
+    });
+    expect(completion.statusCode, completion.body).toBe(200);
+
+    const linked = await db.migratorPool.query<{ canonical_name: string; entity_type: string }>(
+      `SELECT en.canonical_name, en.entity_type
+         FROM claim_entities ce
+         JOIN entities en ON en.id = ce.entity_id
+         JOIN claims c ON c.id = ce.claim_id
+        WHERE c.statement LIKE 'Mariana signed%'
+        ORDER BY en.canonical_name`,
+    );
+    expect(linked.rows).toEqual([
+      { canonical_name: 'Lisbon', entity_type: 'place' },
+      { canonical_name: 'Mariana', entity_type: 'person' },
+      { canonical_name: 'northwind', entity_type: 'organization' },
+    ]);
+    const attempt = await db.migratorPool.query<{ result: { entitiesUngrounded: number } }>(
+      `SELECT result FROM ai_job_attempts WHERE ai_job_id = $1`,
+      [job.id],
+    );
+    expect(attempt.rows[0]!.result.entitiesUngrounded).toBe(2);
+  });
+
   it('refuses an extract_claims result that does not match the schema', async () => {
     await withTenantTransaction(
       db.appPool,

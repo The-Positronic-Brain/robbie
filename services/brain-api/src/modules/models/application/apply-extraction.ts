@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
-import { normaliseStatement, quoteIsGrounded } from '@robbie-brain/domain';
+import { groundedEntities, normaliseStatement, quoteIsGrounded } from '@robbie-brain/domain';
 import { executeCommand } from '../../journal/application/command-bus.js';
 import { proposeClaimHandler } from '../../cognition/application/handlers.js';
 import { holdJobLease } from './lease-fence.js';
@@ -16,6 +16,8 @@ import { holdJobLease } from './lease-fence.js';
  *     shown);
  *   - the quotation must appear verbatim in that segment's text — fabricated provenance is
  *     rejected, not down-weighted;
+ *   - an entity the claim names is kept only if its name occurs in that segment, as whole
+ *     words: a model cannot introduce a person the note never mentioned;
  *   - a restatement of something already believed or proposed in the space is skipped, so a
  *     re-run or a re-ingest does not bury the review queue in duplicates.
  *
@@ -37,6 +39,8 @@ export interface ExtractionOutcome {
   rejectedUngrounded: number;
   rejectedUnknownSegment: number;
   duplicates: number;
+  /** Entities dropped from claims that were proposed: unknown kind, or not in the segment. */
+  entitiesUngrounded: number;
 }
 
 export interface ProposedFromModel {
@@ -45,6 +49,7 @@ export interface ProposedFromModel {
   segment_id: string;
   quote: string;
   confidence?: number | undefined;
+  entities?: { name: string; kind: string }[] | undefined;
 }
 
 const CLAIM_TYPES = new Set([
@@ -78,6 +83,7 @@ export async function applyExtraction(
     rejectedUngrounded: 0,
     rejectedUnknownSegment: 0,
     duplicates: 0,
+    entitiesUngrounded: 0,
   };
   const shown = new Map((job.payload.segments ?? []).map((s) => [s.segment_id, s.text]));
 
@@ -155,6 +161,11 @@ export async function applyExtraction(
       continue;
     }
     existing.set(key, RANK.indexOf(sensitivity as never));
+    const entities = groundedEntities(claim.entities, source);
+    outcome.entitiesUngrounded += entities.dropped;
+    // Part of the command key, for the same reason as sensitivity: a retry whose model names
+    // different entities carries a different payload and must not collide with the first.
+    const entityPart = entities.kept.map((e) => `${e.kind}:${e.name}`).join('|');
 
     await executeCommand(
       pool,
@@ -166,7 +177,8 @@ export async function applyExtraction(
         // retry whose model words things differently proposes the new wording instead of
         // colliding with the old one on a reused key.
         clientCommandId: deterministicUuid(
-          `extract:${job.id}:${claim.segment_id}:${sensitivity}:${normaliseStatement(claim.statement)}`,
+          `extract:${job.id}:${claim.segment_id}:${sensitivity}:${normaliseStatement(claim.statement)}` +
+            (entityPart ? `:${entityPart}` : ''),
         ),
         commandType: 'claim.propose',
         organizationId: job.organization_id,
@@ -188,6 +200,7 @@ export async function applyExtraction(
           ),
           jobId: job.id,
           support: [{ evidenceId, segmentId: claim.segment_id, excerpt: claim.quote }],
+          ...(entities.kept.length > 0 ? { entities: entities.kept } : {}),
         },
       },
       // The lease is held in the proposal's own transaction: a job whose lease expired, or
