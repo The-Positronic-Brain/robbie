@@ -58,3 +58,19 @@ UPDATE document_segments
    SET speaker = speaker
  WHERE scan_secrets(speaker) IS NOT NULL
     OR scan_secrets(original_speaker) IS NOT NULL;
+
+-- Jobs already queued for those rows were classified before the rescan, and §15.2 routes by the
+-- job's own sensitivity. Raise every job that has not finished and carries one of the segments,
+-- or the note itself, so a retry or a first lease cannot reach a lower-ceiling worker. A job
+-- that already ran cannot be recalled; that is the gap this migration closes going forward.
+UPDATE ai_jobs j
+   SET sensitivity = 'secret', updated_at = now()
+ WHERE j.status IN ('pending', 'leased', 'failed')
+   AND j.sensitivity <> 'secret'
+   AND EXISTS (
+     SELECT 1 FROM document_segments s
+      WHERE s.secret_kinds IS NOT NULL
+        AND (scan_secrets(s.speaker) IS NOT NULL OR scan_secrets(s.original_speaker) IS NOT NULL)
+        AND (j.payload -> 'segments' @> jsonb_build_array(jsonb_build_object('segment_id', s.id::text))
+             OR j.payload ->> 'evidence_id' = s.evidence_id::text)
+   );

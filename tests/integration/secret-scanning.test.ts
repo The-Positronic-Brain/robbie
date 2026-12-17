@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SEED, withTenantTransaction } from '@robbie-brain/db';
 import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';
@@ -178,6 +179,40 @@ describe('Migration 0024 — speaker labels are scanned too', () => {
     const after = await classification(id);
     expect(after.evidence).toBe('secret');
     expect(after.kinds).toEqual(['github_token']);
+  });
+
+  it('rescans rows labelled before it, and raises the jobs still queued for them', async () => {
+    const id = await capture('the migration window is on sunday');
+    // A row as 0023 left it: a secret in the label, the note still `internal`, and an embed job
+    // queued at `internal`. The trigger is switched off to write it the way the old one did.
+    await db.migratorPool.query('ALTER TABLE document_segments DISABLE TRIGGER USER');
+    try {
+      await db.migratorPool.query(
+        `UPDATE document_segments SET speaker = $2 WHERE evidence_id = $1`,
+        [id, `ops ${AWS}`],
+      );
+    } finally {
+      await db.migratorPool.query('ALTER TABLE document_segments ENABLE TRIGGER USER');
+    }
+    await db.migratorPool.query(
+      `UPDATE ai_jobs SET status = 'pending'
+        WHERE payload -> 'segments' @> jsonb_build_array(jsonb_build_object('segment_id',
+              (SELECT id::text FROM document_segments WHERE evidence_id = $1)))`,
+      [id],
+    );
+    expect((await classification(id)).evidence).toBe('internal');
+
+    // The migration is written to be re-runnable; running it again is its backfill.
+    const sql = await readFile(
+      new URL('../../infra/migrations/0024_speaker_label_secrets.up.sql', import.meta.url),
+      'utf8',
+    );
+    await db.migratorPool.query(sql);
+
+    expect((await classification(id)).evidence).toBe('secret');
+    const jobs = await jobTextFor(id);
+    expect(jobs.length).toBeGreaterThan(0);
+    expect(jobs.every((job) => job.sensitivity === 'secret')).toBe(true);
   });
 
   it('leaves an ordinary label alone', async () => {
