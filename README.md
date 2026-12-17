@@ -39,7 +39,7 @@ authenticated user → explicit space scope → POST /v1/captures
 | Area                                                       | State                                                       | Proven by                                        |
 | ---------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------ |
 | Tenancy: organizations, teams, spaces, memberships, grants | Schema and RLS policies                                     | `infra/migrations/0005_rls`                      |
-| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS**                              | `pnpm test:rls` — 57 tests                       |
+| Multi-tenant isolation                                     | **Enforced by PostgreSQL RLS**                              | `pnpm test:rls` — 67 tests                       |
 | Journal: commands, events, idempotency, outbox, audit      | Working                                                     | `tests/integration/journal.test.ts`              |
 | Evidence: text, audio, versions, segments                  | Working; resumable upload sessions (§17.2) for audio        | `tests/integration/voice-notes.test.ts`          |
 | Identity                                                   | OIDC Relying Party _port_, backed by a local dev issuer     | ADR: §7.5 provider deferred                      |
