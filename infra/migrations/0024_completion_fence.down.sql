@@ -1,1 +1,1 @@
-DROP FUNCTION IF EXISTS hold_job_lease(uuid, uuid);
+DROP FUNCTION IF EXISTS hold_job_lease(uuid, uuid, integer);

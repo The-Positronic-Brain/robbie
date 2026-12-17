@@ -340,6 +340,7 @@ export async function completeJob(
       { modelId: completion.modelId, promptVersion: completion.promptVersion },
     );
     await withSystemTransaction(pool, async (client) => {
+      await holdJobLease(client, job, worker.servicePrincipalId);
       await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
         job.id,
         completion.modelId ?? null,
@@ -416,7 +417,7 @@ export async function completeJob(
       servicePrincipalId: worker.servicePrincipalId,
     },
     async (client) => {
-      await holdJobLease(client, job.id, worker.servicePrincipalId);
+      await holdJobLease(client, job, worker.servicePrincipalId);
       for (const embedding of output.embeddings) {
         await client.query(
           `INSERT INTO segment_embeddings (segment_id, model_id, organization_id, space_id,
@@ -442,6 +443,7 @@ export async function completeJob(
   await withSystemTransaction(pool, async (client) => {
     // G08 — one row per attempt, recording which model and prompt produced what. Vectors are
     // not kept here: they are large, and the accepted ones already live in segment_embeddings.
+    await holdJobLease(client, job, worker.servicePrincipalId);
     await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
       job.id,
       completion.modelId ?? null,
@@ -526,7 +528,7 @@ async function applyTranscribeResult(
       servicePrincipalId: worker.servicePrincipalId,
     },
     async (client): Promise<'applied' | 'gone' | 'corrected'> => {
-      await holdJobLease(client, job.id, worker.servicePrincipalId);
+      await holdJobLease(client, job, worker.servicePrincipalId);
       const evidence = await client.query<{ id: string }>(
         `SELECT id FROM evidence
          WHERE id = $1 AND kind = 'audio' AND deleted_at IS NULL`,
@@ -706,6 +708,7 @@ async function applyTranscribeResult(
   const applied = outcome === 'applied';
 
   await withSystemTransaction(pool, async (client) => {
+    await holdJobLease(client, job, worker.servicePrincipalId);
     await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
       job.id,
       completion.modelId ?? null,
@@ -761,6 +764,7 @@ async function recordFailure(
   broadcaster?: Broadcaster,
 ): Promise<{ accepted: false }> {
   await withSystemTransaction(pool, async (client) => {
+    await holdJobLease(client, job, _worker.servicePrincipalId);
     await client.query('SELECT finish_ai_job($1,false,$2,$3,$4,NULL,NULL,NULL,NULL)', [
       job.id,
       retryable,

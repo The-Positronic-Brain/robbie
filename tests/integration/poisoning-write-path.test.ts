@@ -125,6 +125,7 @@ const extract = async (claims: unknown[]) =>
     db.appPool,
     {
       id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
+      attempts: 1,
       organization_id: ORG,
       space_id: SPACE,
       payload: { segments: [{ segment_id: poisonedSegment, text: POISON_TEXT }] },

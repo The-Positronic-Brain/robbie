@@ -25,6 +25,8 @@ import { holdJobLease } from './lease-fence.js';
 
 export interface ExtractionJob {
   id: string;
+  /** The attempt the completion was resolved for; a write for any other is refused. */
+  attempts: number;
   organization_id: string;
   space_id: string;
   payload: { segments?: { segment_id: string; text: string }[] };
@@ -191,7 +193,7 @@ export async function applyExtraction(
       // The lease is held in the proposal's own transaction: a job whose lease expired, or
       // that was reclassified, since the sensitivity above was read proposes nothing at it.
       async (client, input) => {
-        await holdJobLease(client, job.id, worker.servicePrincipalId);
+        await holdJobLease(client, job, worker.servicePrincipalId);
         return proposeClaimHandler(client, input);
       },
     );

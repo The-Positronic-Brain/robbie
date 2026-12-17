@@ -22,6 +22,7 @@ let jobId: string;
 
 const job = () => ({
   id: jobId,
+  attempts: 1,
   organization_id: ORG,
   space_id: SPACE,
   payload: { segments: [{ segment_id: segmentId, text: TEXT }] },
@@ -174,6 +175,7 @@ describe('extracted claims are proposals, grounded, and never believed on their 
       db.appPool,
       {
         id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
+        attempts: 1,
         organization_id: ORG,
         space_id: SPACE,
         payload: { segments: [{ segment_id: secretSegment, text: secretText }] },
@@ -219,6 +221,7 @@ describe('extracted claims are proposals, grounded, and never believed on their 
       db.appPool,
       {
         id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
+        attempts: 1,
         organization_id: ORG,
         space_id: SPACE,
         payload: { segments: [{ segment_id: segment, text }] },
@@ -257,6 +260,7 @@ describe('extracted claims are proposals, grounded, and never believed on their 
     );
     const job = {
       id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
+      attempts: 1,
       organization_id: ORG,
       space_id: SPACE,
       payload: { segments: [{ segment_id: segment, text }] },
@@ -328,6 +332,27 @@ describe('migration 0024 — a completion is applied only while its lease holds'
       problem: { status: 404 },
     });
     expect(await proposedWith('The budget is fixed at 50k (expired).')).toBe(0);
+  });
+
+  it('refuses a stale attempt after the same worker took the job again', async () => {
+    const id = await leasedJob(db, scope);
+    // The first lease expired and the same worker leased the job again: attempt 2 is current,
+    // and a completion resolved for attempt 1 must not write as if it were.
+    await db.migratorPool.query(
+      `UPDATE ai_jobs SET attempts = 2, leased_at = now(), lease_until = now() + interval '1 hour'
+        WHERE id = $1`,
+      [id],
+    );
+    await expect(
+      applyExtraction(
+        db.appPool,
+        { ...job(), id, attempts: 1 },
+        { servicePrincipalId: SP },
+        [freshClaim('The budget is fixed at 50k (stale attempt).')] as never,
+        { modelId: 'test-model', promptVersion: 'extract-v1' },
+      ),
+    ).rejects.toMatchObject({ problem: { status: 404 } });
+    expect(await proposedWith('The budget is fixed at 50k (stale attempt).')).toBe(0);
   });
 
   it('refuses a job taken back from its holder', async () => {
