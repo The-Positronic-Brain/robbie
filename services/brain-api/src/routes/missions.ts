@@ -577,11 +577,17 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
       schema: {
         operationId: 'acceptClaim',
         description:
-          'Accept a proposed claim. Requires supporting evidence, or an explicit user ' +
-          'assertion from a human principal (spec §11.3).',
+          'Accept a proposed claim. Only a person may accept (spec §3.4): a service principal ' +
+          'gets 403 however much evidence its claim carries. The claim also needs supporting ' +
+          'evidence, or an explicit user assertion (spec §11.3).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: AcceptClaimBody,
-        response: { 200: Type.Unknown(), 400: ProblemDetails, 404: ProblemDetails },
+        response: {
+          200: Type.Unknown(),
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+        },
       },
     },
     async (request) => {

@@ -125,8 +125,12 @@ describe('§3.4 — models propose, people accept', () => {
     );
     const claimId = (proposed.result as { claimId: string }).claimId;
 
+    // A person accepting it still needs evidence (§11.3); an agent may not accept at all (§3.4).
+    await expect(run('claim.accept', { claimId }, acceptClaimHandler)).rejects.toMatchObject({
+      problem: { status: 400 },
+    });
     await expect(run('claim.accept', { claimId }, acceptClaimHandler, agent)).rejects.toMatchObject(
-      { problem: { status: 400 } },
+      { problem: { status: 403 } },
     );
   });
 
@@ -142,12 +146,36 @@ describe('§3.4 — models propose, people accept', () => {
 
     await expect(
       run('claim.accept', { claimId, userAssertion: true }, acceptClaimHandler, agent),
-    ).rejects.toMatchObject({ problem: { status: 400 } });
+    ).rejects.toMatchObject({ problem: { status: 403 } });
   });
 
   it('accepts a human user assertion without evidence', async () => {
     const id = await acceptedClaim('Alice prefers TypeScript for the kernel.');
     expect((await claimRow(id)).review_state).toBe('accepted');
+  });
+
+  it('refuses an agent that cites real evidence and accepts its own claim', async () => {
+    // Memory poisoning: the evidence is genuine (it is in the memory), so the evidence rule is
+    // met. Who decides is a separate rule.
+    const evidenceId = await withTenantTransaction(db.appPool, ctx, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state)
+         VALUES ($1,$2,'text','attacker document','available') RETURNING id`,
+        [ORG, SPACE],
+      );
+      return rows[0]!.id;
+    });
+    const proposed = await run(
+      'claim.propose',
+      { statement: 'Self-accepted on poisoned evidence.', support: [{ evidenceId, excerpt: 'x' }] },
+      proposeClaimHandler,
+      agent,
+    );
+    const claimId = (proposed.result as { claimId: string }).claimId;
+    await expect(run('claim.accept', { claimId }, acceptClaimHandler, agent)).rejects.toMatchObject(
+      { problem: { status: 403 } },
+    );
+    expect((await claimRow(claimId)).review_state).toBe('proposed');
   });
 
   it('accepts a model claim once evidence is attached', async () => {

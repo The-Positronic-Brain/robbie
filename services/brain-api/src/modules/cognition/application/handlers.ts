@@ -2,7 +2,7 @@ import type { TenantClient } from '@robbie-brain/db';
 import { claimIsAcceptable, collectDependents, orderContradictionPair } from '@robbie-brain/domain';
 import type { ClaimNode } from '@robbie-brain/domain';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
-import { badRequest, notFound } from '../../../platform/problem.js';
+import { badRequest, forbidden, notFound } from '../../../platform/problem.js';
 
 /**
  * Claim commands and truth maintenance (spec §9.4, §11.3, Epic E).
@@ -189,6 +189,20 @@ export async function acceptClaimHandler(
   input: CommandInput<AcceptClaimPayload>,
 ): Promise<HandlerOutcome<{ claimId: string; reviewState: string }>> {
   const { payload } = input;
+
+  /**
+   * §3.4 — models propose, people accept. Evidence is not enough on its own: an attacker who can
+   * get a document into the memory gets "evidence" for whatever the document says, and an agent
+   * that obeys the document could cite it and accept its own claim. The evidence rule below
+   * decides whether a claim MAY be accepted; this decides WHO accepts. A service principal can
+   * propose and attach support, never accept (tests/integration/poisoning-write-path.test.ts).
+   */
+  if (input.actor.type !== 'user') {
+    throw forbidden(
+      'Claims are accepted by a person. An agent may propose a claim and attach evidence to it, ' +
+        'but acceptance is a human decision (§3.4).',
+    );
+  }
 
   const { rows } = await client.query<{
     review_state: string;
