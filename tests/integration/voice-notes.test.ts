@@ -1122,9 +1122,11 @@ describe('§27 Fase 5 — a voice note becomes evidence in a context pack', () =
     expect(inPack).toBeDefined();
     expect(inPack!.statement).toBe('The client budget is fixed at 50k.');
     // The citation points at the seconds of audio the claim came from, not at the whole note.
+    // And says where the recording came from (ADR 0024): the person, on their own device.
     expect(inPack!.citations).toContainEqual({
       evidence_id: evidenceId,
       segment_id: lines[0]!.id,
+      source_type: 'device',
     });
   });
 });
