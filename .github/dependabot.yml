@@ -1,22 +1,44 @@
-# Keeps dependencies patched (the project rule: stay current to avoid known vulnerabilities).
-# Each ecosystem opens at most a few grouped pull requests a week, so review stays possible.
+# Keeps dependencies patched without flooding CI: monthly, minor and patch updates grouped into one
+# pull request per ecosystem, major versions ignored (they are taken on purpose, as a change of
+# their own, not as a bot proposal). Security updates are separate and still open immediately.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
     open-pull-requests-limit: 5
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: pip
     directory: /services/ai-worker
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
     open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
     open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: docker
     directory: /infra/compose
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
