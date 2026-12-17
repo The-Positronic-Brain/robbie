@@ -149,5 +149,8 @@ describe('which end of the list a limit keeps', () => {
     const newest = await getBeliefsAsOf(db.appPool, ctx, { limit: 2, order: 'newest' });
     expect(newest.items.map((i) => i.statement)).toEqual(['Third of three.', 'Second of three.']);
     expect(newest.truncated).toBe(true);
+    // Echoed, so a client reads which end was kept instead of guessing from timestamps.
+    expect(oldest.order).toBe('oldest');
+    expect(newest.order).toBe('newest');
   });
 });

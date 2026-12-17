@@ -171,6 +171,12 @@ export async function getBeliefsAsOf(
   items: Record<string, unknown>[];
   /** True when more claims matched than `limit` allowed; absent-from-items is not absent-from-memory. */
   truncated: boolean;
+  /**
+   * The order applied, echoed so a client can tell which end a cut kept. A client must read
+   * this rather than infer it from the items (ties on `accepted_at` make that ambiguous) or
+   * assume its request was honoured (a server without the parameter ignores it).
+   */
+  order: 'oldest' | 'newest';
 }> {
   return withTenantTransaction(pool, ctx, async (client) => {
     const now = (await client.query<{ now: string }>('SELECT now()::text AS now')).rows[0]!.now;
@@ -217,6 +223,7 @@ export async function getBeliefsAsOf(
       valid_at: validAt,
       items: rows.slice(0, limit),
       truncated: rows.length > limit,
+      order: options.order ?? 'oldest',
     };
   });
 }
