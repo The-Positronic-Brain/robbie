@@ -12,7 +12,7 @@
 # 12.8 rather than a 12.2-era image because that is what a Blackwell card (sm_120) needs; older
 # CUDA runtimes have no kernels for it. `cudnn` rather than `base` because CTranslate2 links
 # cuDNN and cuBLAS at load time, and a `base` image gets you as far as a driver error.
-FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04 AS base
+FROM nvidia/cuda:12.9.2-cudnn-runtime-ubuntu24.04 AS base
 ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 
