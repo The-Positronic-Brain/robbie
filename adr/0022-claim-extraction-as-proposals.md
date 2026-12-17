@@ -77,6 +77,8 @@ a worker without them does not announce the capability. The service principal mu
   segment, never translated. `extract-v2` turned Spanish notes from a phone into English
   statements. Prompt `extract-v4` adds a second: a note that names no one is the
   note-taker's, so its first person is kept ("Debo actualizar…") instead of the invented
-  "the user" or "the speaker" v3 produced. The figures above are for `extract-v2` on English
+  "the user" or "the speaker" v3 produced. That rule needs to know who spoke, so each segment
+  of a diarized recording carries its speaker label to the model; another voice's "I have
+  to…" is attributed to that voice, never to the note-taker. The figures above are for `extract-v2` on English
   sessions and have not been rerun with v3 or v4. A person correcting a transcript does not re-run extraction; claims already
   proposed from the misheard words stay in review until someone decides them.

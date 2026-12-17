@@ -1166,7 +1166,7 @@ describe('ADR 0022 — a voice note is offered for review like a typed one', () 
   const extractJobsFor = (evidenceId: string) =>
     withTenantTransaction(db.appPool, ctx(), async (client) => {
       const { rows } = await client.query<{
-        payload: { segments: { segment_id: string; text: string }[] };
+        payload: { segments: { segment_id: string; text: string; speaker: string | null }[] };
         sensitivity: string;
       }>(
         `SELECT j.payload, j.sensitivity FROM ai_jobs j
@@ -1198,14 +1198,21 @@ describe('ADR 0022 — a voice note is offered for review like a typed one', () 
     const key = ['AKIA', 'ABCDEFGHIJKLMNOP'].join('');
     try {
       const { evidenceId, lines } = await transcribedNote([
-        { start: 0, end: 2, text: 'the supplier pays the contractor before the twentieth' },
-        { start: 2, end: 4, text: `the deploy key is ${key}` },
+        {
+          start: 0,
+          end: 2,
+          text: 'the supplier pays the contractor before the twentieth',
+          speaker: 'speaker_1',
+        },
+        { start: 2, end: 4, text: `the deploy key is ${key}`, speaker: 'speaker_2' },
       ]);
       await runTranscriptExtract(evidenceId);
 
       const jobs = await extractJobsFor(evidenceId);
       expect(jobs).toHaveLength(1);
       const sent = jobs[0]!.payload.segments;
+      // Who said each line travels with it, so one voice's "I" is not read as another's.
+      expect(sent.map((segment) => segment.speaker)).toEqual(['speaker_1', 'speaker_2']);
       expect(sent.map((segment) => segment.segment_id)).toEqual(lines.map((line) => line.id));
       expect(sent[0]!.text).toBe('the supplier pays the contractor before the twentieth');
       // A secret spoken aloud is still a secret: the model sees the redacted line (ADR 0021).

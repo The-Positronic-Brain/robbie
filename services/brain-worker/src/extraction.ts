@@ -28,7 +28,11 @@ export async function enqueueClaimExtraction(
               'segments', (
                 SELECT jsonb_agg(
                          jsonb_build_object('segment_id', s.id,
-                                            'text', COALESCE(s.egress_text, s.content))
+                                            'text', COALESCE(s.egress_text, s.content),
+                                            -- Who said this line of a diarized recording.
+                                            -- Without it a model reads another voice's "I
+                                            -- have to" as the note-taker's commitment.
+                                            'speaker', s.speaker)
                          ORDER BY s.ordinal)
                 FROM document_segments s
                 WHERE s.evidence_id = $3 AND s.deleted_at IS NULL
