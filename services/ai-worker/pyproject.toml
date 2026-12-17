@@ -17,7 +17,10 @@ semantic = ["sentence-transformers>=3.0"]
 # Speech to text. Brings CTranslate2, PyAV and onnxruntime (for the bundled Silero VAD) but
 # not torch, so a CPU-only install stays around 250 MB of wheels. See
 # adr/0018-transcription-and-diarization.md.
-transcription = ["faster-whisper>=1.1"]
+#
+# PyAV is held below 19: faster-whisper 1.2.1 opens audio with `av.open(..., metadata_errors=...)`,
+# which PyAV 19 removed, so every transcription fails with a TypeError on a fresh install.
+transcription = ["faster-whisper>=1.1", "av>=12,<19"]
 # Who spoke when. This one does bring torch, which is why it is a separate extra: a worker
 # that only transcribes should not pay for it.
 #
