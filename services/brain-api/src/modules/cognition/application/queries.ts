@@ -295,14 +295,16 @@ export async function getBeliefGraph(
       source_type: string;
       created_at: Date;
     }>(
-      `SELECT DISTINCT ON (s.claim_id, s.evidence_id)
+      // One row per claim, evidence and direction: the same note can both support a claim (one
+      // passage) and count against it (another), and collapsing the pair would hide one of them.
+      `SELECT DISTINCT ON (s.claim_id, s.evidence_id, s.support_type)
               s.claim_id, s.evidence_id, s.support_type,
               e.space_id, e.title, e.kind, e.source_type, e.created_at
          FROM claim_support s
          JOIN evidence e ON e.id = s.evidence_id
         WHERE s.claim_id = ANY($1::uuid[]) AND s.deleted_at IS NULL
           AND e.deleted_at IS NULL AND e.space_id = ANY($2::uuid[])
-        ORDER BY s.claim_id, s.evidence_id, s.created_at`,
+        ORDER BY s.claim_id, s.evidence_id, s.support_type, s.created_at`,
       [claimIds, ctx.spaceIds],
     );
     const dependencies = await client.query<{

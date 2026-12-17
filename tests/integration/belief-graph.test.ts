@@ -138,6 +138,29 @@ describe('the belief graph', () => {
     ]);
   });
 
+  it('keeps both directions when one note supports a claim and also counts against it', async () => {
+    // The planning note already supports the premise; a second passage of the same note now
+    // refutes it. Neither relationship may hide the other.
+    const passage = await db.migratorPool.query<{ id: string }>(
+      `INSERT INTO document_segments (organization_id, space_id, evidence_id, ordinal, content)
+       VALUES ($1,$2,$3,1,'Unless the supplier slips, then it is April.') RETURNING id`,
+      [ORG, SPACE, evidence],
+    );
+    await db.migratorPool.query(
+      `INSERT INTO claim_support (organization_id, space_id, claim_id, evidence_id, segment_id,
+                                  support_type)
+       VALUES ($1,$2,$3,$4,$5,'refutes')`,
+      [ORG, SPACE, premise, evidence, passage.rows[0]!.id],
+    );
+    const graph = await getBeliefGraph(db.appPool, ctx);
+    const kinds = graph.edges
+      .filter((e) => e.source === evidence && e.target === premise)
+      .map((e) => e.kind)
+      .sort();
+    expect(kinds).toEqual(['refutes', 'supports']);
+    expect(graph.nodes.filter((n) => n.id === evidence)).toHaveLength(1);
+  });
+
   it('leaves out a withdrawn claim and every line to it', async () => {
     const graph = await getBeliefGraph(db.appPool, ctx);
     expect(graph.nodes.map((n) => n.id)).not.toContain(withdrawn);
