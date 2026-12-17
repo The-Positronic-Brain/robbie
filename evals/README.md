@@ -60,3 +60,20 @@ also hides) is reported next to its benefit.
 the shipped extractor against `ROBBIE_EXTRACTION_ENDPOINT`/`_MODEL`, `score-cli.ts` scores it and
 writes a 40-claim sheet for a person to judge. Grounding rate and recall are measured;
 precision is a lower-bound proxy until that sheet is filled in.
+
+The reported split is `export.ts <locomo10.json> <cases.json> heldout`: every sixth session from
+the fourth, first 40 (367 reference facts). `run_extraction.py` prints the prompt version it
+ran; check it. With temperature 0 two runs of the same prompt score identically, so a
+difference between prompts on this split is the prompt's.
+
+Measured 2026-12-17, Qwen3-14B Q6_K on llama.cpp, same split, both prompts in the same session:
+
+| prompt       | claims kept | quote grounded | recall by citation | recall by wording | precision proxy |
+| ------------ | ----------- | -------------- | ------------------ | ----------------- | --------------- |
+| `extract-v2` | 7.7/session | 95.7%          | 64.0%              | 51.0%             | 75.0%           |
+| `extract-v4` | 8.4/session | 96.8%          | 65.7%              | 52.9%             | 71.2%           |
+
+Paired by reference fact, the two prompts cite a different set of turns for 52 facts (25 only
+v2, 27 only v4; sign test p = 0.89): v4's language and first-person rules cost no recall on
+English conversation. An earlier v2 run recorded 93.8% grounded and 72.5% recall by citation;
+it did not reproduce, and how it was run was not recorded, so the table above replaces it.

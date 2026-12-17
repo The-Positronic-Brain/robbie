@@ -13,7 +13,11 @@ import json
 import os
 import sys
 
-from robbie_ai_worker.extraction import OpenAICompatibleChat, extract_claims
+from robbie_ai_worker.extraction import (
+    PROMPT_VERSION,
+    OpenAICompatibleChat,
+    extract_claims,
+)
 
 
 def main() -> None:
@@ -25,6 +29,9 @@ def main() -> None:
         api_key=os.environ.get("ROBBIE_EXTRACTION_API_KEY") or None,
         timeout=float(os.environ.get("ROBBIE_EXTRACTION_TIMEOUT_SECONDS", "120")),
     )
+    # Printed first, because which prompt ran is not otherwise visible: `python -I` ignores
+    # PYTHONPATH, so an attempt to run an older prompt's source silently runs the installed one.
+    print(f"prompt {PROMPT_VERSION}", file=sys.stderr)
     with open(cases_path) as handle:
         cases = json.load(handle)[:limit]
     results = []

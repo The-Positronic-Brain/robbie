@@ -67,10 +67,13 @@ a worker without them does not announce the capability. The service principal mu
   mission's context pack until a person attaches them.
 - No consolidation yet: duplicates are skipped by normalised wording, not by meaning, so a
   paraphrase of an existing claim is proposed again.
-- Extraction is now measured (`evals/extraction/`, December review log): on 40 held-out LoCoMo
-  sessions with Qwen3-14B and prompt `extract-v2`, 93.8% of claims were grounded, 72.5% of
-  reference facts had their turn cited and 57.2% were also matched in wording. Precision is
-  bounded below at 68.9% by a proxy and has not been judged by a person. Prompt `extract-v1`
+- Extraction is now measured (`evals/extraction/`, table in `evals/README.md`): on 40
+  held-out LoCoMo sessions with Qwen3-14B, the shipped prompt `extract-v4` grounds 96.8% of
+  its claims, cites the turn of 65.7% of reference facts and matches 52.9% in wording;
+  `extract-v2`, rerun the same day, scores 95.7% / 64.0% / 51.0%, a difference the paired test
+  does not separate from zero. A first v2 run had recorded 93.8% / 72.5% / 57.2%; it did not
+  reproduce and its conditions were not recorded. Precision is bounded below by a proxy
+  (71.2% for v4) and has not been judged by a person. Prompt `extract-v1`
   scored 49.9% / 41.0% on its tuning sessions; the change to v2 is why the version is recorded
   on every proposal.
 - Prompt `extract-v3` (2026-12-17) adds one rule: statements are written in the language of the
