@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rerankByCoverage } from './rerank.js';
+import { blendWithCrossEncoder, rerankByCoverage } from './rerank.js';
 
 const c = (id: string, score: number, text: string) => ({ id, score, text });
 
@@ -35,5 +35,27 @@ describe('rerankByCoverage', () => {
     expect(rerankByCoverage('', [], { weight: 1 })).toEqual([]);
     const out = rerankByCoverage('', [c('a', 1, 'x'), c('b', 0.5, 'y')], { weight: 1 });
     expect(out.map((o) => o.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('blendWithCrossEncoder', () => {
+  const order = ['a', 'b', 'c', 'd'];
+
+  it('leaves the order alone at weight 0', () => {
+    expect(blendWithCrossEncoder(order, [0.1, 0.9, 0.5, 0.2], 0)).toEqual(order);
+  });
+
+  it('lets a dominant cross-encoder decide', () => {
+    expect(blendWithCrossEncoder(order, [0.1, 0.9, 0.5, 0.2], 1000)).toEqual(['b', 'c', 'd', 'a']);
+  });
+
+  it('treats the two rankings as equals at weight 1', () => {
+    // a: ranks 0 and 3; b: ranks 1 and 0 — b wins on the combination.
+    expect(blendWithCrossEncoder(order, [0.1, 0.9, 0.5, 0.2], 1).slice(0, 2)).toEqual(['b', 'a']);
+  });
+
+  it('breaks ties by the incoming order and rejects a length mismatch', () => {
+    expect(blendWithCrossEncoder(order, [1, 1, 1, 1], 5)).toEqual(order);
+    expect(() => blendWithCrossEncoder(order, [1], 1)).toThrow();
   });
 });

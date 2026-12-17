@@ -14,7 +14,7 @@ import { executeCommand } from '../modules/journal/application/command-bus.js';
 import { readChanges } from '../modules/journal/application/changes.js';
 import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 import { createCaptureHandler } from '../modules/evidence/application/create-capture.js';
-import { hybridSearch } from '../modules/retrieval/application/hybrid-search.js';
+import { hybridSearch, type CrossEncoder } from '../modules/retrieval/application/hybrid-search.js';
 import {
   EmbeddingUnavailable,
   type QueryEmbedder,
@@ -26,6 +26,10 @@ interface RouteDeps {
   pool: Pool;
   broadcaster: Broadcaster;
   queryEmbedder: QueryEmbedder;
+  /** Absent means the final cross-encoder stage of hybrid search does not run. */
+  crossEncoder?: CrossEncoder;
+  crossEncoderWeight?: number | undefined;
+  crossEncoderDepth?: number | undefined;
 }
 
 /** Every scoped route needs the caller as a user; service principals use /v1/workers/*. */
@@ -40,7 +44,7 @@ function requireUser(request: { ctx: { principal: unknown; organizationId: strin
 }
 
 export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Promise<void> {
-  const { pool, broadcaster, queryEmbedder } = deps;
+  const { pool, broadcaster, queryEmbedder, crossEncoder } = deps;
 
   app.get(
     '/v1/me',
@@ -241,6 +245,17 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
           ...(body.expand ? { expand: true } : {}),
           ...(queryVector ? { queryVector, modelId: queryEmbedder.modelId } : {}),
           ...(embeddingFailure ? { embeddingFailure } : {}),
+          ...(crossEncoder
+            ? {
+                crossEncoder,
+                ...(deps.crossEncoderWeight !== undefined
+                  ? { crossEncoderWeight: deps.crossEncoderWeight }
+                  : {}),
+                ...(deps.crossEncoderDepth !== undefined
+                  ? { crossEncoderDepth: deps.crossEncoderDepth }
+                  : {}),
+              }
+            : {}),
           ...(body.limit !== undefined ? { limit: body.limit } : {}),
           ...(body.as_of !== undefined ? { asOf: body.as_of } : {}),
           ...(body.max_sensitivity !== undefined ? { maxSensitivity: body.max_sensitivity } : {}),

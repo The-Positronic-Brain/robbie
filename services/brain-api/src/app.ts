@@ -14,6 +14,7 @@ import { Broadcaster } from './modules/journal/infrastructure/broadcaster.js';
 import { RealtimeTickets } from './modules/journal/application/realtime-tickets.js';
 import { registerRoutes } from './routes/index.js';
 import { buildQueryEmbedder } from './modules/retrieval/infrastructure/query-embedder.js';
+import { buildCrossEncoder } from './modules/retrieval/infrastructure/cross-encoder.js';
 import { registerMissionRoutes } from './routes/missions.js';
 import { registerWorkerRoutes } from './routes/workers.js';
 import { registerVoiceRoutes } from './routes/voice.js';
@@ -98,6 +99,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   // profile, and nothing above this line knows which is in use.
   const store: ObjectStore = new FilesystemObjectStore(config.objectStoreRoot);
   const queryEmbedder = buildQueryEmbedder(config.embedding ?? { provider: 'hashing' });
+  const crossEncoder = buildCrossEncoder(config.rerank ?? {});
   const principalResolver = new SqlPrincipalResolver(pool);
 
   /*
@@ -175,7 +177,18 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   await app.register(
     async (scoped) => {
       scoped.addHook('preHandler', authenticate);
-      await registerRoutes(scoped, { pool, broadcaster, queryEmbedder });
+      await registerRoutes(scoped, {
+        pool,
+        broadcaster,
+        queryEmbedder,
+        ...(crossEncoder
+          ? {
+              crossEncoder,
+              crossEncoderWeight: config.rerank?.weight,
+              crossEncoderDepth: config.rerank?.depth,
+            }
+          : {}),
+      });
       await registerMissionRoutes(scoped, { pool, broadcaster });
       await registerRealtimeTickets(scoped, { pool, realtimeTickets });
       await registerVoiceRoutes(scoped, { pool, store, broadcaster });

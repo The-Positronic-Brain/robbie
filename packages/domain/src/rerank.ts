@@ -80,3 +80,35 @@ export function rerankByCoverage<T extends Rerankable>(
     })
     .sort((a, b) => b.rerankScore - a.rerankScore);
 }
+
+/**
+ * Blends the order the pipeline already has with a cross-encoder's scores, by reciprocal rank.
+ *
+ * `currentOrder` is the ids best-first; `scores[i]` is the cross-encoder's relevance for
+ * `currentOrder[i]`. Each id earns `1/(k + currentRank)` plus `weight/(k + crossRank)`, so the
+ * weight says how many incoming rankings the cross-encoder counts for: 0 leaves the order
+ * alone, 1 treats the two as equals, and a large weight lets the cross-encoder decide. Only
+ * ranks are read, so the scores need not be calibrated or comparable across queries.
+ */
+export function blendWithCrossEncoder(
+  currentOrder: readonly string[],
+  scores: readonly number[],
+  weight: number,
+  k = 60,
+): string[] {
+  if (scores.length !== currentOrder.length) {
+    throw new Error('one cross-encoder score is needed per candidate');
+  }
+  const crossRank = new Map<string, number>();
+  [...currentOrder.keys()]
+    .sort((a, b) => scores[b]! - scores[a]! || a - b)
+    .forEach((index, rank) => crossRank.set(currentOrder[index]!, rank));
+  return currentOrder
+    .map((id, rank) => ({
+      id,
+      rank,
+      score: 1 / (k + rank + 1) + weight / (k + crossRank.get(id)! + 1),
+    }))
+    .sort((a, b) => b.score - a.score || a.rank - b.rank)
+    .map((c) => c.id);
+}

@@ -37,6 +37,19 @@ export interface ApiConfig {
     timeoutMs?: number;
     queryPrefix?: string;
   };
+  /**
+   * The cross-encoder that reorders the head of hybrid search (ADR 0013, addendum). Absent
+   * means the stage does not run. `endpoint` is a `/v1/rerank` server (llama.cpp, vLLM, Jina).
+   */
+  rerank?: {
+    endpoint?: string;
+    model?: string;
+    timeoutMs?: number;
+    /** Blend weight against the incoming order; see `blendWithCrossEncoder`. */
+    weight?: number;
+    /** How many of the top segments the cross-encoder reads. */
+    depth?: number;
+  };
 }
 
 function env(name: string, fallback?: string): string {
@@ -92,6 +105,22 @@ export function loadConfig(): ApiConfig {
       ...(process.env.ROBBIE_QUERY_PREFIX ? { queryPrefix: process.env.ROBBIE_QUERY_PREFIX } : {}),
       ...(process.env.ROBBIE_EMBEDDING_TIMEOUT_MS
         ? { timeoutMs: Number.parseInt(process.env.ROBBIE_EMBEDDING_TIMEOUT_MS, 10) }
+        : {}),
+    },
+    rerank: {
+      ...(process.env.ROBBIE_RERANK_ENDPOINT
+        ? { endpoint: process.env.ROBBIE_RERANK_ENDPOINT }
+        : {}),
+      ...(process.env.ROBBIE_RERANK_MODEL ? { model: process.env.ROBBIE_RERANK_MODEL } : {}),
+      ...(process.env.ROBBIE_RERANK_TIMEOUT_MS
+        ? { timeoutMs: Number.parseInt(process.env.ROBBIE_RERANK_TIMEOUT_MS, 10) }
+        : {}),
+      // Not ROBBIE_RERANK_WEIGHT: that is the query-coverage reranker's weight (ADR 0013).
+      ...(process.env.ROBBIE_RERANK_BLEND
+        ? { weight: Number(process.env.ROBBIE_RERANK_BLEND) }
+        : {}),
+      ...(process.env.ROBBIE_RERANK_DEPTH
+        ? { depth: Number.parseInt(process.env.ROBBIE_RERANK_DEPTH, 10) }
         : {}),
     },
   };

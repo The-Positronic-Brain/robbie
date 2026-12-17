@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
 import {
+  blendWithCrossEncoder,
   buildLexicalQuery,
   reciprocalRankFusion,
   rerankByCoverage,
@@ -35,6 +36,13 @@ import { scopeRequired } from '../../../platform/problem.js';
 
 export type RetrievalStrategy = 'lexical' | 'vector' | 'hybrid';
 
+/**
+ * Scores each passage against the query with a cross-encoder, returned in input order. Higher is
+ * more relevant. An implementation that cannot answer should throw: search then keeps the order
+ * it already has and reports the stage as degraded.
+ */
+export type CrossEncoder = (query: string, passages: readonly string[]) => Promise<number[]>;
+
 export interface HybridSearchParams {
   query: string;
   spaceIds: readonly string[];
@@ -44,6 +52,12 @@ export interface HybridSearchParams {
    * default (`DEFAULT_RERANK_WEIGHT`); 0 turns reranking off and leaves RRF order alone.
    */
   rerankWeight?: number;
+  /** A cross-encoder for the final reordering. Absent means the stage does not run. */
+  crossEncoder?: CrossEncoder;
+  /** Weight of the cross-encoder against the incoming order (see `blendWithCrossEncoder`). */
+  crossEncoderWeight?: number;
+  /** How many of the top segments the cross-encoder reads. Default 20. */
+  crossEncoderDepth?: number;
   asOf?: string;
   maxSensitivity?: string;
   strategy?: RetrievalStrategy;
@@ -432,6 +446,32 @@ export async function hybridSearch(
         );
         const byId = new Map(head.map((h) => [h.id, h]));
         fused = [...order.map((o) => byId.get(o.id)!), ...rrf.slice(60)];
+      }
+
+      if (strategy === 'hybrid' && params.crossEncoder && fused.length > 1) {
+        const depth = Math.min(params.crossEncoderDepth ?? 20, fused.length);
+        const top = fused.slice(0, depth);
+        const { rows } = await client.query<{ id: string; content: string }>(
+          `SELECT id, COALESCE(egress_text, content) AS content
+           FROM document_segments WHERE id = ANY($1::uuid[])`,
+          [top.map((h) => h.id)],
+        );
+        const text = new Map(rows.map((r) => [r.id, r.content]));
+        try {
+          const scores = await params.crossEncoder(
+            params.query,
+            top.map((h) => text.get(h.id) ?? ''),
+          );
+          const byId = new Map(top.map((h) => [h.id, h]));
+          const blended = blendWithCrossEncoder(
+            top.map((h) => h.id),
+            scores,
+            params.crossEncoderWeight ?? 1,
+          );
+          fused = [...blended.map((id) => byId.get(id)!), ...fused.slice(depth)];
+        } catch (error) {
+          degraded.push(`cross-encoder unavailable: ${(error as Error).message}`);
+        }
       }
 
       const byEvidence = new Map<string, SearchHit>();

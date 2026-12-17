@@ -12,7 +12,12 @@ export {
   HASHING_EMBEDDING_MODEL_ID,
   HASHING_EMBEDDING_DIMENSIONS,
 } from './hashing-embedding.js';
-export { rerankByCoverage, type Rerankable, type RerankOptions } from './rerank.js';
+export {
+  blendWithCrossEncoder,
+  rerankByCoverage,
+  type Rerankable,
+  type RerankOptions,
+} from './rerank.js';
 export { buildLexicalQuery, STOPWORDS, type LexicalQuery } from './lexical-query.js';
 export { MIN_QUOTE_LENGTH, normaliseStatement, quoteIsGrounded } from './claim-grounding.js';
 export { backoffDelayMs, isDeadLettered, type BackoffOptions } from './backoff.js';
