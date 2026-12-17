@@ -104,6 +104,19 @@ export async function correctTranscriptHandler(
     }
     if (nextContent === row.content && nextSpeaker === row.speaker) continue;
 
+    if (nextSpeaker !== null && nextSpeaker !== row.speaker) {
+      // A label names a voice. A secret typed into one would travel with every line it
+      // labels, outside the content scan that classifies the note (ADR 0021), so it is
+      // refused here rather than carried at the wrong sensitivity.
+      const scanned = await client.query<{ kinds: string[] | null }>(
+        'SELECT scan_secrets($1) AS kinds',
+        [nextSpeaker],
+      );
+      if (scanned.rows[0]?.kinds) {
+        throw badRequest('A speaker label cannot contain a secret. Use a name.');
+      }
+    }
+
     // What the model produced. Captured on the first correction and never overwritten after,
     // so a second revision still compares against the machine rather than against a person.
     const wasEdited = row.edited_at !== null;

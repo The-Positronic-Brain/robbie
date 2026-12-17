@@ -583,7 +583,10 @@ async function applyTranscribeResult(
           `INSERT INTO document_segments (organization_id, space_id, evidence_id, document_id,
                                           ordinal, content, start_offset, end_offset,
                                           token_count, start_ms, end_ms, speaker)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
+                   -- A diarizer labels voices speaker_1, speaker_2. A label that scans as a
+                   -- secret is not one of those, and would travel unclassified (ADR 0021).
+                   CASE WHEN scan_secrets($12::text) IS NULL THEN $12::text END)`,
           [
             job.organization_id,
             job.space_id,
