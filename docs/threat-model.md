@@ -106,3 +106,12 @@ Verified properties include:
 - rows cannot be inserted into, or moved into, another tenant's space;
 - the audit trail accepts inserts and silently affects zero rows on update or delete;
 - the runtime roles cannot disable RLS or create policies of their own.
+
+### Not covered by the campaign
+
+An agent with a write grant can still create open loops, record outcomes and register artifacts, and
+open loops are listed in the context pack. They are questions and records, not beliefs, so they
+are not presented as verified, but their text reaches the next agent. The campaign does not
+measure what a model does when it reads one. That is the prompt-injection problem proper, which
+this design does not claim to solve: it limits what an injected instruction can make the memory
+**believe**, not what the next model can be **talked into**.
