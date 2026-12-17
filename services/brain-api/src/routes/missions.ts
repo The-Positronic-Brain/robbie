@@ -326,7 +326,10 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
     {
       schema: {
         operationId: 'recordDecision',
-        description: 'Record a decision and the options that lost (spec §9.5).',
+        description:
+          'Record a decision and the options that lost (spec §9.5). A decision recorded by a ' +
+          'service principal is stored as proposed and is not listed as settled in a context ' +
+          'pack; only a person records a decided one (ADR 0023).',
         body: RecordDecisionBody,
         response: { 200: Type.Unknown(), 201: Type.Unknown(), 400: ProblemDetails },
       },

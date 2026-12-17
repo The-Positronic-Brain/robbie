@@ -3825,7 +3825,7 @@
     "/v1/decisions": {
       "post": {
         "operationId": "recordDecision",
-        "summary": "Record a decision and the options that lost (spec §9.5).",
+        "summary": "Record a decision and the options that lost (spec §9.5). A decision recorded by a service principal is stored as proposed and is not listed as settled in a context pack; only a person records a decided one (ADR 0023).",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"

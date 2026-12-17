@@ -36,6 +36,13 @@ refused with 403 when the claim is accepted, and `contradiction.resolve` is refu
 may withdraw or reword its **own unaccepted** proposals, and it may **flag** a contradiction for
 a person to look at.
 
+Decisions follow the same line. The context pack lists `decided` decisions as settled, and
+`decision.record` stored every caller's decision as decided, so an agent could write
+"wire the funds to the new account" straight into the next agent's context. A decision recorded by
+a service principal is now stored as `proposed` (with `review_state` proposed), is not listed as
+settled, and cannot supersede a person's decision. There is still no endpoint through which a
+person promotes an agent's proposed decision; until there is, a person records it themselves.
+
 The evidence rule is unchanged for people: a person accepting a model-proposed claim still needs
 evidence or an explicit assertion.
 

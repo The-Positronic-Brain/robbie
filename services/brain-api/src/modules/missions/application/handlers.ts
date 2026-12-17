@@ -196,8 +196,9 @@ export async function recordDecisionHandler(
 
   const { rows } = await client.query<{ id: string; decided_at: string }>(
     `INSERT INTO decisions (organization_id, space_id, mission_id, title, statement, rationale,
-                            decided_by, decided_by_sp, source_type, source_id, status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'decided')
+                            decided_by, decided_by_sp, source_type, source_id, status,
+                            review_state)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      RETURNING id, decided_at`,
     [
       input.organizationId,
@@ -210,6 +211,11 @@ export async function recordDecisionHandler(
       input.actor.type === 'service_principal' ? input.actor.id : null,
       input.actor.type === 'service_principal' ? 'model' : 'user',
       input.actor.id,
+      // An agent may propose a decision. Only a person's is "decided": the context pack lists
+      // decided decisions as settled, which an agent obeying a poisoned document must not be
+      // able to write (§3.4, ADR 0023).
+      input.actor.type === 'user' ? 'decided' : 'proposed',
+      input.actor.type === 'user' ? 'accepted' : 'proposed',
     ],
   );
   const decision = rows[0];
@@ -234,7 +240,7 @@ export async function recordDecisionHandler(
     );
   }
 
-  if (payload.supersedesDecisionId) {
+  if (payload.supersedesDecisionId && input.actor.type === 'user') {
     await client.query(
       `UPDATE decisions SET status = 'superseded', superseded_by = $1, updated_at = now()
        WHERE id = $2`,
