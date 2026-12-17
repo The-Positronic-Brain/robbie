@@ -43,8 +43,8 @@ from lower ceilings; that is the accepted direction of error.
 
 - Segments written before migration 0023 are not rescanned. A rescan needs a tenant context per
   row, so it is a job, not a migration; until it exists, re-saving a segment's content triggers it.
-- Speaker labels were outside the scan until migration 0024. A label is text a person can type
-  when correcting a transcript, and it travels with every line it labels. 0024 scans `speaker`
+- Speaker labels were outside the scan until migration 0025. A label is text a person can type
+  when correcting a transcript, and it travels with every line it labels. 0025 scans `speaker`
   and `original_speaker` in the same trigger, classifies on a match, and rescans the labelled
   rows that already existed (as the migration owner; the tests run the same path). Labels are
   not rewritten, since evidence is not; the application refuses a secret-shaped label on

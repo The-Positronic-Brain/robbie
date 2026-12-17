@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SEED, withTenantTransaction } from '@robbie-brain/db';
 import { applyExtraction } from '../../services/brain-api/src/modules/models/application/apply-extraction.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+import { leasedJob } from '../helpers/leased-job.js';
 
 /**
  * ADR 0022 — what the Brain Server does with a model's extracted claims. The model is an
@@ -52,7 +53,7 @@ const claimRows = async () =>
 
 beforeAll(async () => {
   db = await startTestDatabase();
-  jobId = crypto.randomUUID();
+  jobId = await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP });
   segmentId = await withTenantTransaction(db.appPool, tenant, async (client) => {
     const ev = await client.query<{ id: string }>(
       `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state)
@@ -172,7 +173,7 @@ describe('extracted claims are proposals, grounded, and never believed on their 
     const outcome = await applyExtraction(
       db.appPool,
       {
-        id: crypto.randomUUID(),
+        id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
         organization_id: ORG,
         space_id: SPACE,
         payload: { segments: [{ segment_id: secretSegment, text: secretText }] },
@@ -217,7 +218,7 @@ describe('extracted claims are proposals, grounded, and never believed on their 
     const outcome = await applyExtraction(
       db.appPool,
       {
-        id: crypto.randomUUID(),
+        id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
         organization_id: ORG,
         space_id: SPACE,
         payload: { segments: [{ segment_id: segment, text }] },
@@ -255,7 +256,7 @@ describe('extracted claims are proposals, grounded, and never believed on their 
       },
     );
     const job = {
-      id: crypto.randomUUID(),
+      id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
       organization_id: ORG,
       space_id: SPACE,
       payload: { segments: [{ segment_id: segment, text }] },
@@ -294,5 +295,59 @@ describe('extracted claims are proposals, grounded, and never believed on their 
       `SELECT sensitivity FROM claims WHERE statement = 'The pilot starts in April.' ORDER BY 1`,
     );
     expect(rows.rows.map((r) => r.sensitivity)).toEqual(['internal', 'secret']);
+  });
+});
+
+describe('migration 0024 — a completion is applied only while its lease holds', () => {
+  const freshClaim = (statement: string) => ({
+    ...GOOD,
+    statement,
+    segment_id: segmentId,
+  });
+  const scope = { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP };
+  const applyAs = (id: string, servicePrincipalId: string, statement: string) =>
+    applyExtraction(
+      db.appPool,
+      { ...job(), id },
+      { servicePrincipalId },
+      [freshClaim(statement)] as never,
+      { modelId: 'test-model', promptVersion: 'extract-v1' },
+    );
+  const proposedWith = async (statement: string) =>
+    (await db.migratorPool.query(`SELECT 1 FROM claims WHERE statement = $1`, [statement]))
+      .rowCount;
+
+  it('refuses to write once the lease has expired, even after the completion was accepted', async () => {
+    const id = await leasedJob(db, scope);
+    // The completion was resolved while the lease held; it ran out before the write.
+    await db.migratorPool.query(
+      `UPDATE ai_jobs SET lease_until = now() - interval '1 second' WHERE id = $1`,
+      [id],
+    );
+    await expect(applyAs(id, SP, 'The budget is fixed at 50k (expired).')).rejects.toMatchObject({
+      problem: { status: 404 },
+    });
+    expect(await proposedWith('The budget is fixed at 50k (expired).')).toBe(0);
+  });
+
+  it('refuses a job taken back from its holder', async () => {
+    const id = await leasedJob(db, scope);
+    await db.migratorPool.query(
+      `UPDATE ai_jobs SET status = 'cancelled', leased_by_worker = NULL WHERE id = $1`,
+      [id],
+    );
+    await expect(applyAs(id, SP, 'The budget is fixed at 50k (taken back).')).rejects.toMatchObject(
+      { problem: { status: 404 } },
+    );
+    expect(await proposedWith('The budget is fixed at 50k (taken back).')).toBe(0);
+  });
+
+  it('refuses a holder that is not the one the job is leased to', async () => {
+    // Leased to another principal's worker; alice's principal tries to write its result.
+    const id = await leasedJob(db, { ...scope, servicePrincipalId: SEED.bob.servicePrincipalId });
+    await expect(
+      applyAs(id, SP, 'The budget is fixed at 50k (other holder).'),
+    ).rejects.toMatchObject({ problem: { status: 404 } });
+    expect(await proposedWith('The budget is fixed at 50k (other holder).')).toBe(0);
   });
 });

@@ -4,6 +4,7 @@ import { withTenantTransaction } from '@robbie-brain/db';
 import { normaliseStatement, quoteIsGrounded } from '@robbie-brain/domain';
 import { executeCommand } from '../../journal/application/command-bus.js';
 import { proposeClaimHandler } from '../../cognition/application/handlers.js';
+import { holdJobLease } from './lease-fence.js';
 
 /**
  * Turn an `extract_claims` result into claim *proposals* (spec §11.3, ADR 0022).
@@ -187,7 +188,12 @@ export async function applyExtraction(
           support: [{ evidenceId, segmentId: claim.segment_id, excerpt: claim.quote }],
         },
       },
-      proposeClaimHandler,
+      // The lease is held in the proposal's own transaction: a job whose lease expired, or
+      // that was reclassified, since the sensitivity above was read proposes nothing at it.
+      async (client, input) => {
+        await holdJobLease(client, job.id, worker.servicePrincipalId);
+        return proposeClaimHandler(client, input);
+      },
     );
     outcome.proposed += 1;
   }

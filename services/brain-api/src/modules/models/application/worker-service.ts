@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { withSystemTransaction, withTenantTransaction } from '@robbie-brain/db';
+import { holdJobLease } from './lease-fence.js';
 import { verifyClientSecret } from '@robbie-brain/domain';
 import {
   EmbedJobOutput,
@@ -415,6 +416,7 @@ export async function completeJob(
       servicePrincipalId: worker.servicePrincipalId,
     },
     async (client) => {
+      await holdJobLease(client, job.id, worker.servicePrincipalId);
       for (const embedding of output.embeddings) {
         await client.query(
           `INSERT INTO segment_embeddings (segment_id, model_id, organization_id, space_id,
@@ -524,6 +526,7 @@ async function applyTranscribeResult(
       servicePrincipalId: worker.servicePrincipalId,
     },
     async (client): Promise<'applied' | 'gone' | 'corrected'> => {
+      await holdJobLease(client, job.id, worker.servicePrincipalId);
       const evidence = await client.query<{ id: string }>(
         `SELECT id FROM evidence
          WHERE id = $1 AND kind = 'audio' AND deleted_at IS NULL`,

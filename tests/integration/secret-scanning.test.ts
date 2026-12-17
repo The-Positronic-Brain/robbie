@@ -134,7 +134,7 @@ describe('§11.4 — secrets never reach an AI job', () => {
   });
 });
 
-describe('Migration 0024 — speaker labels are scanned too', () => {
+describe('Migration 0025 — speaker labels are scanned too', () => {
   const classification = async (evidenceId: string) => {
     const { rows } = await db.migratorPool.query<{
       evidence: string;
@@ -212,7 +212,7 @@ describe('Migration 0024 — speaker labels are scanned too', () => {
 
     // The migration is written to be re-runnable; running it again is its backfill.
     const sql = await readFile(
-      new URL('../../infra/migrations/0024_speaker_label_secrets.up.sql', import.meta.url),
+      new URL('../../infra/migrations/0025_speaker_label_secrets.up.sql', import.meta.url),
       'utf8',
     );
 

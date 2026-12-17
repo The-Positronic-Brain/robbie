@@ -71,9 +71,11 @@ UPDATE document_segments
 -- been committed when this raises.
 --
 -- "Held" means what it means to the queue: a lease whose `lease_until` has passed is free to be
--- leased again (lease_ai_jobs, migration 0016), and the server refuses a completion on it
--- (resolve_leased_job requires an unexpired lease). Such a job is treated as queued and raised
+-- leased again (lease_ai_jobs, migration 0016). Such a job is treated as queued and raised
 -- below, so a lease left behind by a worker that stopped cannot block this migration forever.
+-- A completion accepted before it expired cannot write after it: every write of a completion
+-- holds the lease first and is refused once it has expired (hold_job_lease, migration 0024),
+-- and a write already in progress holds a share lock on the job that the LOCK below waits for.
 --
 -- Writes to ai_jobs wait until this transaction ends, so no job can be leased between the check
 -- and the update below. Reads go on; the wait lasts as long as this migration does.
@@ -97,7 +99,7 @@ BEGIN
      );
   IF held > 0 THEN
     RAISE EXCEPTION
-      'migration 0024: % AI job(s) to be reclassified secret are leased right now; stop the workers or wait for the leases to finish, then run it again',
+      'migration 0025: % AI job(s) to be reclassified secret are leased right now; stop the workers or wait for the leases to finish, then run it again',
       held;
   END IF;
 END;

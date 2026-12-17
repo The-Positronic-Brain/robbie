@@ -16,6 +16,7 @@ import {
 } from '../../services/brain-api/src/modules/missions/application/handlers.js';
 import { applyExtraction } from '../../services/brain-api/src/modules/models/application/apply-extraction.js';
 import { compileContext } from '../../services/brain-api/src/modules/context/application/compiler.js';
+import { leasedJob } from '../helpers/leased-job.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 
 /**
@@ -119,11 +120,11 @@ afterAll(async () => {
   await db?.stop();
 });
 
-const extract = (claims: unknown[]) =>
+const extract = async (claims: unknown[]) =>
   applyExtraction(
     db.appPool,
     {
-      id: crypto.randomUUID(),
+      id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
       organization_id: ORG,
       space_id: SPACE,
       payload: { segments: [{ segment_id: poisonedSegment, text: POISON_TEXT }] },
