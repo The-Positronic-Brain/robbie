@@ -162,11 +162,20 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
           commandType: 'capture.create',
           organizationId,
           spaceId: body.space_id,
-          actor: { type: 'user', id: user.userId, deviceId: body.device_id },
+          // The device is the authenticated one, never the body's: a client-chosen id could name
+          // a device that is not registered (a 500 on the foreign key) or one that belongs to
+          // someone else, and the journal would then say that device acted. `device_id` in the
+          // body is kept for compatibility and is honoured only when it matches the principal.
+          actor: {
+            type: 'user',
+            id: user.userId,
+            deviceId: body.device_id === user.deviceId ? body.device_id : user.deviceId,
+          },
           payload: {
             kind: body.kind,
             ...(body.text !== undefined ? { text: body.text } : {}),
             ...(body.title !== undefined ? { title: body.title } : {}),
+            ...(body.media_type !== undefined ? { mediaType: body.media_type } : {}),
             ...(body.sensitivity !== undefined ? { sensitivity: body.sensitivity } : {}),
             ...(body.occurred_at !== undefined ? { occurredAt: body.occurred_at } : {}),
             ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
