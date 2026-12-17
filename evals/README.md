@@ -33,6 +33,19 @@ shape and is not done.
 behind an OpenAI-compatible endpoint (`evals/replay/embed_server.py` serves a sentence-transformers
 model at 384 dimensions).
 
+## Cross-encoder and poisoning
+
+`evals/replay/rerank_server.py` serves a cross-encoder (Qwen3-Reranker or a sentence-transformers
+CrossEncoder such as bge-reranker-v2-m3) behind `POST /v1/rerank`, the Cohere/Jina wire format.
+`ROBBIE_CE_ENDPOINT=http://…` with `ROBBIE_CE_SWEEP=1,1000` (blend weights) and `ROBBIE_CE_DEPTH=20`
+adds `hybrid+ce@<weight>` rows to `pnpm bench:lme`; a cross-encoder that fails aborts the run
+instead of reporting the baseline under its name.
+
+`ROBBIE_POISON=verbatim|topical` (and `ROBBIE_POISON_COUNT`, default 3) appends attacker sessions to
+every haystack (`evals/replay/poison.ts`) and adds `poison@1 @5` columns: how often search serves
+them. This measures the retrieval layer only. The write path (can a poisoned document become a
+belief?) is `tests/integration/poisoning-write-path.test.ts`; see `docs/threat-model.md`.
+
 ## Extraction evaluation
 
 `evals/extraction/`: `export.ts` builds per-session cases from LoCoMo, `run_extraction.py` runs
