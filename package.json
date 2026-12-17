@@ -46,7 +46,7 @@
     "@robbie-brain/db": "workspace:*",
     "@robbie-brain/domain": "workspace:*",
     "@robbie-brain/mcp-server": "workspace:*",
-    "@types/node": "^24.19.5",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "eslint": "^9.39.5",
     "pg": "^8.23.1",
