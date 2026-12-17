@@ -40,7 +40,8 @@ is indexed like any other, and an unrestricted search returns it when it matches
 often they reach the top. Every capture now records where its text came from (`import` for
 files brought in, `model` for what an agent captured), every hit says so, and a search, or an
 MCP server configured with `ROBBIE_MCP_SOURCE_TYPES`, can keep to what the person wrote. Text
-that arrived through a filtered channel is then never served; text the person copied into a
+that arrived through a filtered channel is then never served (0 of 46 questions in the replay,
+with recall back at its unpoisoned value); text the person copied into a
 note of their own is theirs, and no rule can tell. A person who accepts a poisoned claim has
 also made it believed, which no server rule can prevent; provenance and retraction exist to make
 that findable and reversible afterwards.

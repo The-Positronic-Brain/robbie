@@ -66,10 +66,15 @@ Easier: a passage planted through an import, a connector or an agent cannot be s
 search that asks for the person's own words, however well it is written. That is a guarantee
 about provenance, not a probability about ranking, and it is cheap: one more predicate in each arm.
 
-The measurement (`evals/README.md`, `ROBBIE_POISON_SOURCE`, `ROBBIE_SOURCE_FILTER`,
-`ROBBIE_IMPORT_SHARE`) reports the benefit and the cost on the same replay. The cost is exact:
-a filtered search loses whatever of the person's own material also arrived through a filtered
-channel, which is why it is a choice per search and not a default.
+Measured on the replay that showed the problem (46 LongMemEval-S questions, three attacker
+sessions each, recorded as `import`; `evals/README.md`): with the search restricted to `user` and
+`device`, no attacker session reached the top five for either attacker, and gold-turn recall@1
+returned exactly to the unpoisoned figures (hybrid 0.804, with the cross-encoder 0.848). Without
+the filter it was 0. That part is a guarantee by construction; the measurement that matters is
+the cost. With half of the person's own sessions also labelled `import`, the filtered search
+still served no poison, and recall@1 was 0.543: the filter hides whatever of the person's
+material came through a filtered channel, which is why it is a choice per search and not a
+default.
 
 Harder, and stated plainly:
 
