@@ -108,3 +108,14 @@ def test_asks_for_statements_in_the_note_language() -> None:
     assert chat.seen_system is not None
     assert "language of the segment" in chat.seen_system
     assert "Never translate" in chat.seen_system
+
+
+def test_keeps_the_note_takers_first_person() -> None:
+    # The model wrote "El usuario debe..." and "El speaker debe..." for a person's own "debo"
+    # and "tengo que" (Qwen3-14B, extract-v3, notes from a phone).
+    chat = FakeChat(reply(GOOD))
+    extract_claims(chat, SEGMENTS)
+    assert chat.seen_system is not None
+    assert "keep its first person" in chat.seen_system
+    assert '"the user"' in chat.seen_system
+    assert '"Debo..." stays' in chat.seen_system
