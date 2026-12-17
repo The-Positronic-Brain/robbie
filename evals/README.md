@@ -77,3 +77,14 @@ Paired by reference fact, the two prompts cite a different set of turns for 52 f
 v2, 27 only v4; sign test p = 0.89): v4's language and first-person rules cost no recall on
 English conversation. An earlier v2 run recorded 93.8% grounded and 72.5% recall by citation;
 it did not reproduce, and how it was run was not recorded, so the table above replaces it.
+
+**Entities (ADR 0025).** The worker finds entities in a second call, `entities-v1`, over the
+statements of the claims it kept; the claims prompt is unchanged, so the table above still holds.
+Over the `extract-v4` claims of the same split (348 claims, 40 sessions): 107 entities listed
+(2.7 per session; 83 people, 14 places, 6 projects, 4 organisations), no failed call, and with
+the server's linking rule (named by the statement and present in the cited segment) 93.7% of
+claims link to at least one entity and 3.7% of listed names link to none. LoCoMo has no entity
+annotations, so this is coverage, not accuracy; borderline names seen include "programming
+seminar" as a project and "LGBTQ+" as an organisation. The second call took 31 s per session on
+the same GPU. A single-call alternative (`extract-v5`, one entity list in the claims reply) was
+rejected: it lost 4 sessions to broken JSON and fell to 58.3% recall by citation.

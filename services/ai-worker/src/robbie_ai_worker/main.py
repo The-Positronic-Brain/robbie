@@ -28,7 +28,7 @@ from pathlib import Path
 
 from .client import BrainClient
 from .embeddings import build_provider
-from .extraction import PROMPT_VERSION, OpenAICompatibleChat, extract_claims
+from .extraction import ENTITY_PROMPT_VERSION, PROMPT_VERSION, OpenAICompatibleChat, extract
 from .protocol import Job, JobFailure, JobLeaseRequest, JobResult, WorkerRegistration
 from .transcription import (
     Transcript,
@@ -271,14 +271,18 @@ def handle_extract_claims(job: Job, _client: BrainClient) -> JobResult:
         raise PermanentJobError("extraction_unavailable", "this worker cannot extract claims")
     segments = job.payload.get("segments", [])
     try:
-        claims = extract_claims(_extractor, segments)
+        result = extract(_extractor, segments)
     except ValueError as error:
         # A model that returned prose, or no list, will do it again on the same input.
         raise PermanentJobError("unparseable_model_reply", str(error)[:500]) from error
     return JobResult(
-        output={"claims": claims},
+        # Entities only when there are some. A server from before them ignores the key; the
+        # claims are the same either way.
+        output={"claims": result["claims"]}
+        | ({"entities": result["entities"]} if result["entities"] else {}),
         model_id=os.environ.get("ROBBIE_EXTRACTION_MODEL"),
-        prompt_version=PROMPT_VERSION,
+        # Both prompts, so a claim's provenance says how its entities were found as well.
+        prompt_version=f"{PROMPT_VERSION}+{ENTITY_PROMPT_VERSION}",
     )
 
 

@@ -13,16 +13,35 @@ thing. `entities` had existed since migration 0008, with nothing writing to it.
 
 ## Decision
 
-**Extraction proposes, for each claim, the people, organisations, projects and places it names.**
-`extract-v5` adds an `entities` list to every claim (`{name, kind}`, kind one of `person`,
-`organization`, `project`, `place`), and the prompt says an entity is a proper name: no pronouns,
-no note-taker, no dates or amounts, no "the team".
+**Entities come from a second, small call; the claims prompt is unchanged.** After the claims
+are extracted with `extract-v4`, the worker sends only their statements to a second prompt
+(`entities-v1`), which lists the proper names in them, each once, as `{name, kind}` with kind one
+of `person`, `organization`, `project`, `place`: no pronouns, dates, amounts or common nouns. The
+job reports `extract-v4+entities-v1`. If the entity call fails, the claims go through without
+entities: the claims are the point, the entities only connect them.
 
-**A name the segment does not contain is not kept.** The same rule as for quotations (ADR 0022):
-the Brain Server keeps an entity only if its name occurs in the cited segment as whole words,
-ignoring case and accents (`entityIsGrounded`). Injected text can make the model name someone;
-it cannot make the server record a person the note never mentioned. Unknown kinds are dropped;
-the dropped count is recorded in the job attempt (`entitiesUngrounded`).
+Two single-call designs were measured first on the held-out split (40 sessions, Qwen3-14B Q6_K,
+temperature 0) and rejected:
+
+- the entity list on every claim broke the model's JSON in 3 of the first 19 sessions (v4: none),
+  losing every claim in them;
+- one list for the whole reply (`extract-v5`, never shipped) still failed in 4 of 40 sessions,
+  and kept 277 claims against v4's 348: 31 lost in the failed sessions, and 317 → 277 (−13%) in
+  the other 36. Recall by citation fell from 65.7% to 58.3%. Asking for the names changed which
+  claims the model wrote down.
+
+The entities themselves were good in that run: 94.6% of claims were linked to at least one, and
+8% of listed names were linked to none. Separating the calls keeps that and costs no claim: the
+claims prompt is byte for byte the one measured in `evals/README.md`.
+
+**A link needs the statement and the source to agree.** An entity is linked to a claim only when
+the claim's statement names it AND the cited segment contains it — in its text, or in its
+speaker label, since a diarized "I" is written with the speaker's name (extract-v4) — as whole
+words, ignoring case and accents (`entityIsGrounded`). The same rule as for quotations (ADR
+0022): injected text can make the model list someone; it cannot make the server record a person
+the note never mentioned, nor attach one to a claim that does not name them. Unknown kinds are
+dropped; listed entities that end up linked to nothing are counted in the job attempt
+(`entitiesUnlinked`).
 
 **Two mentions are one entity when their keys match, and only then.** The key ignores case,
 accents, spacing and edge punctuation (`entityKey`). Spelling variants ("Robby", "Robbie") stay
@@ -57,9 +76,10 @@ Migration 0026 is security-sensitive:
 
 ## Measurement
 
-See `evals/README.md` (extraction, `extract-v5` row). Entity quality is not scored against a
-reference: LoCoMo has no entity annotations. What is reported is how many entities each claim
-carries and how many survive the grounding check.
+On the same split, `entities-v1` over the `extract-v4` claims listed 2.7 entities per session
+with no failed call; 93.7% of claims linked to at least one, and 3.7% of listed names linked to
+none (`evals/README.md`). LoCoMo has no entity annotations, so that is coverage, not accuracy.
+The cost is a second model call, about 31 s per session on the GPU used.
 
 ## Not done
 
