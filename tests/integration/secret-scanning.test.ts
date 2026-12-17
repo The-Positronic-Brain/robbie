@@ -215,36 +215,25 @@ describe('Migration 0024 — speaker labels are scanned too', () => {
       new URL('../../infra/migrations/0024_speaker_label_secrets.up.sql', import.meta.url),
       'utf8',
     );
+
+    // While a job it would reclassify is leased, it refuses and changes nothing: a completion
+    // already accepted cannot be stopped from here.
+    await expect(db.migratorPool.query(sql)).rejects.toThrow(/leased right now/);
+    expect((await classification(id)).evidence).toBe('internal');
+
+    // Once the lease is over (here: it expired and the job went back to the queue), it runs.
+    await db.migratorPool.query(
+      `UPDATE ai_jobs SET status = 'pending', leased_by_worker = NULL, leased_at = NULL,
+                          lease_until = NULL
+        WHERE leased_by_worker = $1`,
+      [leasedTo],
+    );
     await db.migratorPool.query(sql);
 
     expect((await classification(id)).evidence).toBe('secret');
     const jobs = await jobTextFor(id);
     expect(jobs.length).toBeGreaterThan(0);
     expect(jobs.every((job) => job.sensitivity === 'secret')).toBe(true);
-    // The held job is cancelled, so whatever its old holder sends back is refused, and a fresh
-    // copy with its own id waits for a worker allowed to see it.
-    const states = await db.migratorPool.query<{ status: string; leased_by_worker: string | null }>(
-      `SELECT status, leased_by_worker FROM ai_jobs
-        WHERE payload -> 'segments' @> jsonb_build_array(jsonb_build_object('segment_id',
-              (SELECT id::text FROM document_segments WHERE evidence_id = $1)))
-        ORDER BY created_at`,
-      [id],
-    );
-    expect(states.rows.map((row) => row.status)).toEqual(['cancelled', 'pending']);
-    expect(states.rows[1]!.leased_by_worker).toBeNull();
-    // A completion from the old holder resolves nothing: the job it holds is no longer leased.
-    const held = await db.migratorPool.query<{ id: string }>(
-      `SELECT id FROM ai_jobs WHERE leased_by_worker = $1`,
-      [leasedTo],
-    );
-    expect(held.rows.length).toBeGreaterThan(0);
-    for (const row of held.rows) {
-      const resolved = await db.migratorPool.query(
-        'SELECT * FROM resolve_leased_job($1, $2, false)',
-        [row.id, SEED.alice.servicePrincipalId],
-      );
-      expect(resolved.rowCount).toBe(0);
-    }
   });
 
   it('leaves an ordinary label alone', async () => {
