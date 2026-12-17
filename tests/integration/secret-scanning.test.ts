@@ -196,9 +196,11 @@ describe('Migration 0024 — speaker labels are scanned too', () => {
     }
     // Held by a worker right now, chosen for the old rating.
     const worker = await db.migratorPool.query<{ id: string }>(
-      `SELECT id FROM compute_workers LIMIT 1`,
+      `SELECT register_compute_worker($1, 'internal-only', '["embed"]'::jsonb, 'internal', 't')
+                AS id`,
+      [SEED.alice.servicePrincipalId],
     );
-    const leasedTo = worker.rows[0]?.id ?? null;
+    const leasedTo = worker.rows[0]!.id;
     await db.migratorPool.query(
       `UPDATE ai_jobs SET status = 'leased', leased_by_worker = $2, leased_at = now(),
                           lease_until = now() + interval '10 minutes'
@@ -219,17 +221,30 @@ describe('Migration 0024 — speaker labels are scanned too', () => {
     const jobs = await jobTextFor(id);
     expect(jobs.length).toBeGreaterThan(0);
     expect(jobs.every((job) => job.sensitivity === 'secret')).toBe(true);
-    // And the lease is taken back, so the job is routed again at its new rating.
-    const leases = await db.migratorPool.query<{ status: string; leased_by_worker: string | null }>(
+    // The held job is cancelled, so whatever its old holder sends back is refused, and a fresh
+    // copy with its own id waits for a worker allowed to see it.
+    const states = await db.migratorPool.query<{ status: string; leased_by_worker: string | null }>(
       `SELECT status, leased_by_worker FROM ai_jobs
         WHERE payload -> 'segments' @> jsonb_build_array(jsonb_build_object('segment_id',
-              (SELECT id::text FROM document_segments WHERE evidence_id = $1)))`,
+              (SELECT id::text FROM document_segments WHERE evidence_id = $1)))
+        ORDER BY created_at`,
       [id],
     );
-    expect(leases.rows.length).toBeGreaterThan(0);
-    expect(leases.rows.every((row) => row.status === 'pending' && !row.leased_by_worker)).toBe(
-      true,
+    expect(states.rows.map((row) => row.status)).toEqual(['cancelled', 'pending']);
+    expect(states.rows[1]!.leased_by_worker).toBeNull();
+    // A completion from the old holder resolves nothing: the job it holds is no longer leased.
+    const held = await db.migratorPool.query<{ id: string }>(
+      `SELECT id FROM ai_jobs WHERE leased_by_worker = $1`,
+      [leasedTo],
     );
+    expect(held.rows.length).toBeGreaterThan(0);
+    for (const row of held.rows) {
+      const resolved = await db.migratorPool.query(
+        'SELECT * FROM resolve_leased_job($1, $2, false)',
+        [row.id, SEED.alice.servicePrincipalId],
+      );
+      expect(resolved.rowCount).toBe(0);
+    }
   });
 
   it('leaves an ordinary label alone', async () => {

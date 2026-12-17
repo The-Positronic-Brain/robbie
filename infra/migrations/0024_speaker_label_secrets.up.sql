@@ -60,19 +60,11 @@ UPDATE document_segments
     OR scan_secrets(original_speaker) IS NOT NULL;
 
 -- Jobs already queued for those rows were classified before the rescan, and §15.2 routes by the
--- job's own sensitivity. Raise every job that has not finished and carries one of the segments,
--- or the note itself, so a retry or a first lease cannot reach a lower-ceiling worker. A job
--- that is leased right now is taken back as well: its holder was chosen for the old rating, and
--- leaving the lease would let it fetch the input and complete. Back to `pending`, it is leased
--- again by a worker allowed to see it. What a worker already received cannot be recalled.
-UPDATE ai_jobs j
-   SET sensitivity = 'secret',
-       status = CASE WHEN j.status = 'leased' THEN 'pending' ELSE j.status END,
-       leased_by_worker = CASE WHEN j.status = 'leased' THEN NULL ELSE j.leased_by_worker END,
-       leased_at = CASE WHEN j.status = 'leased' THEN NULL ELSE j.leased_at END,
-       lease_until = CASE WHEN j.status = 'leased' THEN NULL ELSE j.lease_until END,
-       run_after = CASE WHEN j.status = 'leased' THEN now() ELSE j.run_after END,
-       updated_at = now()
+-- job's own sensitivity, so every job that has not finished and carries one of the segments, or
+-- the note itself, is raised.
+CREATE TEMP TABLE reclassified_jobs ON COMMIT DROP AS
+SELECT j.id, j.status
+  FROM ai_jobs j
  WHERE j.status IN ('pending', 'leased', 'failed')
    AND j.sensitivity <> 'secret'
    AND EXISTS (
@@ -82,3 +74,28 @@ UPDATE ai_jobs j
         AND (j.payload -> 'segments' @> jsonb_build_array(jsonb_build_object('segment_id', s.id::text))
              OR j.payload ->> 'evidence_id' = s.evidence_id::text)
    );
+
+-- Not yet held by anyone: raising the rating is enough, the next lease routes by it.
+UPDATE ai_jobs j
+   SET sensitivity = 'secret', updated_at = now()
+  FROM reclassified_jobs r
+ WHERE j.id = r.id AND r.status <> 'leased';
+
+-- Held right now by a worker chosen for the old rating. Taking the lease back is not enough: a
+-- completion already in flight would still land on the same job id once it is leased again.
+-- So the held job is cancelled, which fences it (a lease is only resolved while `leased`), and
+-- a fresh copy with its own id is queued at the new rating. What the old holder already
+-- received cannot be recalled; whatever it sends back for the cancelled id is refused.
+INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
+                     required_capability, priority, max_attempts, command_id, trace_id)
+SELECT j.organization_id, j.space_id, j.job_type, j.payload, 'secret',
+       j.required_capability, j.priority, j.max_attempts, j.command_id, j.trace_id
+  FROM ai_jobs j JOIN reclassified_jobs r ON r.id = j.id
+ WHERE r.status = 'leased';
+
+UPDATE ai_jobs j
+   SET status = 'cancelled', sensitivity = 'secret',
+       last_error = 'reclassified secret by migration 0024 while leased; requeued as a new job',
+       updated_at = now()
+  FROM reclassified_jobs r
+ WHERE j.id = r.id AND r.status = 'leased';
