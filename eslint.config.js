@@ -29,14 +29,6 @@ export default tseslint.config(
       '**/*.tsbuildinfo',
       'docs/openapi.json',
       'services/ai-worker/**',
-      // The Rust side of the desktop app and everything cargo and tauri generate from it.
-      '**/src-tauri/target/**',
-      '**/src-tauri/gen/**',
-      // Gradle's build output. Its HTML test report ships bundled JavaScript, which is not
-      // this repository's code and is already gitignored.
-      'apps/mobile-android/**/build/**',
-      // Swift Package Manager's build products; see apps/mobile-ios/.gitignore.
-      '**/.build/**',
     ],
   },
   js.configs.recommended,

@@ -1,7 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "Everything the interface may call. Spec §17.4: there is no global filesystem access, so no filesystem, shell, HTTP or dialog plugin appears here — `core:default` is the whole list. The bridge commands in lib.rs are the only way to reach a file or the network, and each one checks a per-folder, per-operation grant first. Folder authorisation and grant escalation open their dialogs from Rust, so the interface cannot name a folder or grant itself authority over one.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
-}

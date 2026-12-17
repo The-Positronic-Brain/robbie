@@ -25,11 +25,6 @@ venv/
 .pytest_cache/
 .ruff_cache/
 
-# Rust (apps/desktop/src-tauri). `gen/` holds the schemas Tauri derives from the capability
-# manifest at build time; the manifest itself is committed.
-apps/desktop/src-tauri/target/
-apps/desktop/src-tauri/gen/
-
 # Test and tooling caches
 coverage/
 .vitest/

@@ -51,13 +51,13 @@ authenticated user → explicit space scope → POST /v1/captures
 | Embeddings and hybrid retrieval                            | Lexical + vector, fused by RRF (k=60), with citations       | `tests/integration/retrieval-benchmark.test.ts`  |
 | Context compiler                                           | ContextIR, budgeting, manifest hash, deltas                 | `packages/domain/src/context-budget`             |
 | MCP server and CLI                                         | 8 tools over stdio; `brain` CLI                             | `packages/mcp-server/src/server.test.ts`         |
-| Web workspace                                              | Missions, review, search, audit, voice notes                | `apps/web/e2e` — 10 tests                        |
-| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git  | `cargo test` — 33; `apps/desktop/e2e` — 20       |
+| Web workspace                                              | Missions, review, search, audit, voice notes                | `robbie-web` — `apps/web/e2e`, 10 tests          |
+| Desktop app and local bridge                               | Authorised folders, capture with provenance, read-only Git  | `robbie-web` — `cargo test` 33; e2e 20           |
 | Voice notes: record, upload, play, timed transcript        | Web, desktop and Android                                    | `tests/integration/voice-notes.test.ts` — 31     |
 | Transcription and speaker diarization                      | Worker handler; off unless configured (§18)                 | `services/ai-worker/tests/`                      |
 | Correcting a transcript, and citing a line as a claim      | Keeps what the model produced; citation reaches the pack    | `tests/integration/voice-notes.test.ts`          |
 | Offline outbox: recordings **and** decisions               | `POST /v1/client-commands/batch`, ordered, not atomic       | `tests/integration/client-commands.test.ts` — 12 |
-| Android app                                                | Capture, correct and cite offline; plays back; pairs by key | `:core:testDebugUnitTest` — 60                   |
+| Android app                                                | Capture, correct and cite offline; plays back; pairs by key | `robbie-android` — 66 unit tests                 |
 | Watch apps and iOS parity                                  | **Not yet — the rest of Fase 5**                            | ADR 0017                                         |
 | Actions and connectors                                     | Not yet — Fase 6                                            | —                                                |
 
@@ -193,12 +193,13 @@ open http://localhost:8081
 Face token for pyannote's gated models — all three of them, listed in `.env.example`. Changing
 that variable is a rebuild, not a restart.
 
-Sign in with a token from `pnpm dev:token alice` and the organization id. Robbie has no login
+Sign in with a token from `pnpm dev:token alice` (run here, in the core) and the organization id. Robbie has no login
 provider yet — §7.5 specifies OIDC with Authorization Code + PKCE, and the screen says so
 rather than pretending otherwise.
 
-For development with hot reload, `pnpm --filter @robbie-brain/web dev` serves on :5173 and proxies
-`/v1` to the Brain Server.
+The web workspace lives in [`robbie-web`](https://github.com/The-Positronic-Brain/robbie-web); `pnpm up` runs its published image. For
+development with hot reload, clone that repository and run `pnpm dev:web`: it serves on :5173 and
+proxies `/v1` to the Brain Server.
 
 Every statement in the interface carries a **standing rail** down its left edge, because in
 this system a claim can be believed _and_ in doubt at the same time and a binary badge would
@@ -208,9 +209,8 @@ proposed, split for contradicted. See
 
 ### The desktop app
 
-```bash
-pnpm --filter @robbie-brain/desktop dev      # a Tauri window against your Brain Server
-```
+It lives in [`robbie-web`](https://github.com/The-Positronic-Brain/robbie-web) (`pnpm dev:desktop` there opens a Tauri window against your
+Brain Server).
 
 Same workspace, plus the part a browser cannot have: a bridge to this computer. Robbie can
 reach the folders you authorise and nothing else — no filesystem plugin exists in the
@@ -223,8 +223,7 @@ same standing rail as claims, because it is the same question — in the brain a
 the brain and out of date, never taken in, or gone.
 
 The token is verified before it is stored, kept with owner-only permissions, and never handed
-to the WebView. See [ADR 0016](adr/0016-desktop-local-bridge.md) and
-[`apps/desktop`](apps/desktop/README.md).
+to the WebView. See [ADR 0016](adr/0016-desktop-local-bridge.md).
 
 ### The Android app
 
@@ -244,8 +243,8 @@ connection returns (§17.3). Tapping a line in a transcript seeks the recording 
 was spoken, which is what makes correcting one possible: a person asked to fix a misheard word
 without hearing the word is being asked to guess.
 
-Building it needs an Android SDK; see [`apps/mobile-android`](apps/mobile-android/README.md),
-which also documents how to verify a Room migration before someone's phone runs it.
+The app lives in [`robbie-android`](https://github.com/The-Positronic-Brain/robbie-android); building it needs an Android SDK, and its README also
+documents how to verify a Room migration before someone's phone runs it.
 
 ### Notifications
 
@@ -327,8 +326,6 @@ through a grant naming it. See [`docs/threat-model.md`](docs/threat-model.md).
 ## Layout
 
 ```
-apps/web                React workspace: missions, review queue, search, audit
-apps/desktop            Tauri 2 app: the same workspace, plus the bridge to this computer
 services/brain-api      HTTP, WebSocket, auth, commands, queries
 services/brain-worker   Deterministic jobs: ingestion, parsing, indexing
 services/ai-worker      Compute worker — no database access, by design
@@ -336,7 +333,6 @@ packages/contracts      TypeBox schemas: wire types, validation, OpenAPI
 packages/domain         Pure domain logic; imports no framework or driver
 packages/db             Pool, tenant transactions, migrations
 packages/sdk-ts         Typed client shared by every interface
-packages/ui             The shared workspace surface: standing, the rail, the views
 packages/mcp-server     MCP adapter over the same API
 packages/cli            `brain` — the command-line client
 infra/migrations        Versioned SQL — 0005 is the RLS boundary
@@ -346,19 +342,19 @@ docs/                   Spec, generated OpenAPI, threat model
 
 ### Repositories
 
-The Brain Server, the contracts and the tooling live here. The clients are moving to their own
-repositories in the same organisation, and talk to this one only through the published API
+The Brain Server, the contracts and the tooling live here. The clients live in their own
+repositories in the same organisation and talk to this one only through the published API
 contract (`docs/openapi.json`, attached to each release) and the npm packages
-`@robbie-brain/contracts` and `@robbie-brain/sdk`:
+[`@robbie-brain/contracts`](https://www.npmjs.com/package/@robbie-brain/contracts) and
+[`@robbie-brain/sdk`](https://www.npmjs.com/package/@robbie-brain/sdk):
 
-| Repository                                                                 | What                                                                                         |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [`robbie-web`](https://github.com/The-Positronic-Brain/robbie-web)         | Web workspace, desktop app, shared UI (`apps/web`, `apps/desktop`, `packages/ui` move there) |
-| [`robbie-android`](https://github.com/The-Positronic-Brain/robbie-android) | Android app; already imported there                                                          |
-| [`robbie-ios`](https://github.com/The-Positronic-Brain/robbie-ios)         | iOS app and RobbieKit; already imported there                                                |
+| Repository                                                                 | What                                                              |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [`robbie-web`](https://github.com/The-Positronic-Brain/robbie-web)         | Web workspace, desktop app and shared UI; publishes the web image |
+| [`robbie-android`](https://github.com/The-Positronic-Brain/robbie-android) | Android app                                                       |
+| [`robbie-ios`](https://github.com/The-Positronic-Brain/robbie-ios)         | iOS app and RobbieKit                                             |
 
-Until the move completes, `apps/` here is authoritative for web and desktop, and the Android
-and iOS copies are being retired in favour of their own repositories.
+Some ADRs mention the old `apps/` paths: they record decisions as they were made.
 
 ## Documentation
 

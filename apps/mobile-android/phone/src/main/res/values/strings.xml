@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">Robbie</string>
-    <string name="recording_channel">Recording</string>
-    <string name="recording_title">Robbie is recording</string>
-    <string name="recording_body">Tap to stop.</string>
-</resources>

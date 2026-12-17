@@ -149,9 +149,10 @@ services:
     restart: unless-stopped
 
   web:
-    build:
-      context: ../..
-      dockerfile: infra/compose/Dockerfile.web
+    # Published by the robbie-web repository (ghcr.io, multi-arch, with provenance and an SBOM).
+    # Its nginx proxies /v1 to the service named `brain-api` on :8080, which is this file's name
+    # for the API. Pinned to a version: bump it on purpose.
+    image: ghcr.io/the-positronic-brain/robbie-web:${ROBBIE_WEB_VERSION:-0.1.0}
     ports:
       # Loopback only, like everything else in the personal profile (§19.4). Remote access
       # goes over a VPN or a reverse proxy in front of this, never by widening the binding.
