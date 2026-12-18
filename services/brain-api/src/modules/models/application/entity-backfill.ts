@@ -1,7 +1,8 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
-import { entityIsGrounded, entityKey, groundedEntities, isEntityKind } from '@robbie-brain/domain';
+import { entitiesForClaim, entityKey, isEntityKind } from '@robbie-brain/domain';
 import { linkEntities } from '../../cognition/application/handlers.js';
+import { loadEntityGroups } from '../../cognition/application/entity-handlers.js';
 import { holdJobLease } from './lease-fence.js';
 
 /**
@@ -11,8 +12,9 @@ import { holdJobLease } from './lease-fence.js';
  * duplicate and is dropped, entities and all, and the reworded ones would land in Review as
  * near-duplicates. So this is its own job: the worker is sent the statements of existing claims
  * and returns the names in them; the server links each name under the same rule as fresh
- * extraction (the statement names it AND a segment the claim cites contains it). Nothing here
- * creates or changes a claim.
+ * extraction (the statement names it AND a segment the claim cites contains it, or contains
+ * another name a person declared to be the same thing in this space). Nothing here creates or
+ * changes a claim.
  */
 
 export const BACKFILL_BATCH = 40;
@@ -132,15 +134,17 @@ export async function applyEntityBackfill(
         GROUP BY c.id, c.statement`,
       [claimIds, job.space_id],
     );
+    const groups = await loadEntityGroups(
+      client,
+      job.space_id,
+      listed.flatMap((e) =>
+        typeof e.name === 'string' && entityKey(e.name) ? [entityKey(e.name)] : [],
+      ),
+    );
     const outcome: BackfillOutcome = { claims: rows.length, linked: 0, entitiesUnlinked: 0 };
     const used = new Set<string>();
     for (const claim of rows) {
-      const { kept } = groundedEntities(
-        listed.filter(
-          (e) => typeof e.name === 'string' && entityIsGrounded(e.name, claim.statement),
-        ),
-        claim.sources,
-      );
+      const { kept } = entitiesForClaim(listed, claim.statement, claim.sources, groups);
       for (const e of kept) used.add(entityKey(e.name));
       outcome.linked += await linkEntities(
         client,

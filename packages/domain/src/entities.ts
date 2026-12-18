@@ -11,6 +11,10 @@
  * punctuation ignored, and nothing else. Spelling variants stay apart until a person merges
  * them; guessing that two names are one person is exactly the kind of inference that has to be
  * visible and reversible, not silent.
+ *
+ * Once a person has said two names are one thing (a merge, or "another name"), that statement
+ * is itself evidence: a claim that says "Robby" is grounded by a source that says "Robbie" when
+ * the space's group for "Robby" contains "Robbie". See [groundedEntities].
  */
 
 export const ENTITY_KINDS = ['person', 'organization', 'project', 'place'] as const;
@@ -60,12 +64,24 @@ export interface ProposedEntity {
 }
 
 /**
+ * The names a person has declared to be one thing, by the key of each name: the key of any
+ * member (root or other name) → the names of the whole group. Built per space by the caller,
+ * never across spaces. A key with no entry has no group and is grounded only by itself.
+ */
+export type EntityGroups = ReadonlyMap<string, readonly string[]>;
+
+/**
  * The model's entities for one claim, reduced to what may be stored: a known kind, a usable
  * name that the source actually contains, each key once, at most [MAX_ENTITIES_PER_CLAIM].
+ *
+ * With [groups], the source may contain ANY name in the listed name's group instead of that
+ * exact name (the caller has already required the statement to name the listed one): a person
+ * asserted the names are the same thing, so the claim is as grounded as with the exact name.
  */
 export function groundedEntities(
   proposed: readonly { name?: unknown; kind?: unknown }[] | undefined,
   sourceText: string,
+  groups?: EntityGroups,
 ): { kept: ProposedEntity[]; dropped: number } {
   const kept: ProposedEntity[] = [];
   const seen = new Set<string>();
@@ -73,7 +89,14 @@ export function groundedEntities(
   for (const item of proposed ?? []) {
     const name = typeof item.name === 'string' ? cleanEntityName(item.name) : '';
     const key = entityKey(name);
-    if (!isEntityKind(item.kind) || !key || !entityIsGrounded(name, sourceText)) {
+    if (
+      !isEntityKind(item.kind) ||
+      !key ||
+      !(
+        entityIsGrounded(name, sourceText) ||
+        (groups?.get(key) ?? []).some((member) => entityIsGrounded(member, sourceText))
+      )
+    ) {
       dropped += 1;
       continue;
     }
@@ -86,4 +109,21 @@ export function groundedEntities(
     kept.push({ name, kind: item.kind });
   }
   return { kept, dropped };
+}
+
+/**
+ * [groundedEntities] for one claim: the statement must name the listed entity (that exact
+ * name), and the source must name it or, when its key already has a group, any name in it.
+ */
+export function entitiesForClaim(
+  listed: readonly { name?: unknown; kind?: unknown }[],
+  statement: string,
+  sourceText: string,
+  groups?: EntityGroups,
+): { kept: ProposedEntity[]; dropped: number } {
+  return groundedEntities(
+    listed.filter((e) => typeof e.name === 'string' && entityIsGrounded(e.name, statement)),
+    sourceText,
+    groups,
+  );
 }

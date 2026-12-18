@@ -181,21 +181,12 @@ export async function getBeliefsAsOf(
   return withTenantTransaction(pool, ctx, (client) => selectBeliefs(client, ctx, options));
 }
 
-type BeliefOptions = Parameters<typeof getBeliefsAsOf>[2];
-
-/** The body of [getBeliefsAsOf], inside a transaction the caller already holds. */
-async function selectBeliefs(
-  client: TenantClient,
-  ctx: QueryContext,
-  options: NonNullable<BeliefOptions>,
-): Promise<Awaited<ReturnType<typeof getBeliefsAsOf>>> {
-  const now = (await client.query<{ now: string }>('SELECT now()::text AS now')).rows[0]!.now;
-  const knownAt = options.knownAt ?? now;
-  const validAt = options.validAt ?? knownAt;
-
-  const limit = Math.min(options.limit ?? 100, 500);
-  const { rows } = await client.query<Record<string, unknown>>(
-    `WITH timed AS (
+/**
+ * What counts as a belief, in SQL, so every reader of "live claims" agrees: the graph, the
+ * review of what was believed as of a moment, and the claim counts of entities. Parameters:
+ * $1 organisation, $2 spaces, $3 mission or null, $4 known at, $5 valid at.
+ */
+const BELIEF_TIMED_CTE = `timed AS (
        SELECT c.id, c.space_id, c.mission_id, c.statement, c.claim_type, c.confidence,
               c.sensitivity, c.supersedes, c.superseded_by, c.retracted_at,
               c.valid_from, c.valid_to, c.created_at,
@@ -215,15 +206,32 @@ async function selectBeliefs(
          AND c.deleted_at IS NULL
          AND c.review_state <> 'rejected'
          AND ($3::uuid IS NULL OR c.mission_id = $3::uuid)
-     )
-     SELECT id, space_id, mission_id, statement, claim_type, confidence, sensitivity,
-            accepted_at, retracted_at, superseded_at, valid_from, valid_to
-     FROM timed
-     WHERE accepted_at IS NOT NULL AND accepted_at <= $4::timestamptz
+     )`;
+const BELIEF_PREDICATE = `accepted_at IS NOT NULL AND accepted_at <= $4::timestamptz
        AND (retracted_at IS NULL OR retracted_at > $4::timestamptz)
        AND (superseded_at IS NULL OR superseded_at > $4::timestamptz)
        AND (valid_from IS NULL OR valid_from <= $5::timestamptz)
-       AND (valid_to IS NULL OR valid_to > $5::timestamptz)
+       AND (valid_to IS NULL OR valid_to > $5::timestamptz)`;
+
+type BeliefOptions = Parameters<typeof getBeliefsAsOf>[2];
+
+/** The body of [getBeliefsAsOf], inside a transaction the caller already holds. */
+async function selectBeliefs(
+  client: TenantClient,
+  ctx: QueryContext,
+  options: NonNullable<BeliefOptions>,
+): Promise<Awaited<ReturnType<typeof getBeliefsAsOf>>> {
+  const now = (await client.query<{ now: string }>('SELECT now()::text AS now')).rows[0]!.now;
+  const knownAt = options.knownAt ?? now;
+  const validAt = options.validAt ?? knownAt;
+
+  const limit = Math.min(options.limit ?? 100, 500);
+  const { rows } = await client.query<Record<string, unknown>>(
+    `WITH ${BELIEF_TIMED_CTE}
+     SELECT id, space_id, mission_id, statement, claim_type, confidence, sensitivity,
+            accepted_at, retracted_at, superseded_at, valid_from, valid_to
+     FROM timed
+     WHERE ${BELIEF_PREDICATE}
      ORDER BY ${options.order === 'newest' ? 'accepted_at DESC, id DESC' : 'accepted_at, id'}
      LIMIT $6`,
     [ctx.organizationId, ctx.spaceIds, options.missionId ?? null, knownAt, validAt, limit + 1],
@@ -412,6 +420,8 @@ export async function getBeliefGraph(
     ];
     if (options.entities) {
       // Only entities a returned claim names, so every entity node has at least one line.
+      // Each mention is shown on the ROOT of its entity's group (0029), once per claim and
+      // root: two claim links that resolve to one root draw one line.
       const mentions = await client.query<{
         claim_id: string;
         entity_id: string;
@@ -420,13 +430,23 @@ export async function getBeliefGraph(
         space_id: string;
         created_at: Date;
       }>(
-        `SELECT ce.claim_id, en.id AS entity_id, en.entity_type, en.canonical_name,
-                en.space_id, en.created_at
+        `WITH RECURSIVE chain(start_id, id, merged_into) AS (
+           SELECT en.id, en.id, en.merged_into
+             FROM entities en
+            WHERE en.id IN (SELECT ce.entity_id FROM claim_entities ce
+                             WHERE ce.claim_id = ANY($1::uuid[]))
+              AND en.deleted_at IS NULL AND en.space_id = ANY($2::uuid[])
+           UNION
+           SELECT c.start_id, p.id, p.merged_into
+             FROM chain c JOIN entities p ON p.id = c.merged_into AND p.deleted_at IS NULL
+         )
+         SELECT DISTINCT ce.claim_id, root.id AS entity_id, root.entity_type,
+                root.canonical_name, root.space_id, root.created_at
            FROM claim_entities ce
-           JOIN entities en ON en.id = ce.entity_id
-          WHERE ce.claim_id = ANY($1::uuid[]) AND en.deleted_at IS NULL
-            AND en.space_id = ANY($2::uuid[])
-          ORDER BY en.canonical_name, ce.claim_id`,
+           JOIN chain ON chain.start_id = ce.entity_id AND chain.merged_into IS NULL
+           JOIN entities root ON root.id = chain.id
+          WHERE ce.claim_id = ANY($1::uuid[])
+          ORDER BY root.canonical_name, root.id, ce.claim_id`,
         [claimIds, ctx.spaceIds],
       );
       const entitySeen = new Set<string>();
@@ -446,5 +466,67 @@ export async function getBeliefGraph(
       }
     }
     return { nodes, edges, truncated: beliefs.truncated };
+  });
+}
+
+export interface EntitySummary {
+  id: string;
+  space_id: string;
+  name: string;
+  kind: string;
+  /** Distinct live claims that name this entity or any of its other names. */
+  claim_count: number;
+  other_names: { id: string; name: string }[];
+}
+
+/**
+ * The entities of the given spaces, roots only (ADR 0025, 0029): each with the other names that
+ * resolve to it and the number of distinct live claims across the whole group. "Live" is the
+ * belief set of the graph (accepted, not withdrawn, not superseded, valid now), so a count here
+ * and the lines in the graph agree. Busiest first, then by name, then id, so the order is
+ * stable; past `limit` the rest are cut and `truncated` says so.
+ */
+export async function listEntities(
+  pool: Pool,
+  ctx: QueryContext,
+  options: { limit?: number } = {},
+): Promise<{ items: EntitySummary[]; truncated: boolean }> {
+  const limit = Math.min(options.limit ?? 200, 500);
+  return withTenantTransaction(pool, ctx, async (client) => {
+    const now = (await client.query<{ now: string }>('SELECT now()::text AS now')).rows[0]!.now;
+    const { rows } = await client.query<EntitySummary>(
+      `WITH RECURSIVE ${BELIEF_TIMED_CTE},
+       live AS (SELECT id FROM timed WHERE ${BELIEF_PREDICATE}),
+       chain(start_id, id, merged_into) AS (
+         SELECT e.id, e.id, e.merged_into FROM entities e
+          WHERE e.space_id = ANY($2::uuid[]) AND e.deleted_at IS NULL
+         UNION
+         SELECT c.start_id, p.id, p.merged_into
+           FROM chain c JOIN entities p ON p.id = c.merged_into AND p.deleted_at IS NULL
+       ),
+       member(root_id, member_id) AS (
+         SELECT id, start_id FROM chain WHERE merged_into IS NULL
+       ),
+       counts AS (
+         SELECT m.root_id, count(DISTINCT ce.claim_id)::int AS n
+           FROM member m
+           JOIN claim_entities ce ON ce.entity_id = m.member_id
+           JOIN live ON live.id = ce.claim_id
+          GROUP BY m.root_id
+       )
+       SELECT r.id, r.space_id, r.canonical_name AS name, r.entity_type AS kind,
+              COALESCE(counts.n, 0) AS claim_count,
+              COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'name', o.canonical_name)
+                                         ORDER BY lower(o.canonical_name), o.id)
+                          FROM member m JOIN entities o ON o.id = m.member_id
+                         WHERE m.root_id = r.id AND o.id <> r.id), '[]'::jsonb) AS other_names
+         FROM entities r
+         LEFT JOIN counts ON counts.root_id = r.id
+        WHERE r.space_id = ANY($2::uuid[]) AND r.deleted_at IS NULL AND r.merged_into IS NULL
+        ORDER BY COALESCE(counts.n, 0) DESC, lower(r.canonical_name), r.id
+        LIMIT $6`,
+      [ctx.organizationId, ctx.spaceIds, null, now, now, limit + 1],
+    );
+    return { items: rows.slice(0, limit), truncated: rows.length > limit };
   });
 }

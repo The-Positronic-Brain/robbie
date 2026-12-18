@@ -4,11 +4,17 @@ import type { Pool } from 'pg';
 import { withSystemTransaction } from '@robbie-brain/db';
 import {
   AcceptClaimBody,
+  AddEntityNameBody,
+  AddEntityNameResult,
   AnswerOpenLoopBody,
   CorrectClaimBody,
   CreateMissionBody,
   CreateOpenLoopBody,
+  EntityList,
+  EntityNameConflict,
   FlagContradictionBody,
+  MergeEntityBody,
+  MergeEntityResult,
   MissionSnapshot,
   ProblemDetails,
   ContextPack,
@@ -16,9 +22,13 @@ import {
   ProposeClaimBody,
   RecordDecisionBody,
   RecordOutcomeBody,
+  RenameEntityBody,
+  RenameEntityResult,
   ResolveContradictionBody,
   RetractClaimBody,
   RetractionResult,
+  SplitEntityBody,
+  SplitEntityResult,
   TransitionMissionBody,
 } from '@robbie-brain/contracts';
 import { executeCommand } from '../modules/journal/application/command-bus.js';
@@ -45,10 +55,17 @@ import {
   retractClaimHandler,
 } from '../modules/cognition/application/handlers.js';
 import {
+  addEntityNameHandler,
+  mergeEntityHandler,
+  renameEntityHandler,
+  splitEntityHandler,
+} from '../modules/cognition/application/entity-handlers.js';
+import {
   getBeliefGraph,
   getBeliefsAsOf,
   getClaimProvenance,
   listClaimsForReview,
+  listEntities,
 } from '../modules/cognition/application/queries.js';
 import { compileContext } from '../modules/context/application/compiler.js';
 import { enqueueEntityBackfill } from '../modules/models/application/entity-backfill.js';
@@ -870,6 +887,248 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
       const ctx = readContext(request, body.space_ids);
       const queued = await enqueueEntityBackfill(pool, ctx);
       return reply.code(202).send(queued);
+    },
+  );
+
+  // -------------------------------------------------------------------------
+  // Entities: merging, splitting, renaming and other names (ADR 0025, migration 0029)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Who may change entities, and where.
+   *
+   * People only: an entity is somebody's name, and deciding two names are one thing is a
+   * person's call (a worker is refused, as on the backfill route). Write access to the named
+   * space is checked up front, as the offline outbox does, so a read-only member, a space in
+   * another tenant and a space that does not exist all get the same 404 rather than a raw
+   * policy error.
+   */
+  const entityEditor = async (request: Requestish, spaceId: string) => {
+    const principal = request.ctx.principal;
+    const organizationId = request.ctx.organizationId;
+    if (!principal || !isUser(principal)) {
+      throw forbidden('Changing entities requires a user session.');
+    }
+    if (!organizationId) throw badRequest('No organization resolved for this request.');
+    const writable = await withSystemTransaction(pool, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `SELECT s.id FROM list_user_spaces($1, $2) s
+          WHERE s.id = $3::uuid AND has_space_permission($1, s.id, 'write')`,
+        [principal.userId, organizationId, spaceId],
+      );
+      return rows.length > 0;
+    });
+    if (!writable) throw notFound();
+    return {
+      organizationId,
+      actor: { type: 'user' as const, id: principal.userId, deviceId: principal.deviceId },
+    };
+  };
+
+  app.get(
+    '/v1/entities',
+    {
+      schema: {
+        operationId: 'listEntities',
+        description:
+          'The people, organisations, projects and places in these spaces (ADR 0025): roots ' +
+          'only, each with the other names that resolve to it and how many distinct live ' +
+          'claims name it or any of them. Busiest first, then by name. Past `limit` the rest ' +
+          'are cut and `truncated` is true.',
+        querystring: Type.Object({
+          space_ids: Type.String(),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+        }),
+        response: { 200: EntityList, 400: ProblemDetails, 403: ProblemDetails },
+      },
+    },
+    async (request) => {
+      const query = request.query as { space_ids: string; limit?: number };
+      const ctx = readContext(request, spaceIdsFrom(query.space_ids));
+      return listEntities(pool, ctx, {
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+      });
+    },
+  );
+
+  app.post(
+    '/v1/entities/:id/merge',
+    {
+      schema: {
+        operationId: 'mergeEntity',
+        description:
+          'Make this entity another name for `target_id`. Both must be live roots in the ' +
+          'named space (409 if either is already another name). No claim link is rewritten, ' +
+          'so `split` undoes it exactly. People only.',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        body: MergeEntityBody,
+        response: {
+          200: MergeEntityResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+          409: ProblemDetails,
+        },
+      },
+    },
+    async (request) => {
+      const body = request.body as typeof MergeEntityBody.static;
+      const { id } = request.params as { id: string };
+      const { organizationId, actor: who } = await entityEditor(request, body.space_id);
+      const output = await executeCommand(
+        pool,
+        {
+          clientCommandId: body.client_command_id,
+          commandType: 'entity.merge',
+          organizationId,
+          spaceId: body.space_id,
+          actor: who,
+          payload: { sourceId: id, targetId: body.target_id },
+          requestId: request.ctx.requestId,
+          traceId: request.ctx.traceId,
+        },
+        mergeEntityHandler,
+      );
+      publish(organizationId, output.published);
+      return { source_id: output.result.sourceId, target_id: output.result.targetId };
+    },
+  );
+
+  app.post(
+    '/v1/entities/:id/split',
+    {
+      schema: {
+        operationId: 'splitEntity',
+        description:
+          'Stop this entity being another name for what it points to. Undoes a merge, or ' +
+          'removes another name; claim links were never moved, so nothing else changes. ' +
+          '409 when it is not another name. People only.',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        body: SplitEntityBody,
+        response: {
+          200: SplitEntityResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+          409: ProblemDetails,
+        },
+      },
+    },
+    async (request) => {
+      const body = request.body as typeof SplitEntityBody.static;
+      const { id } = request.params as { id: string };
+      const { organizationId, actor: who } = await entityEditor(request, body.space_id);
+      const output = await executeCommand(
+        pool,
+        {
+          clientCommandId: body.client_command_id,
+          commandType: 'entity.split',
+          organizationId,
+          spaceId: body.space_id,
+          actor: who,
+          payload: { entityId: id },
+          requestId: request.ctx.requestId,
+          traceId: request.ctx.traceId,
+        },
+        splitEntityHandler,
+      );
+      publish(organizationId, output.published);
+      return { entity_id: output.result.entityId, former_root_id: output.result.formerRootId };
+    },
+  );
+
+  app.post(
+    '/v1/entities/:id/names',
+    {
+      schema: {
+        operationId: 'addEntityName',
+        description:
+          'Add another name to a root entity. A name nobody uses becomes a new row pointing ' +
+          'at it; one that already resolves to it is a no-op success; one that belongs to a ' +
+          'different entity is a 409 carrying that entity (`entity_id`, `entity_name`) so a ' +
+          'client can offer the merge. People only.',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        body: AddEntityNameBody,
+        response: {
+          200: AddEntityNameResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+          409: EntityNameConflict,
+        },
+      },
+    },
+    async (request) => {
+      const body = request.body as typeof AddEntityNameBody.static;
+      const { id } = request.params as { id: string };
+      const { organizationId, actor: who } = await entityEditor(request, body.space_id);
+      const output = await executeCommand(
+        pool,
+        {
+          clientCommandId: body.client_command_id,
+          commandType: 'entity.add_name',
+          organizationId,
+          spaceId: body.space_id,
+          actor: who,
+          payload: { entityId: id, name: body.name },
+          requestId: request.ctx.requestId,
+          traceId: request.ctx.traceId,
+        },
+        addEntityNameHandler,
+      );
+      publish(organizationId, output.published);
+      return {
+        entity_id: output.result.entityId,
+        name_id: output.result.nameId,
+        created: output.result.created,
+      };
+    },
+  );
+
+  app.post(
+    '/v1/entities/:id/rename',
+    {
+      schema: {
+        operationId: 'renameEntity',
+        description:
+          'Change what a root entity is called. Claims that used the old name still land on ' +
+          'it; the new name is registered like `names` does, with the same 409 when it ' +
+          'belongs to a different entity. Renaming back to an earlier name works. People only.',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        body: RenameEntityBody,
+        response: {
+          200: RenameEntityResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+          409: EntityNameConflict,
+        },
+      },
+    },
+    async (request) => {
+      const body = request.body as typeof RenameEntityBody.static;
+      const { id } = request.params as { id: string };
+      const { organizationId, actor: who } = await entityEditor(request, body.space_id);
+      const output = await executeCommand(
+        pool,
+        {
+          clientCommandId: body.client_command_id,
+          commandType: 'entity.rename',
+          organizationId,
+          spaceId: body.space_id,
+          actor: who,
+          payload: { entityId: id, name: body.name },
+          requestId: request.ctx.requestId,
+          traceId: request.ctx.traceId,
+        },
+        renameEntityHandler,
+      );
+      publish(organizationId, output.published);
+      return {
+        entity_id: output.result.entityId,
+        name: output.result.name,
+        name_id: output.result.nameId,
+      };
     },
   );
 

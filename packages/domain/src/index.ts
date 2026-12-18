@@ -94,10 +94,12 @@ export {
   MAX_ENTITIES_PER_CLAIM,
   MAX_ENTITY_NAME,
   cleanEntityName,
+  entitiesForClaim,
   entityIsGrounded,
   entityKey,
   groundedEntities,
   isEntityKind,
+  type EntityGroups,
   type EntityKind,
   type ProposedEntity,
 } from './entities.js';

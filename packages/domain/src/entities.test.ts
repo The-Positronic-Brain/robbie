@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_ENTITIES_PER_CLAIM,
   cleanEntityName,
+  entitiesForClaim,
   entityIsGrounded,
   entityKey,
   groundedEntities,
@@ -84,5 +85,58 @@ describe('cleanEntityName', () => {
   it('trims quotes and caps the length', () => {
     expect(cleanEntityName('“Northwind”')).toBe('Northwind');
     expect(cleanEntityName('x'.repeat(200))).toHaveLength(80);
+  });
+});
+
+describe('groups of names a person declared to be one thing', () => {
+  const groups = new Map([
+    ['robby', ['Robbie', 'Robby']],
+    ['robbie', ['Robbie', 'Robby']],
+  ]);
+  const transcript = 'Robbie will pick up the order on Friday.';
+
+  it('grounds a listed name by any other name in its group', () => {
+    const { kept } = groundedEntities([{ name: 'Robby', kind: 'person' }], transcript, groups);
+    expect(kept).toEqual([{ name: 'Robby', kind: 'person' }]);
+  });
+
+  it('behaves exactly as before for a name with no group', () => {
+    expect(groundedEntities([{ name: 'Robby', kind: 'person' }], transcript).kept).toEqual([]);
+    expect(
+      groundedEntities([{ name: 'Robby', kind: 'person' }], transcript, new Map()).kept,
+    ).toEqual([]);
+  });
+
+  it('still needs the source to name somebody in the group', () => {
+    const { kept, dropped } = groundedEntities(
+      [{ name: 'Robby', kind: 'person' }],
+      'Mariana will pick up the order.',
+      groups,
+    );
+    expect(kept).toEqual([]);
+    expect(dropped).toBe(1);
+  });
+
+  it('does not borrow another name’s group', () => {
+    const { kept } = groundedEntities(
+      [{ name: 'Mariana', kind: 'person' }],
+      'Mariana left; Robbie stayed.',
+      new Map([['robby', ['Robbie', 'Robby']]]),
+    );
+    // Grounded by itself, not by the unrelated group.
+    expect(kept).toEqual([{ name: 'Mariana', kind: 'person' }]);
+    expect(
+      groundedEntities([{ name: 'Lucia', kind: 'person' }], 'Robbie stayed.', groups).kept,
+    ).toEqual([]);
+  });
+
+  it('still requires the statement to name the listed entity', () => {
+    const listed = [{ name: 'Robby', kind: 'person' }];
+    expect(
+      entitiesForClaim(listed, 'Robby will pick up the order.', transcript, groups).kept,
+    ).toHaveLength(1);
+    expect(
+      entitiesForClaim(listed, 'Someone will pick up the order.', transcript, groups).kept,
+    ).toEqual([]);
   });
 });

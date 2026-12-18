@@ -2,15 +2,15 @@ import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
 import {
-  entityIsGrounded,
+  entitiesForClaim,
   entityKey,
-  groundedEntities,
   isEntityKind,
   normaliseStatement,
   quoteIsGrounded,
 } from '@robbie-brain/domain';
 import { executeCommand } from '../../journal/application/command-bus.js';
 import { proposeClaimHandler } from '../../cognition/application/handlers.js';
+import { loadEntityGroups } from '../../cognition/application/entity-handlers.js';
 import { holdJobLease } from './lease-fence.js';
 
 /**
@@ -26,7 +26,9 @@ import { holdJobLease } from './lease-fence.js';
  *   - the model lists the entities once for the whole job; one is linked to a claim only when
  *     the claim's statement names it AND the cited segment (its text or its speaker label)
  *     contains it, as whole words. The model cannot introduce a person the note never
- *     mentioned, nor attach one to a claim that does not name them;
+ *     mentioned, nor attach one to a claim that does not name them. When a person has already
+ *     declared the listed name to be one of several names for the same thing in this space
+ *     (ADR 0025), the source may contain any of them instead;
  *   - a restatement of something already believed or proposed in the space is skipped, so a
  *     re-run or a re-ingest does not bury the review queue in duplicates.
  *
@@ -133,6 +135,21 @@ export async function applyExtraction(
   });
   const evidenceOf = new Map([...sourceOf].map(([id, r]) => [id, r.evidence_id]));
 
+  // The names a person has said are one thing, for the listed entities that already exist in
+  // THIS space. Read once: they only widen which source names ground a listed name, and are not
+  // part of the command key below, so a retry replays whatever the groups say by then. They are read in an earlier transaction than
+  // the proposal on purpose: a split landing in between equals the job finishing just before it,
+  // and links survive splits.
+  const groups = await withTenantTransaction(pool, tenant, (client) =>
+    loadEntityGroups(
+      client,
+      job.space_id,
+      listed.flatMap((e) =>
+        typeof e.name === 'string' && entityKey(e.name) ? [entityKey(e.name)] : [],
+      ),
+    ),
+  );
+
   const existing = await withTenantTransaction(pool, tenant, async (client) => {
     const { rows } = await client.query<{ statement: string; sensitivity: string }>(
       `SELECT statement, sensitivity FROM claims
@@ -177,9 +194,11 @@ export async function applyExtraction(
     // Named by the statement, and present in what was shown: the label counts, because a
     // diarized "I" is written with the speaker's name (extract-v4) and that name is data the
     // model was shown, not something it made up.
-    const entities = groundedEntities(
-      listed.filter((e) => typeof e.name === 'string' && entityIsGrounded(e.name, claim.statement)),
+    const entities = entitiesForClaim(
+      listed,
+      claim.statement,
       `${source}\n${speakerOf.get(claim.segment_id) ?? ''}`,
+      groups,
     );
     for (const e of entities.kept) linkedKeys.add(entityKey(e.name));
     // Part of the command key, for the same reason as sensitivity: a retry whose model names

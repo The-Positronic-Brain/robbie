@@ -18,6 +18,7 @@ export * from './capture.js';
 export * from './uploads.js';
 export * from './missions.js';
 export * from './cognition.js';
+export * from './entities.js';
 export * from './context.js';
 export * from './workers.js';
 export * from './search.js';

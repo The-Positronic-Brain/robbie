@@ -1,4 +1,5 @@
 import type {
+  AddEntityNameResult,
   AttentionPreferences,
   AudioEvidence,
   AudioEvidenceDetail,
@@ -13,13 +14,19 @@ import type {
   Device,
   DeviceList,
   Enrollment,
+  EntityList,
+  EntityNameConflict,
+  EntitySummary,
+  MergeEntityResult,
   MeResponse,
   MissionSnapshot,
   Notification,
   NotificationList,
   ProblemDetails,
+  RenameEntityResult,
   SearchRequest,
   SearchResponse,
+  SplitEntityResult,
   TimelineEntry,
   TranscriptCorrectionResult,
   TranscriptSegment,
@@ -52,6 +59,16 @@ export class RobbieError extends Error {
     this.problem = problem;
     this.status = problem.status;
   }
+}
+
+/**
+ * The entity a name already belongs to, when [error] is the 409 from `addEntityName` or
+ * `renameEntity`: what a client needs to offer merging the two. Null for any other error.
+ */
+export function entityNameOwner(error: unknown): { id: string; name: string } | null {
+  if (!(error instanceof RobbieError) || error.status !== 409) return null;
+  const { entity_id: id, entity_name: name } = error.problem as Partial<EntityNameConflict>;
+  return typeof id === 'string' && typeof name === 'string' ? { id, name } : null;
 }
 
 export interface RobbieClientOptions {
@@ -238,6 +255,71 @@ export class RobbieClient {
     if (limit !== undefined) query.set('limit', String(limit));
     if (options.entities) query.set('entities', 'true');
     return this.#request<BeliefGraphView>('GET', `/v1/graph?${query}`);
+  }
+
+  // -- entities (ADR 0025) ----------------------------------------------------
+
+  /**
+   * The people, organisations, projects and places in these spaces: roots only, each with its
+   * other names and the number of distinct live claims across them. Busiest first.
+   */
+  listEntities(spaceIds: readonly string[], limit?: number): Promise<EntityList> {
+    const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
+    if (limit !== undefined) query.set('limit', String(limit));
+    return this.#request('GET', `/v1/entities?${query}`);
+  }
+
+  /** Make a root another name for `targetId` (also a root). `splitEntity` undoes it. */
+  mergeEntity(
+    entityId: string,
+    spaceId: string,
+    targetId: string,
+    commandId?: string,
+  ): Promise<MergeEntityResult> {
+    return this.#request('POST', `/v1/entities/${entityId}/merge`, {
+      client_command_id: commandId ?? uuid(),
+      space_id: spaceId,
+      target_id: targetId,
+    });
+  }
+
+  /** Stop an entity being another name for what it points to (undo a merge, drop a name). */
+  splitEntity(entityId: string, spaceId: string, commandId?: string): Promise<SplitEntityResult> {
+    return this.#request('POST', `/v1/entities/${entityId}/split`, {
+      client_command_id: commandId ?? uuid(),
+      space_id: spaceId,
+    });
+  }
+
+  /**
+   * Add another name to a root. Rejects with a 409 `RobbieError` when the name belongs to a
+   * different entity; `entityNameOwner(error)` says which.
+   */
+  addEntityName(
+    entityId: string,
+    spaceId: string,
+    name: string,
+    commandId?: string,
+  ): Promise<AddEntityNameResult> {
+    return this.#request('POST', `/v1/entities/${entityId}/names`, {
+      client_command_id: commandId ?? uuid(),
+      space_id: spaceId,
+      name,
+    });
+  }
+
+  /** Change what a root is called; the same 409 as `addEntityName`. */
+  renameEntity(
+    entityId: string,
+    spaceId: string,
+    name: string,
+    commandId?: string,
+  ): Promise<RenameEntityResult> {
+    return this.#request('POST', `/v1/entities/${entityId}/rename`, {
+      client_command_id: commandId ?? uuid(),
+      space_id: spaceId,
+      name,
+    });
   }
 
   claimProvenance(claimId: string, spaceIds: readonly string[]) {
@@ -603,6 +685,13 @@ export interface RetractionResultView {
 }
 
 export type {
+  AddEntityNameResult,
+  EntityList,
+  EntityNameConflict,
+  EntitySummary,
+  MergeEntityResult,
+  RenameEntityResult,
+  SplitEntityResult,
   MeResponse,
   Notification,
   NotificationList,
