@@ -76,9 +76,11 @@ a worker without them does not announce the capability. The service principal mu
   judged 40 sampled v4 claims against the cited turn alone: 24 supported (60.0%, 95% Wilson
   interval 44.6% to 73.7%), 1 wrong, 15 not supported by that turn. Most of the 15 name
   someone or something the turn only refers to ("he", "they"), which the model took from
-  another turn: the citation then does not carry the whole claim, whether or not the claim is
-  true. One judge, the maintainer; whether those claims hold in the whole conversation has not
-  been judged. Prompt `extract-v1`
+  another turn: the citation then does not carry
+  the whole claim. Shown the conversation, the same person found 14 of those 16 true, 1 false
+  and 1 undecidable, so 38 of 40 (95.0%, interval 83.5% to 98.6%) counting the 24 as true. The
+  weakness is the citation, not the claim: an extracted claim cites only one segment. One judge, the
+  maintainer, and the second question was asked after seeing the first result. Prompt `extract-v1`
   scored 49.9% / 41.0% on its tuning sessions; the change to v2 is why the version is recorded
   on every proposal.
 - Prompt `extract-v3` (2026-12-17) adds one rule: statements are written in the language of the

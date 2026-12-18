@@ -81,8 +81,11 @@ it did not reproduce, and how it was run was not recorded, so the table above re
 **Human judgement (2026-12-18).** One person, the maintainer, judged the 40 sampled `extract-v4`
 claims against the cited turn alone: 24 supported, 1 wrong, 15 unsupported, so 60.0% (95% Wilson
 interval 44.6% to 73.7%). "Unsupported" includes claims that resolve a pronoun or a reference
-from another turn, which is most of them, so this measures whether the citation carries the whole
-claim, not whether the claim is true. The proxy column counts claims that match a reference fact:
+from another turn, which is most of them, so this measures whether the citation carries the whole claim, not
+whether the claim is true. Shown the conversation, the same person found 14 of the other 16 true, 1
+false and 1 undecidable: 38 of 40 (95.0%, interval 83.5% to 98.6%) counting the 24 as true. That
+second question was chosen after seeing the first result, and asked only of the claims that failed
+it; quote the two figures together. The proxy column counts claims that match a reference fact:
 it answers a different question and is not a lower bound on this one.
 
 **Entities (ADR 0025).** The worker finds entities in a second call, `entities-v1`, over the
