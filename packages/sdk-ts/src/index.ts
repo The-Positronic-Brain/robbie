@@ -695,6 +695,7 @@ export interface RetractionResultView {
 
 export type {
   AddEntityNameResult,
+  EntityBackfillResult,
   EntityList,
   EntityNameConflict,
   EntitySummary,
