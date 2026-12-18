@@ -20,6 +20,8 @@ from robbie_ai_worker.extraction import (
     extract,
 )
 
+RETRIES = 2
+
 
 def main() -> None:
     cases_path, out_path = sys.argv[1], sys.argv[2]
@@ -37,13 +39,26 @@ def main() -> None:
         cases = json.load(handle)[:limit]
     results = []
     for i, case in enumerate(cases, 1):
-        try:
-            result = extract(chat, case["segments"])
-        except Exception as error:  # noqa: BLE001 - a failed session is a result, not a crash
-            print(f"{case['key']}: {error}", file=sys.stderr)
-            result = {"claims": [], "entities": []}
+        failure = None
+        for attempt in range(1 + RETRIES):
+            try:
+                result = extract(chat, case["segments"])
+                failure = None
+                break
+            except Exception as error:  # noqa: BLE001 - a failed session is a result, not a crash
+                print(f"{case['key']} attempt {attempt + 1}: {error}", file=sys.stderr)
+                result = {"claims": [], "entities": []}
+                failure = f"{type(error).__name__}: {error}"[:300]
         claims = result["claims"]
-        results.append({"key": case["key"], "claims": claims, "entities": result["entities"]})
+        # `error` marks a session that failed, so it is not mistaken for one with no claims.
+        results.append(
+            {
+                "key": case["key"],
+                "claims": claims,
+                "entities": result["entities"],
+                "error": failure,
+            }
+        )
         print(f"{i}/{len(cases)} {case['key']}: {len(claims)} claims", file=sys.stderr)
         with open(out_path, "w") as out:
             json.dump(results, out)

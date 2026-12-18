@@ -98,3 +98,12 @@ annotations, so this is coverage, not accuracy; borderline names seen include "p
 seminar" as a project and "LGBTQ+" as an organisation. The second call took 31 s per session on
 the same GPU. A single-call alternative (`extract-v5`, one entity list in the claims reply) was
 rejected: it lost 4 sessions to broken JSON and fell to 58.3% recall by citation.
+
+**Context citations (`context-v1`, experiment).** `context_eval.py run|score|baseline|review`
+tests whether a second call can name the other turns that say who or what a claim is about
+(`cite_context` in the worker, not called by `main.py`). `run_extraction.py` first writes the
+claims (a failed session is retried, then carries an `error` and is skipped, never scored as zero
+claims); then `context_eval.py run cases.json claims.json context.json [prompt.txt]` calls the
+model, and `score` / `baseline` print the proxies (missing-name need, resolved, over-citation)
+for the model and for a no-LLM "nearest earlier turn containing the name" rule. `review` lists
+the context returned for the items of a human review sheet without judging it.
