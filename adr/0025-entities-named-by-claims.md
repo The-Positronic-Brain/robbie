@@ -81,6 +81,9 @@ Migration 0026 is security-sensitive:
   about another tenant.
 - Migration 0027 changes grants: it adds `extract_entities` only where `extract_claims` was
   already granted, so no principal gains access to anything it could not already read.
+  Migration 0028 then routes every entity job, in any state, to `extract_entities`: 0027 moved
+  only waiting ones, and a leased job whose lease expires, or a failed one retried, would
+  otherwise come back asking for the old capability.
 - Entities are names of people. They do not enter context packs or retrieval; if they ever do,
   each must carry the sensitivity of the most restricted claim that names it, as claims do of
   their sources.
