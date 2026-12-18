@@ -1,3 +1,4 @@
--- Nothing to undo: which jobs 0028 moved is not recorded, and 0027's down migration already
--- routes waiting entity jobs back to `extract_claims` when the capability is withdrawn.
+-- Nothing to undo here: 0028 only routes entity jobs to the capability 0027 granted, and that
+-- stays granted until 0027 itself is rolled back, whose down migration sends every entity job,
+-- in any state, back to `extract_claims`.
 SELECT 1;

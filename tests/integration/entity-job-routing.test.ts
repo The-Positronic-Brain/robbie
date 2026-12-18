@@ -37,3 +37,17 @@ it('routes every entity job to extract_entities, whatever state it was in', asyn
   );
   expect(rows[0]!.n).toBe(0);
 });
+
+it('leaves no entity job asking for a capability nobody holds after a rollback', async () => {
+  await migrateDown(db.migratorPool, 2); // back to 0026: the grant is gone
+  const stranded = await db.migratorPool.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM ai_jobs
+      WHERE job_type = 'extract_entities' AND required_capability = 'extract_entities'`,
+  );
+  expect(stranded.rows[0]!.n).toBe(0);
+  const granted = await db.migratorPool.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM service_principals WHERE capabilities ? 'extract_entities'`,
+  );
+  expect(granted.rows[0]!.n).toBe(0);
+  await migrateUp(db.migratorPool);
+});
