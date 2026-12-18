@@ -10,6 +10,7 @@ import {
   CorrectClaimBody,
   CreateMissionBody,
   CreateOpenLoopBody,
+  EntityBackfillResult,
   EntityList,
   EntityNameConflict,
   FlagContradictionBody,
@@ -876,7 +877,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           space_ids: Type.Array(Type.String({ format: 'uuid' }), { minItems: 1 }),
         }),
         response: {
-          202: Type.Object({ jobs: Type.Integer(), claims: Type.Integer() }),
+          202: EntityBackfillResult,
           400: ProblemDetails,
           403: ProblemDetails,
         },

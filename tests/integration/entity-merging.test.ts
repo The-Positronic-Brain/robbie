@@ -284,6 +284,17 @@ describe('listing', () => {
   });
 });
 
+describe('backfill from the SDK', () => {
+  it('returns the queued counts, and does not queue claims already waiting', async () => {
+    const sdk = sdkFor();
+    const first = await sdk.backfillEntities([SPACE]);
+    expect(first.jobs).toBeGreaterThanOrEqual(0);
+    expect(first.claims).toBeGreaterThanOrEqual(first.jobs);
+    const again = await sdk.backfillEntities([SPACE]);
+    expect(again).toEqual({ jobs: 0, claims: 0 });
+  });
+});
+
 describe('merge and split', () => {
   it('joins two claims that name two spellings, once per claim', async () => {
     const lucy = await rowId('lucy');

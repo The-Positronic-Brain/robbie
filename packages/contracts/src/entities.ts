@@ -35,6 +35,12 @@ export const EntityList = Type.Object({
 });
 export type EntityList = Static<typeof EntityList>;
 
+export const EntityBackfillResult = Type.Object({
+  jobs: Type.Integer({ description: 'Background jobs queued by this call.' }),
+  claims: Type.Integer({ description: 'Claims those jobs will look at.' }),
+});
+export type EntityBackfillResult = Static<typeof EntityBackfillResult>;
+
 export const MergeEntityBody = Type.Object({
   client_command_id: Uuid,
   space_id: Uuid,

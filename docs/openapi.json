@@ -5174,9 +5174,11 @@
                   ],
                   "properties": {
                     "jobs": {
+                      "description": "Background jobs queued by this call.",
                       "type": "integer"
                     },
                     "claims": {
+                      "description": "Claims those jobs will look at.",
                       "type": "integer"
                     }
                   }

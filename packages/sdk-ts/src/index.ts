@@ -14,6 +14,7 @@ import type {
   Device,
   DeviceList,
   Enrollment,
+  EntityBackfillResult,
   EntityList,
   EntityNameConflict,
   EntitySummary,
@@ -267,6 +268,14 @@ export class RobbieClient {
     const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
     if (limit !== undefined) query.set('limit', String(limit));
     return this.#request('GET', `/v1/entities?${query}`);
+  }
+
+  /**
+   * Queue background work for claims in these spaces that have no entities yet. Creates no
+   * claim. Calling it again does not queue claims that are already waiting.
+   */
+  backfillEntities(spaceIds: readonly string[]): Promise<EntityBackfillResult> {
+    return this.#request('POST', '/v1/entities/backfill', { space_ids: spaceIds });
   }
 
   /** Make a root another name for `targetId` (also a root). `splitEntity` undoes it. */
