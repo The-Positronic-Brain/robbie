@@ -62,7 +62,7 @@ a worker without them does not announce the capability. The service principal mu
 
 - A grounded quote proves the claim is _in the text_, not that the text is _true_ or that the
   statement faithfully reads it. A model can quote a real sentence and draw a wrong conclusion
-  from it. The review queue is the control for that, and extraction precision is unmeasured.
+  from it. The review queue is the control for that; a person's judgement of a sample is below.
 - Extracted claims carry no mission link, so they appear in the review queue but not in a
   mission's context pack until a person attaches them.
 - No consolidation yet: duplicates are skipped by normalised wording, not by meaning, so a
@@ -72,8 +72,13 @@ a worker without them does not announce the capability. The service principal mu
   its claims, cites the turn of 65.7% of reference facts and matches 52.9% in wording;
   `extract-v2`, rerun the same day, scores 95.7% / 64.0% / 51.0%, a difference the paired test
   does not separate from zero. A first v2 run had recorded 93.8% / 72.5% / 57.2%; it did not
-  reproduce and its conditions were not recorded. Precision is bounded below by a proxy
-  (71.2% for v4) and has not been judged by a person. Prompt `extract-v1`
+  reproduce and its conditions were not recorded. A person
+  judged 40 sampled v4 claims against the cited turn alone: 24 supported (60.0%, 95% Wilson
+  interval 44.6% to 73.7%), 1 wrong, 15 not supported by that turn. Most of the 15 name
+  someone or something the turn only refers to ("he", "they"), which the model took from
+  another turn: the citation then does not carry the whole claim, whether or not the claim is
+  true. One judge, the maintainer; whether those claims hold in the whole conversation has not
+  been judged. Prompt `extract-v1`
   scored 49.9% / 41.0% on its tuning sessions; the change to v2 is why the version is recorded
   on every proposal.
 - Prompt `extract-v3` (2026-12-17) adds one rule: statements are written in the language of the

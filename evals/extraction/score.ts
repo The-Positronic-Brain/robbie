@@ -10,7 +10,7 @@ import { normaliseStatement, quoteIsGrounded } from '@robbie-brain/domain';
  * written by hand, so they are a yardstick for *coverage*, not a ruling on what is true.
  * Precision cannot be settled without a person: `precisionProxy` only says a claim cites a turn
  * the reference also cites. A correct claim about an un-annotated turn counts against it, so
- * read it as a lower bound and use the sample file for real review.
+ * it is a proxy, not a bound; use the sample file for real review.
  */
 
 export interface Segment {
@@ -48,7 +48,7 @@ export interface ExtractionScore {
   recallByCitation: number;
   /** Reference facts also matched in wording by a grounded claim on the same turn (F1 ≥ 0.4). */
   recallByWording: number;
-  /** Grounded claims citing a turn the reference also cites (lower bound on precision). */
+  /** Grounded claims citing a turn the reference also cites (a proxy for precision). */
   precisionProxy: number;
   /** Grounded claims per session, after dropping restatements. */
   claimsPerSession: number;

@@ -58,8 +58,8 @@ also hides) is reported next to its benefit.
 
 `evals/extraction/`: `export.ts` builds per-session cases from LoCoMo, `run_extraction.py` runs
 the shipped extractor against `ROBBIE_EXTRACTION_ENDPOINT`/`_MODEL`, `score-cli.ts` scores it and
-writes a 40-claim sheet for a person to judge. Grounding rate and recall are measured;
-precision is a lower-bound proxy until that sheet is filled in.
+writes a 40-claim sheet for a person to judge. Grounding rate, recall and the precision proxy are
+computed; the human judgement is below.
 
 The reported split is `export.ts <locomo10.json> <cases.json> heldout`: every sixth session from
 the fourth, first 40 (367 reference facts). `run_extraction.py` prints the prompt version it
@@ -77,6 +77,13 @@ Paired by reference fact, the two prompts cite a different set of turns for 52 f
 v2, 27 only v4; sign test p = 0.89): v4's language and first-person rules cost no recall on
 English conversation. An earlier v2 run recorded 93.8% grounded and 72.5% recall by citation;
 it did not reproduce, and how it was run was not recorded, so the table above replaces it.
+
+**Human judgement (2026-12-18).** One person, the maintainer, judged the 40 sampled `extract-v4`
+claims against the cited turn alone: 24 supported, 1 wrong, 15 unsupported, so 60.0% (95% Wilson
+interval 44.6% to 73.7%). "Unsupported" includes claims that resolve a pronoun or a reference
+from another turn, which is most of them, so this measures whether the citation carries the whole
+claim, not whether the claim is true. The proxy column counts claims that match a reference fact:
+it answers a different question and is not a lower bound on this one.
 
 **Entities (ADR 0025).** The worker finds entities in a second call, `entities-v1`, over the
 statements of the claims it kept; the claims prompt is unchanged, so the table above still holds.
