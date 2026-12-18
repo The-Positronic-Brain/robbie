@@ -28,7 +28,13 @@ from pathlib import Path
 
 from .client import BrainClient
 from .embeddings import build_provider
-from .extraction import ENTITY_PROMPT_VERSION, PROMPT_VERSION, OpenAICompatibleChat, extract
+from .extraction import (
+    ENTITY_PROMPT_VERSION,
+    PROMPT_VERSION,
+    OpenAICompatibleChat,
+    extract,
+    extract_entities,
+)
 from .protocol import Job, JobFailure, JobLeaseRequest, JobResult, WorkerRegistration
 from .transcription import (
     Transcript,
@@ -286,12 +292,36 @@ def handle_extract_claims(job: Job, _client: BrainClient) -> JobResult:
     )
 
 
+def handle_extract_entities(job: Job, _client: BrainClient) -> JobResult:
+    """List the names in existing claims' statements (ADR 0025). The server does the linking."""
+    if _extractor is None:  # pragma: no cover - handler is not registered in that case
+        raise PermanentJobError("extraction_unavailable", "this worker cannot extract entities")
+    claims = job.payload.get("claims", [])
+    statements = [
+        c["statement"]
+        for c in claims
+        if isinstance(c, dict) and isinstance(c.get("statement"), str)
+    ]
+    try:
+        entities = extract_entities(_extractor, statements)
+    except ValueError as error:
+        raise PermanentJobError("unparseable_model_reply", str(error)[:500]) from error
+    return JobResult(
+        output={"entities": entities},
+        model_id=os.environ.get("ROBBIE_EXTRACTION_MODEL"),
+        prompt_version=ENTITY_PROMPT_VERSION,
+    )
+
+
 HANDLERS["echo"] = handle_echo
 HANDLERS["embed"] = handle_embed
 if _transcriber is not None:
     HANDLERS["transcribe"] = handle_transcribe
 if _extractor is not None:
     HANDLERS["extract_claims"] = handle_extract_claims
+    HANDLERS["extract_entities"] = handle_extract_entities
+
+CAPABILITY_FOR = {"extract_entities": "extract_claims"}
 
 _running = True
 
@@ -323,7 +353,9 @@ def run() -> None:
     signal.signal(signal.SIGTERM, _stop)
 
     poll_seconds = float(os.environ.get("ROBBIE_WORKER_POLL_SECONDS", "2"))
-    capabilities = sorted(HANDLERS)
+    # A job type can need a capability named for another: an `extract_entities` job runs the
+    # same model over the same space's text as `extract_claims`, and is granted by it.
+    capabilities = sorted({CAPABILITY_FOR.get(name, name) for name in HANDLERS})
 
     with BrainClient(base_url, client_id, client_secret) as client:
         client.authenticate()

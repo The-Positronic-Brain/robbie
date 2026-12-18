@@ -90,7 +90,7 @@ export interface ProposeClaimPayload {
  * it. Matching is by key within the claim's own space; 0026's trigger refuses a link across
  * spaces whatever this code does.
  */
-async function linkEntities(
+export async function linkEntities(
   client: TenantClient,
   input: { organizationId: string; spaceId: string; actorId: string | null },
   claimId: string,

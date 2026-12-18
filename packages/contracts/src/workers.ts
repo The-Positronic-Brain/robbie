@@ -153,6 +153,21 @@ export const ExtractClaimsJobOutput = Type.Object({
 export type ExtractClaimsJobOutput = Static<typeof ExtractClaimsJobOutput>;
 
 /**
+ * What an `extract_entities` job returns (ADR 0025): the proper names in the statements it
+ * was given. The server links them to those claims, checking each against the claim's sources.
+ */
+export const ExtractEntitiesJobOutput = Type.Object({
+  entities: Type.Array(
+    Type.Object({
+      name: Type.String({ minLength: 1, maxLength: 120 }),
+      kind: Type.String({ maxLength: 40 }),
+    }),
+    { maxItems: 200 },
+  ),
+});
+export type ExtractEntitiesJobOutput = Static<typeof ExtractEntitiesJobOutput>;
+
+/**
  * Spec §18 — what a `transcribe` job returns.
  *
  * A proposal, like every worker result (§3.4). The confidence is the decoder's own average

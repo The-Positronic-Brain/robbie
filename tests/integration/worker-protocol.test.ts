@@ -567,6 +567,105 @@ describe('ADR 0022 — extract_claims over the wire', () => {
     expect(claims.rows).toHaveLength(1);
   });
 
+  it('gives claims made before entities their entities, without creating any claim', async () => {
+    const text = 'Ines moved the Halcyon kickoff to Porto.';
+    const segmentId = await createSegment(text);
+    const claimId = await withTenantTransaction(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },
+      async (client) => {
+        const claim = await client.query<{ id: string }>(
+          `INSERT INTO claims (organization_id, space_id, statement, review_state)
+           VALUES ($1,$2,'Ines moved the Halcyon kickoff to Porto.','accepted') RETURNING id`,
+          [ORG, SPACE],
+        );
+        await client.query(
+          `INSERT INTO claim_support (organization_id, space_id, claim_id, segment_id, excerpt)
+           VALUES ($1,$2,$3,$4,'moved the Halcyon kickoff')`,
+          [ORG, SPACE, claim.rows[0]!.id, segmentId],
+        );
+        return claim.rows[0]!.id;
+      },
+    );
+    const { DevIssuerProvider } =
+      await import('../../services/brain-api/src/modules/identity/infrastructure/dev-issuer.js');
+    const human = await new DevIssuerProvider({
+      issuer: DEV_ISSUER,
+      audience: 'robbie-brain-api',
+      secret: 'integration-test-secret-at-least-16',
+    }).issue({ subject: 'alice' });
+    const asAlice = (body: unknown) =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/entities/backfill',
+        headers: {
+          authorization: `Bearer ${human}`,
+          'x-robbie-organization': ORG,
+          'content-type': 'application/json',
+        },
+        payload: body as object,
+      });
+
+    const claimsBefore = await db.migratorPool.query('SELECT count(*)::int AS n FROM claims');
+    const queued = await asAlice({ space_ids: [SPACE] });
+    expect(queued.statusCode, queued.body).toBe(202);
+    expect(queued.json().claims).toBeGreaterThanOrEqual(1);
+    // Asking again while the job waits queues nothing new for the same claims.
+    expect((await asAlice({ space_ids: [SPACE] })).json()).toEqual({ jobs: 0, claims: 0 });
+
+    const registered = await post('/v1/workers/register', {
+      name: 'entity-backfiller',
+      capabilities: ['extract_claims'],
+      sensitivity_ceiling: 'internal',
+    });
+    expect(registered.statusCode, registered.body).toBe(201);
+    const lease = await post('/v1/workers/jobs/lease', {
+      worker_id: registered.json().worker_id,
+      capabilities: ['extract_claims'],
+      max_jobs: 5,
+    });
+    expect(lease.statusCode, lease.body).toBe(200);
+    const job = lease
+      .json()
+      .jobs.find((j: { job_type: string }) => j.job_type === 'extract_entities');
+    expect(job).toBeDefined();
+    // The worker sees statements, never the note.
+    expect(JSON.stringify(job.payload)).not.toContain('excerpt');
+    expect(job.payload.claims).toEqual(
+      expect.arrayContaining([
+        { claim_id: claimId, statement: 'Ines moved the Halcyon kickoff to Porto.' },
+      ]),
+    );
+
+    const completion = await post(`/v1/workers/jobs/${job.id}/complete`, {
+      output: {
+        entities: [
+          { name: 'Ines', kind: 'person' },
+          { name: 'Halcyon', kind: 'project' },
+          { name: 'Porto', kind: 'place' },
+          { name: 'Contoso', kind: 'organization' },
+        ],
+      },
+      model_id: 'test-model',
+      prompt_version: 'entities-v1',
+    });
+    expect(completion.statusCode, completion.body).toBe(200);
+
+    const linked = await db.migratorPool.query<{ canonical_name: string }>(
+      `SELECT en.canonical_name FROM claim_entities ce JOIN entities en ON en.id = ce.entity_id
+        WHERE ce.claim_id = $1 ORDER BY 1`,
+      [claimId],
+    );
+    expect(linked.rows.map((r) => r.canonical_name)).toEqual(['Halcyon', 'Ines', 'Porto']);
+    const claimsAfter = await db.migratorPool.query('SELECT count(*)::int AS n FROM claims');
+    expect(claimsAfter.rows[0].n).toBe(claimsBefore.rows[0].n);
+  });
+
+  it('refuses a backfill asked for with a worker credential', async () => {
+    const asWorker = await post('/v1/entities/backfill', { space_ids: [SPACE] });
+    expect([401, 403]).toContain(asWorker.statusCode);
+  });
+
   it('refuses an extract_claims result that does not match the schema', async () => {
     await withTenantTransaction(
       db.appPool,

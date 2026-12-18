@@ -58,6 +58,15 @@ screen apart from something the person accepted.
 edges; without it the response is unchanged. The web app's graph view, shipped before this,
 keys its styles by node kind and would fail on a kind it does not know.
 
+**Claims made before entities get them from a job of their own.** `POST /v1/entities/backfill`
+queues `extract_entities` jobs for the live claims in the person's spaces that cite a segment
+and have no entity yet. The worker is sent only the statements (redacted like egress text) and
+returns the names; the server links them under the same rule, reading the sources from the
+database. No claim is created or changed. Re-running extraction instead would not work: a claim
+already held comes back as a duplicate and is dropped, entities with it. The job needs the
+`extract_claims` capability, since it is the same authority over the same text; a worker from
+before this change has no handler for it and fails the job, which can be asked for again.
+
 ## Security
 
 Migration 0026 is security-sensitive:

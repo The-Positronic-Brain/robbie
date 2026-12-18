@@ -6,10 +6,12 @@ import { verifyClientSecret } from '@robbie-brain/domain';
 import {
   EmbedJobOutput,
   ExtractClaimsJobOutput,
+  ExtractEntitiesJobOutput,
   TranscribeJobOutput,
   type LeasedJob,
 } from '@robbie-brain/contracts';
 import { applyExtraction } from './apply-extraction.js';
+import { applyEntityBackfill } from './entity-backfill.js';
 import { badRequest, forbidden, notFound, unauthenticated } from '../../../platform/problem.js';
 import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';
 import {
@@ -351,6 +353,36 @@ export async function completeJob(
       (output as ExtractClaimsJobOutput).claims,
       { modelId: completion.modelId, promptVersion: completion.promptVersion },
       (output as ExtractClaimsJobOutput).entities ?? [],
+    );
+    await withSystemTransaction(pool, async (client) => {
+      await holdJobLease(client, job, worker.servicePrincipalId);
+      await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+        job.id,
+        completion.modelId ?? null,
+        completion.promptVersion ?? null,
+        completion.durationMs ?? null,
+        JSON.stringify(outcome),
+      ]);
+    });
+    return { accepted: true };
+  }
+
+  if (job.job_type === 'extract_entities') {
+    if (!Value.Check(ExtractEntitiesJobOutput, completion.output)) {
+      return recordFailure(
+        pool,
+        job,
+        worker,
+        'schema_validation_failed',
+        'Result did not match the schema for an extract_entities job.',
+        false,
+      );
+    }
+    const outcome = await applyEntityBackfill(
+      pool,
+      job as never,
+      worker,
+      (completion.output as ExtractEntitiesJobOutput).entities,
     );
     await withSystemTransaction(pool, async (client) => {
       await holdJobLease(client, job, worker.servicePrincipalId);

@@ -51,6 +51,7 @@ import {
   listClaimsForReview,
 } from '../modules/cognition/application/queries.js';
 import { compileContext } from '../modules/context/application/compiler.js';
+import { enqueueEntityBackfill } from '../modules/models/application/entity-backfill.js';
 import { badRequest, forbidden, notFound } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
 import type { Principal } from '../modules/identity/domain/principal.js';
@@ -841,6 +842,34 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         ...(query.limit !== undefined ? { limit: query.limit } : {}),
         entities: query.entities === true,
       });
+    },
+  );
+
+  app.post(
+    '/v1/entities/backfill',
+    {
+      schema: {
+        operationId: 'backfillEntities',
+        description:
+          'Queue entity extraction for claims made before entities existed (ADR 0025): live ' +
+          'claims in these spaces with a cited segment and no entity yet. Creates no claim; a ' +
+          'worker lists the names in the statements and the server links those the sources ' +
+          'contain. Safe to repeat: a claim already waiting is not queued twice.',
+        body: Type.Object({
+          space_ids: Type.Array(Type.String({ format: 'uuid' }), { minItems: 1 }),
+        }),
+        response: {
+          202: Type.Object({ jobs: Type.Integer(), claims: Type.Integer() }),
+          400: ProblemDetails,
+          403: ProblemDetails,
+        },
+      },
+    },
+    async (request, reply) => {
+      const body = request.body as { space_ids: string[] };
+      const ctx = readContext(request, body.space_ids);
+      const queued = await enqueueEntityBackfill(pool, ctx);
+      return reply.code(202).send(queued);
     },
   );
 
