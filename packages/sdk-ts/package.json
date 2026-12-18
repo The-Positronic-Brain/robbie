@@ -1,6 +1,6 @@
 {
   "name": "@robbie-brain/sdk",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "TypeScript client for the Robbie Brain Server.",
   "license": "AGPL-3.0-or-later",
   "repository": {
