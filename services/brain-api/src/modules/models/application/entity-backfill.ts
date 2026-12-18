@@ -27,9 +27,8 @@ export interface BackfillQueued {
  * are not already waiting in such a job. Runs as the person asking: RLS refuses a space they
  * cannot write to, and the jobs carry each claim's sensitivity so §15.2 routes them.
  *
- * The required capability is `extract_claims`, not a new one: the authority is the same
- * (running the extraction model over this space's text, here only statements derived from it),
- * and a new capability would have to be granted to every existing worker principal.
+ * The capability is `extract_entities` (migration 0027), not `extract_claims`: a worker from
+ * before this job announces only the latter, and must never be handed one it cannot run.
  */
 export async function enqueueEntityBackfill(
   pool: Pool,
@@ -71,7 +70,7 @@ export async function enqueueEntityBackfill(
         await client.query(
           `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, sensitivity,
                                 required_capability)
-           VALUES ($1,$2,'extract_entities',$3::jsonb,$4,'extract_claims')`,
+           VALUES ($1,$2,'extract_entities',$3::jsonb,$4,'extract_entities')`,
           [
             ctx.organizationId,
             batch[0]!.space_id,

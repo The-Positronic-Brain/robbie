@@ -321,8 +321,6 @@ if _extractor is not None:
     HANDLERS["extract_claims"] = handle_extract_claims
     HANDLERS["extract_entities"] = handle_extract_entities
 
-CAPABILITY_FOR = {"extract_entities": "extract_claims"}
-
 _running = True
 
 
@@ -353,9 +351,7 @@ def run() -> None:
     signal.signal(signal.SIGTERM, _stop)
 
     poll_seconds = float(os.environ.get("ROBBIE_WORKER_POLL_SECONDS", "2"))
-    # A job type can need a capability named for another: an `extract_entities` job runs the
-    # same model over the same space's text as `extract_claims`, and is granted by it.
-    capabilities = sorted({CAPABILITY_FOR.get(name, name) for name in HANDLERS})
+    capabilities = sorted(HANDLERS)
 
     with BrainClient(base_url, client_id, client_secret) as client:
         client.authenticate()

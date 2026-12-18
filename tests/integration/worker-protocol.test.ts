@@ -615,13 +615,13 @@ describe('ADR 0022 — extract_claims over the wire', () => {
 
     const registered = await post('/v1/workers/register', {
       name: 'entity-backfiller',
-      capabilities: ['extract_claims'],
+      capabilities: ['extract_entities'],
       sensitivity_ceiling: 'internal',
     });
     expect(registered.statusCode, registered.body).toBe(201);
     const lease = await post('/v1/workers/jobs/lease', {
       worker_id: registered.json().worker_id,
-      capabilities: ['extract_claims'],
+      capabilities: ['extract_entities'],
       max_jobs: 5,
     });
     expect(lease.statusCode, lease.body).toBe(200);
@@ -659,6 +659,61 @@ describe('ADR 0022 — extract_claims over the wire', () => {
     expect(linked.rows.map((r) => r.canonical_name)).toEqual(['Halcyon', 'Ines', 'Porto']);
     const claimsAfter = await db.migratorPool.query('SELECT count(*)::int AS n FROM claims');
     expect(claimsAfter.rows[0].n).toBe(claimsBefore.rows[0].n);
+  });
+
+  it('never hands a backfill job to a worker that only extracts claims', async () => {
+    const { DevIssuerProvider } =
+      await import('../../services/brain-api/src/modules/identity/infrastructure/dev-issuer.js');
+    const human = await new DevIssuerProvider({
+      issuer: DEV_ISSUER,
+      audience: 'robbie-brain-api',
+      secret: 'integration-test-secret-at-least-16',
+    }).issue({ subject: 'alice' });
+    const text = 'Lucia owns the Meridian budget.';
+    const segmentId = await createSegment(text);
+    await withTenantTransaction(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },
+      async (client) => {
+        const claim = await client.query<{ id: string }>(
+          `INSERT INTO claims (organization_id, space_id, statement, review_state)
+           VALUES ($1,$2,$3,'accepted') RETURNING id`,
+          [ORG, SPACE, text],
+        );
+        await client.query(
+          `INSERT INTO claim_support (organization_id, space_id, claim_id, segment_id)
+           VALUES ($1,$2,$3,$4)`,
+          [ORG, SPACE, claim.rows[0]!.id, segmentId],
+        );
+      },
+    );
+    const queued = await app.inject({
+      method: 'POST',
+      url: '/v1/entities/backfill',
+      headers: {
+        authorization: `Bearer ${human}`,
+        'x-robbie-organization': ORG,
+        'content-type': 'application/json',
+      },
+      payload: { space_ids: [SPACE] },
+    });
+    expect(queued.json().jobs).toBeGreaterThanOrEqual(1);
+
+    // A worker from before the backfill announces only extract_claims.
+    const old = await post('/v1/workers/register', {
+      name: 'claims-only-worker',
+      capabilities: ['extract_claims'],
+      sensitivity_ceiling: 'internal',
+    });
+    const lease = await post('/v1/workers/jobs/lease', {
+      worker_id: old.json().worker_id,
+      capabilities: ['extract_claims'],
+      max_jobs: 10,
+    });
+    expect(lease.statusCode, lease.body).toBe(200);
+    expect(
+      lease.json().jobs.some((j: { job_type: string }) => j.job_type === 'extract_entities'),
+    ).toBe(false);
   });
 
   it('refuses a backfill asked for with a worker credential', async () => {

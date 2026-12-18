@@ -63,9 +63,9 @@ queues `extract_entities` jobs for the live claims in the person's spaces that c
 and have no entity yet. The worker is sent only the statements (redacted like egress text) and
 returns the names; the server links them under the same rule, reading the sources from the
 database. No claim is created or changed. Re-running extraction instead would not work: a claim
-already held comes back as a duplicate and is dropped, entities with it. The job needs the
-`extract_claims` capability, since it is the same authority over the same text; a worker from
-before this change has no handler for it and fails the job, which can be asked for again.
+already held comes back as a duplicate and is dropped, entities with it. The job needs its own capability, `extract_entities` (migration 0027, granted only to
+principals that already hold `extract_claims`): a worker from before this change announces only
+`extract_claims`, and if it were handed the job it would have no handler and fail it for good.
 
 ## Security
 
@@ -79,6 +79,8 @@ Migration 0026 is security-sensitive:
   the link share one organisation and space.
 - `name_key` is unique per space, never across spaces, so an insert that collides says nothing
   about another tenant.
+- Migration 0027 changes grants: it adds `extract_entities` only where `extract_claims` was
+  already granted, so no principal gains access to anything it could not already read.
 - Entities are names of people. They do not enter context packs or retrieval; if they ever do,
   each must carry the sensitivity of the most restricted claim that names it, as claims do of
   their sources.

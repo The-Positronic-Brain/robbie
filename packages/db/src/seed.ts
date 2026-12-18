@@ -98,7 +98,8 @@ export async function seed(pool: Pool, issuer = DEV_ISSUER): Promise<void> {
         `INSERT INTO service_principals (id, organization_id, name, kind, client_id,
                                          secret_hash, capabilities)
          VALUES ($1, $2, $3, 'worker', $4, $5,
-                 '["claim.propose", "embed", "transcribe", "extract_claims"]'::jsonb)
+                 '["claim.propose", "embed", "transcribe", "extract_claims",
+                   "extract_entities"]'::jsonb)
          -- Refresh the credential on re-seed rather than DO NOTHING: an existing development
          -- database would otherwise keep whatever hash it was first created with, and the
          -- agent would fail to authenticate for reasons nothing in the output explains.
