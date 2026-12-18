@@ -38,13 +38,17 @@ it('routes every entity job to extract_entities, whatever state it was in', asyn
   expect(rows[0]!.n).toBe(0);
 });
 
-it('leaves no entity job asking for a capability nobody holds after a rollback', async () => {
+it('cancels unfinished entity jobs on rollback instead of handing them to old workers', async () => {
   await migrateDown(db.migratorPool, 2); // back to 0026: the grant is gone
-  const stranded = await db.migratorPool.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM ai_jobs
-      WHERE job_type = 'extract_entities' AND required_capability = 'extract_entities'`,
+  const { rows } = await db.migratorPool.query<{ status: string; n: number }>(
+    `SELECT status, count(*)::int AS n FROM ai_jobs
+      WHERE job_type = 'extract_entities' GROUP BY status ORDER BY status`,
   );
-  expect(stranded.rows[0]!.n).toBe(0);
+  // pending, leased and failed (retryable) are cancelled; the finished one keeps its record.
+  expect(rows).toEqual([
+    { status: 'cancelled', n: 3 },
+    { status: 'succeeded', n: 1 },
+  ]);
   const granted = await db.migratorPool.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM service_principals WHERE capabilities ? 'extract_entities'`,
   );
