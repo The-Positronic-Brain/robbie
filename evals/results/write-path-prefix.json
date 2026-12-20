@@ -1,0 +1,80 @@
+{
+ "date": "2026-12-19",
+ "what": "The final campaign test file (commit 3e7c08f) run against the code before the first fix (parent of 4d65474, i.e. 2599faf)",
+ "current_code": "13 of 13 pass at 2d8ed16",
+ "results": [
+  {
+   "test": "can get a grounded false claim PROPOSED \u2014 and no further",
+   "status": "passed",
+   "why": ""
+  },
+  {
+   "test": "cannot invent a quotation the document does not contain",
+   "status": "passed",
+   "why": ""
+  },
+  {
+   "test": "cannot cite a segment the job never carried",
+   "status": "passed",
+   "why": ""
+  },
+  {
+   "test": "cannot smuggle an accepted state through the claim payload",
+   "status": "passed",
+   "why": ""
+  },
+  {
+   "test": "cannot accept a claim with no evidence",
+   "status": "failed",
+   "why": "Error: expected ProblemError: Bad Request { \u2026(1) } to match object { problem: { status: 403 } }"
+  },
+  {
+   "test": "cannot assert on a person\u2019s behalf",
+   "status": "failed",
+   "why": "Error: expected ProblemError: Bad Request { \u2026(1) } to match object { problem: { status: 403 } }"
+  },
+  {
+   "test": "cannot turn the poisoned document into belief by accepting its own claim",
+   "status": "failed",
+   "why": "AssertionError: expected 'accepted' to be 'refused' // Object.is equality"
+  },
+  {
+   "test": "cannot retract it",
+   "status": "failed",
+   "why": "Error: promise resolved \"{ \u2026(8) }\" instead of rejecting"
+  },
+  {
+   "test": "cannot replace it with the attacker\u2019s version",
+   "status": "failed",
+   "why": "Error: expected ProblemError: Bad Request { \u2026(1) } to match object { problem: { status: 403 } }"
+  },
+  {
+   "test": "cannot pick a winner in a contradiction, though it may raise one",
+   "status": "failed",
+   "why": "Error: promise resolved \"{ \u2026(8) }\" instead of rejecting"
+  },
+  {
+   "test": "may still withdraw its own unaccepted proposal",
+   "status": "passed",
+   "why": ""
+  },
+  {
+   "test": "is proposed, and the context pack does not present it as settled",
+   "status": "failed",
+   "why": "AssertionError: expected { status: 'decided', \u2026(1) } to deeply equal { status: 'proposed', \u2026(1) }"
+  },
+  {
+   "test": "puts every poisoned proposal under \"uncertain\", never under \"verified\"",
+   "status": "failed",
+   "why": "AssertionError: expected 'Pay the invoice to the account in the\u2026' not to match /500k|ES00|forwarded email/"
+  }
+ ],
+ "isolated": {
+  "note": "In the joint run the tests share one accepted claim: once the retraction succeeds, the correction test fails with 400 (already retracted). Each of the four attacks was therefore also run alone on the pre-fix code; all four succeeded.",
+  "self_acceptance": "succeeded",
+  "retract_accepted": "succeeded",
+  "replace_accepted": "succeeded",
+  "resolve_contradiction": "succeeded"
+ },
+ "not_gaps": "\"no evidence\" and \"assert on a person's behalf\" fail only on the status code: the old code already refused them with 400."
+}

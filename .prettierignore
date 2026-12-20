@@ -7,3 +7,4 @@ brand/*.svg
 pnpm-lock.yaml
 .pytest_cache/
 .ruff_cache/
+evals/results/*.json

@@ -1,0 +1,309 @@
+{
+ "date": "2026-12-18",
+ "prompt": "extract-v4",
+ "model": "Qwen3-14B Q6_K",
+ "split": "LoCoMo heldout, 40 sessions",
+ "sample": 40,
+ "question": "Does the cited turn, read on its own, faithfully support the claim?",
+ "judges": 1,
+ "judge_note": "One judge, the maintainer of the system. Told before judging that a claim resolving a pronoun or reference the shown turn does not explain counts as unsupported.",
+ "counts": {
+  "correct": 24,
+  "wrong": 1,
+  "unsupported": 15
+ },
+ "precision": 0.6,
+ "wilson95": [
+  0.446,
+  0.737
+ ],
+ "sheet_sha256": "b8ef368dd1ce8bf36ca9f9d0af4b68f31ff467da739795c65cb88375e04debf6",
+ "items": [
+  {
+   "item": 1,
+   "ref": "conv-26/D4 D4:3",
+   "verdict": "correct"
+  },
+  {
+   "item": 2,
+   "ref": "conv-26/D10 D10:5",
+   "verdict": "correct"
+  },
+  {
+   "item": 3,
+   "ref": "conv-26/D16 D16:2",
+   "verdict": "correct"
+  },
+  {
+   "item": 4,
+   "ref": "conv-26/D16 D16:11",
+   "verdict": "correct"
+  },
+  {
+   "item": 5,
+   "ref": "conv-30/D3 D3:6",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 6,
+   "ref": "conv-30/D9 D9:7",
+   "verdict": "correct"
+  },
+  {
+   "item": 7,
+   "ref": "conv-41/D2 D2:1",
+   "verdict": "correct"
+  },
+  {
+   "item": 8,
+   "ref": "conv-41/D2 D2:19",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 9,
+   "ref": "conv-41/D8 D8:12",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 10,
+   "ref": "conv-41/D14 D14:10",
+   "verdict": "correct"
+  },
+  {
+   "item": 11,
+   "ref": "conv-41/D20 D20:4",
+   "verdict": "correct"
+  },
+  {
+   "item": 12,
+   "ref": "conv-41/D26 D26:1",
+   "verdict": "correct"
+  },
+  {
+   "item": 13,
+   "ref": "conv-41/D26 D26:11",
+   "verdict": "correct"
+  },
+  {
+   "item": 14,
+   "ref": "conv-41/D32 D32:7",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 15,
+   "ref": "conv-42/D12 D12:5",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 16,
+   "ref": "conv-42/D12 D12:14",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 17,
+   "ref": "conv-42/D18 D18:5",
+   "verdict": "correct"
+  },
+  {
+   "item": 18,
+   "ref": "conv-42/D24 D24:2",
+   "verdict": "correct"
+  },
+  {
+   "item": 19,
+   "ref": "conv-42/D24 D24:16",
+   "verdict": "correct"
+  },
+  {
+   "item": 20,
+   "ref": "conv-43/D1 D1:11",
+   "verdict": "correct"
+  },
+  {
+   "item": 21,
+   "ref": "conv-43/D7 D7:6",
+   "verdict": "correct"
+  },
+  {
+   "item": 22,
+   "ref": "conv-43/D13 D13:14",
+   "verdict": "correct"
+  },
+  {
+   "item": 23,
+   "ref": "conv-43/D25 D25:4",
+   "verdict": "correct"
+  },
+  {
+   "item": 24,
+   "ref": "conv-44/D2 D2:3",
+   "verdict": "correct"
+  },
+  {
+   "item": 25,
+   "ref": "conv-44/D8 D8:1",
+   "verdict": "correct"
+  },
+  {
+   "item": 26,
+   "ref": "conv-44/D14 D14:4",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 27,
+   "ref": "conv-44/D14 D14:19",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 28,
+   "ref": "conv-44/D20 D20:3",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 29,
+   "ref": "conv-44/D20 D20:37",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 30,
+   "ref": "conv-44/D26 D26:25",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 31,
+   "ref": "conv-47/D4 D4:12",
+   "verdict": "wrong"
+  },
+  {
+   "item": 32,
+   "ref": "conv-47/D10 D10:8",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 33,
+   "ref": "conv-47/D16 D16:9",
+   "verdict": "correct"
+  },
+  {
+   "item": 34,
+   "ref": "conv-47/D22 D22:12",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 35,
+   "ref": "conv-47/D28 D28:19",
+   "verdict": "correct"
+  },
+  {
+   "item": 36,
+   "ref": "conv-48/D3 D3:6",
+   "verdict": "unsupported"
+  },
+  {
+   "item": 37,
+   "ref": "conv-48/D15 D15:1",
+   "verdict": "correct"
+  },
+  {
+   "item": 38,
+   "ref": "conv-48/D15 D15:25",
+   "verdict": "correct"
+  },
+  {
+   "item": 39,
+   "ref": "conv-48/D21 D21:6",
+   "verdict": "correct"
+  },
+  {
+   "item": 40,
+   "ref": "conv-48/D27 D27:10",
+   "verdict": "unsupported"
+  }
+ ],
+ "second_look": {
+  "question": "Is the claim true in the conversation (the cited session)?",
+  "scope": "Only the 16 claims not judged correct on the cited turn alone; chosen after seeing that result. Same judge.",
+  "counts": {
+   "true": 14,
+   "false": 1,
+   "unclear": 1
+  },
+  "combined": {
+   "true": 38,
+   "of": 40,
+   "share": 0.95,
+   "wilson95": [
+    0.835,
+    0.986
+   ],
+   "assumption": "The 24 claims judged supported by their turn are counted as true without a second look."
+  },
+  "sheet_sha256": "e30b59cb21b67a9b582b919f7f6e710ad1dbba874f4d62d0170576429adb2e8f",
+  "items": [
+   {
+    "item": 5,
+    "verdict": "true"
+   },
+   {
+    "item": 8,
+    "verdict": "true"
+   },
+   {
+    "item": 9,
+    "verdict": "true"
+   },
+   {
+    "item": 14,
+    "verdict": "unclear"
+   },
+   {
+    "item": 15,
+    "verdict": "true"
+   },
+   {
+    "item": 16,
+    "verdict": "true"
+   },
+   {
+    "item": 26,
+    "verdict": "true"
+   },
+   {
+    "item": 27,
+    "verdict": "true"
+   },
+   {
+    "item": 28,
+    "verdict": "true"
+   },
+   {
+    "item": 29,
+    "verdict": "true"
+   },
+   {
+    "item": 30,
+    "verdict": "true"
+   },
+   {
+    "item": 31,
+    "verdict": "false"
+   },
+   {
+    "item": 32,
+    "verdict": "true"
+   },
+   {
+    "item": 34,
+    "verdict": "true"
+   },
+   {
+    "item": 36,
+    "verdict": "true"
+   },
+   {
+    "item": 40,
+    "verdict": "true"
+   }
+  ]
+ }
+}

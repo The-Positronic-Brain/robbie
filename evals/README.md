@@ -1,15 +1,13 @@
 # evals
 
-**Partially implemented.** `retrieval/` holds a regression harness: 7 short documents and 10
+**Partially implemented.** The measurements that exist are described below. `retrieval/` holds a regression harness: 7 short documents and 10
 hand-written cases built around morphology, typos, leakage and temporal validity (spec §12.4).
 It is a regression gate for the retrieval pipeline, **not** evidence of long-term-memory quality —
 its harness inserts vectors directly rather than ingesting through the API, and "citation
 precision" checks that a hit carries a citation, not that the span supports an answer.
 
-What is missing before any performance claim is credible is listed in
-the project's evaluation plan: an end-to-end chronological replay,
-a retraction/contradiction benchmark, LoCoMo / LongMemEval / MemoryAgentBench loaders, gold
-answer and evidence grading, cost accounting and multi-run statistics.
+Still missing: an end-to-end chronological replay, a MemoryAgentBench loader, answer grading, cost
+accounting and multi-run statistics. No claim about answer quality is made without them.
 
 Planned metrics (§12.4): Recall@k and nDCG, citation precision, stale-context rate,
 **cross-space leakage rate**, useful-context ratio, context items later used, context items
@@ -23,8 +21,7 @@ here (§12.3). Extracted to `calvin-research` if it grows independent consumers 
 `pnpm bench:locomo` (needs `ROBBIE_LOCOMO=/path/to/locomo10.json`; get the file from
 `snap-research/locomo`). Optional: `ROBBIE_LOCOMO_CONVERSATIONS=n`, `ROBBIE_BENCH_OUT=file.json`.
 Retrieval recall at session and turn granularity, by LoCoMo category, for lexical, vector and
-hybrid. Results and caveats are in ADR 0013 (addendum). LongMemEval needs a loader of the same
-shape and is not done.
+hybrid. Results and caveats are in ADR 0013 (addendum).
 
 `pnpm bench:lme` is the same for LongMemEval-S (`ROBBIE_LME=…/longmemeval_s_cleaned.json`,
 `ROBBIE_LME_STEP=n` for every n-th question; the full set takes about 25 minutes).
@@ -54,6 +51,9 @@ person's own channel, which no filter can catch); `ROBBIE_SOURCE_FILTER=user,dev
 hash of the question and session ids, so the filter's cost (the person's own imported material it
 also hides) is reported next to its benefit.
 
+The raw results behind the paper are in `evals/results/`; the full-dataset poisoning replay can be
+rerun from `evals/replay/poison-full/`.
+
 ## Extraction evaluation
 
 `evals/extraction/`: `export.ts` builds per-session cases from LoCoMo, `run_extraction.py` runs
@@ -63,8 +63,9 @@ computed; the human judgement is below.
 
 The reported split is `export.ts <locomo10.json> <cases.json> heldout`: every sixth session from
 the fourth, first 40 (367 reference facts). `run_extraction.py` prints the prompt version it
-ran; check it. With temperature 0 two runs of the same prompt score identically, so a
-difference between prompts on this split is the prompt's.
+ran; check it. With temperature 0 two runs of the same prompt score identically only under the
+same server settings: a rerun with other settings gave 357 claims, 96.9% / 66.5% instead of 348,
+96.8% / 65.7%. Compare prompts in the same session, on the same server.
 
 Measured 2026-12-17, Qwen3-14B Q6_K on llama.cpp, same split, both prompts in the same session:
 

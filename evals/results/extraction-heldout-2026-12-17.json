@@ -1,0 +1,33 @@
+{
+ "date": "2026-12-17",
+ "model": "Qwen3-14B Q6_K, llama.cpp server-cuda, temperature 0",
+ "split": "LoCoMo held-out: every 6th session from the 4th, first 40 (export.ts heldout)",
+ "extract-v2": {
+  "sessions": 40.0,
+  "reference facts": 367.0,
+  "claims produced": 322.0,
+  "quote grounded": 95.7,
+  "cites unknown segment": 0.0,
+  "recall by citation": 64.0,
+  "recall by wording": 51.0,
+  "precision proxy (lower)": 75.0
+ },
+ "extract-v4": {
+  "sessions": 40.0,
+  "reference facts": 367.0,
+  "claims produced": 348.0,
+  "quote grounded": 96.8,
+  "cites unknown segment": 0.0,
+  "recall by citation": 65.7,
+  "recall by wording": 52.9,
+  "precision proxy (lower)": 71.2
+ },
+ "paired_cited_turn": {
+  "both": 221,
+  "only_v2": 25,
+  "only_v4": 27,
+  "neither": 94,
+  "sign_test_p": 0.8899
+ },
+ "note": "An earlier extract-v2 run recorded 93.8% grounded / 72.5% recall by citation; it did not reproduce."
+}

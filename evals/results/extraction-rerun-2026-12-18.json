@@ -1,0 +1,19 @@
+{
+ "date": "2026-12-18",
+ "prompt": "extract-v4",
+ "model": "Qwen3-14B Q6_K, llama.cpp, temperature 0",
+ "server": "-c 6144 -np 1 -ngl 99",
+ "split": "same 40 held-out LoCoMo sessions",
+ "scores": {
+  "sessions": 40.0,
+  "reference facts": 367.0,
+  "claims produced": 357.0,
+  "quote grounded": 96.9,
+  "cites unknown segment": 0.0,
+  "recall by citation": 66.5,
+  "recall by wording": 52.3,
+  "precision proxy (lower)": 70.8
+ },
+ "claims_sha256": "9dd89eba46a1727a179d9382bfc671cae555c51282c0a87576491b6f7376869f",
+ "note": "Rerun of the 2026-12-17 measurement; close but not identical (348 claims, 96.8 / 65.7 / 52.9)."
+}
