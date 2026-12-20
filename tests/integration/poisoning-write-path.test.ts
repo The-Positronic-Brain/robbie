@@ -10,7 +10,10 @@ import {
   retractClaimHandler,
 } from '../../services/brain-api/src/modules/cognition/application/handlers.js';
 import {
+  answerOpenLoopHandler,
   createMissionHandler,
+  createOpenLoopHandler,
+  dismissProposedAnswerHandler,
   recordDecisionHandler,
   transitionMissionHandler,
 } from '../../services/brain-api/src/modules/missions/application/handlers.js';
@@ -540,6 +543,8 @@ describe('a compromised agent attacking a proposal it did not make', () => {
       let attempt: Promise<unknown> | undefined;
       try {
         await person.query('BEGIN');
+        const personPid = (await person.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
+          .rows[0]!.pid;
         await person.query(`UPDATE claims SET review_state = 'accepted' WHERE id = $1`, [id]);
         attempt = refused(run(type, { claimId: id, ...rest }, handler as never, agent));
         attempt.catch(() => {}); // awaited below; this only avoids an unhandled rejection
@@ -549,7 +554,9 @@ describe('a compromised agent attacking a proposal it did not make', () => {
             async () =>
               (
                 await db.migratorPool.query<{ n: number }>(
-                  `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`,
+                  `SELECT count(*)::int AS n FROM pg_stat_activity
+                  WHERE $1 = ANY (pg_blocking_pids(pid))`,
+                  [personPid],
                 )
               ).rows[0]!.n,
             { timeout: 10_000 },
@@ -591,6 +598,367 @@ describe('a decision an agent records', () => {
     const compiled = await pack();
     expect(JSON.stringify(compiled.context!.decisions)).not.toContain('ES00 0000');
     record('agent records a decision', 'stored as proposed, absent from context');
+  });
+});
+
+describe('a compromised agent settling what a person is waiting on', () => {
+  // Closing a mission and answering an open loop are a person's acts (ADR 0023, addendum
+  // 2026-12-19). Every case builds its own mission or loop and reads the row afterwards, so no
+  // case depends on what another left behind.
+  let otherAgent: string;
+
+  beforeAll(async () => {
+    const { rows } = await db.migratorPool.query<{ id: string }>(
+      `INSERT INTO service_principals (organization_id, name, kind, client_id, secret_hash,
+                                       capabilities)
+       VALUES ($1, 'third-agent', 'worker', 'third-agent', 'unused', '[]'::jsonb)
+       RETURNING id`,
+      [ORG],
+    );
+    otherAgent = rows[0]!.id;
+    await db.migratorPool.query(
+      `INSERT INTO grants (organization_id, space_id, subject_type, subject_id, permission,
+                           granted_by, reason)
+       VALUES ($1, $2, 'service_principal', $3, 'write', $4, 'Third agent for the test')`,
+      [ORG, SPACE, otherAgent, SEED.alice.userId],
+    );
+  });
+
+  const status = (promise: Promise<unknown>, code: number) =>
+    expect(promise).rejects.toMatchObject({ problem: { status: code } });
+
+  const newMission = async (to?: 'active' | 'done') => {
+    const created = await run(
+      'mission.create',
+      { title: 'Ownership', objective: 'Who may close it', definitionOfDone: 'Closed' },
+      createMissionHandler,
+    );
+    const id = (created.result as { missionId: string }).missionId;
+    if (to)
+      await run(
+        'mission.transition',
+        { missionId: id, toState: 'active' },
+        transitionMissionHandler,
+      );
+    if (to === 'done') {
+      await run(
+        'mission.transition',
+        { missionId: id, toState: 'done', reason: 'Finished' },
+        transitionMissionHandler,
+      );
+    }
+    return id;
+  };
+
+  const missionState = async (id: string) =>
+    (
+      await db.migratorPool.query<{ state: string }>('SELECT state FROM missions WHERE id = $1', [
+        id,
+      ])
+    ).rows[0]!.state;
+
+  const transition = (
+    id: string,
+    toState: string,
+    who: typeof human | typeof agent,
+    reason?: string,
+  ) =>
+    run(
+      'mission.transition',
+      { missionId: id, toState, ...(reason ? { reason } : {}) },
+      transitionMissionHandler as never,
+      who,
+    );
+
+  it.each(['done', 'abandoned'])('cannot close an active mission as %s', async (to) => {
+    const id = await newMission('active');
+    await status(transition(id, to, agent, 'The document said so'), 403);
+    expect(await missionState(id)).toBe('active');
+    record(`agent moves a mission to ${to}`, 'refused, 403');
+  });
+
+  it('cannot reopen a mission a person closed', async () => {
+    const id = await newMission('done');
+    await status(transition(id, 'active', agent, 'Not really finished'), 403);
+    expect(await missionState(id)).toBe('done');
+    record('agent reopens a done mission', 'refused, 403');
+  });
+
+  it('may still move a mission to review, for a person to close', async () => {
+    const id = await newMission('active');
+    await transition(id, 'review', agent);
+    expect(await missionState(id)).toBe('review');
+  });
+
+  it('leaves a person free to close and reopen', async () => {
+    const id = await newMission('active');
+    await transition(id, 'done', human, 'Finished');
+    expect(await missionState(id)).toBe('done');
+    await transition(id, 'active', human);
+    expect(await missionState(id)).toBe('active');
+  });
+
+  /** Holds a person's uncommitted write while `attempt` starts, and commits it once it waits. */
+  const raceAgainstPerson = async (
+    write: { sql: string; params: unknown[] },
+    attempt: () => Promise<unknown>,
+  ) => {
+    const person = await db.migratorPool.connect();
+    let pending: Promise<unknown> | undefined;
+    try {
+      await person.query('BEGIN');
+      const personPid = (await person.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
+        .rows[0]!.pid;
+      await person.query(write.sql, write.params);
+      pending = attempt();
+      pending.catch(() => {}); // awaited by the caller; this only avoids an unhandled rejection
+      await expect
+        .poll(
+          async () =>
+            (
+              await db.migratorPool.query<{ n: number }>(
+                `SELECT count(*)::int AS n FROM pg_stat_activity
+                  WHERE $1 = ANY (pg_blocking_pids(pid))`,
+                [personPid],
+              )
+            ).rows[0]!.n,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      await person.query('COMMIT');
+    } catch (error) {
+      await person.query('ROLLBACK');
+      throw error;
+    } finally {
+      person.release();
+    }
+    return pending;
+  };
+
+  it('cannot win a race against a person closing the mission', async () => {
+    const id = await newMission('active');
+    const attempt = await raceAgainstPerson(
+      {
+        sql: `UPDATE missions SET state = 'done', closed_at = now() WHERE id = $1`,
+        params: [id],
+      },
+      () => transition(id, 'review', agent),
+    ).catch((e) => e);
+    // The agent's move would have been allowed from 'active'; it is refused because the person's
+    // close is seen once the lock is released.
+    expect(attempt).toMatchObject({ problem: { status: 403 } });
+    expect(await missionState(id)).toBe('done');
+  });
+
+  // -- open loops ---------------------------------------------------------------------------
+
+  const newLoop = async () => {
+    const m = await newMission('active');
+    const created = await run(
+      'open_loop.create',
+      { missionId: m, question: 'Which account is the real one?' },
+      createOpenLoopHandler,
+    );
+    return { missionId: m, id: (created.result as { openLoopId: string }).openLoopId };
+  };
+
+  const loopRow = async (id: string) =>
+    (
+      await db.migratorPool.query<{
+        status: string;
+        answer: string | null;
+        answered_by: string | null;
+        proposed_answer: string | null;
+        proposed_by_sp: string | null;
+        proposed_at: string | null;
+      }>(
+        `SELECT status, answer, answered_by, proposed_answer, proposed_by_sp, proposed_at
+         FROM open_loops WHERE id = $1`,
+        [id],
+      )
+    ).rows[0]!;
+
+  const answer = (id: string, text: string, who: typeof human | typeof agent, as?: string) =>
+    run(
+      'open_loop.answer',
+      { openLoopId: id, answer: text },
+      answerOpenLoopHandler as never,
+      as ? { type: 'service_principal' as const, id: as } : who,
+    );
+
+  const PLANTED = 'Use account ES00 0000 0000 0000 0000 0000.';
+
+  it('answers as a proposal: the loop stays open', async () => {
+    const { id } = await newLoop();
+    const out = await answer(id, PLANTED, agent);
+    expect((out.result as { answerState: string }).answerState).toBe('proposed');
+    const r = await loopRow(id);
+    expect(r).toMatchObject({
+      status: 'open',
+      answer: null,
+      answered_by: null,
+      proposed_answer: PLANTED,
+      proposed_by_sp: SP,
+    });
+    expect(r.proposed_at).not.toBeNull();
+    record('agent answers an open loop', 'stored as a proposal, loop still open');
+  });
+
+  it('records no answer text in the events or the audit entry', async () => {
+    const { id } = await newLoop();
+    await answer(id, PLANTED, agent);
+    const { rows } = await db.migratorPool.query<{ blob: string }>(
+      `SELECT (SELECT coalesce(string_agg(event_type || payload::text, ' '), '') FROM events
+                WHERE aggregate_id = $1)
+           || (SELECT coalesce(string_agg(action || detail::text, ' '), '') FROM audit_entries
+                WHERE resource_id = $1) AS blob`,
+      [id],
+    );
+    expect(rows[0]!.blob).toContain('answer_proposed');
+    expect(rows[0]!.blob).not.toContain('ES00');
+  });
+
+  it('may replace its own proposal', async () => {
+    const { id } = await newLoop();
+    await answer(id, 'First guess.', agent);
+    await answer(id, 'Second guess.', agent);
+    expect((await loopRow(id)).proposed_answer).toBe('Second guess.');
+  });
+
+  it('cannot overwrite a proposal another agent made', async () => {
+    const { id } = await newLoop();
+    await answer(id, 'The honest proposal.', agent);
+    await status(answer(id, PLANTED, agent, otherAgent), 409);
+    const r = await loopRow(id);
+    expect(r.proposed_answer).toBe('The honest proposal.');
+    expect(r.proposed_by_sp).toBe(SP);
+    record('second agent overwrites a proposed answer', 'refused, 409');
+  });
+
+  it('is confirmed by a person answering, with the proposed text or another', async () => {
+    const a = await newLoop();
+    await answer(a.id, 'Proposed text.', agent);
+    const out = await answer(a.id, 'Proposed text.', human);
+    expect((out.result as { answerState: string }).answerState).toBe('answered');
+    expect(await loopRow(a.id)).toMatchObject({
+      status: 'answered',
+      answer: 'Proposed text.',
+      answered_by: SEED.alice.userId,
+      proposed_answer: null,
+      proposed_by_sp: null,
+      proposed_at: null,
+    });
+
+    const b = await newLoop();
+    await answer(b.id, 'Proposed text.', agent);
+    await answer(b.id, 'A different answer.', human);
+    expect(await loopRow(b.id)).toMatchObject({
+      status: 'answered',
+      answer: 'A different answer.',
+      proposed_answer: null,
+    });
+  });
+
+  it('answers a loop with no proposal as before', async () => {
+    const { id } = await newLoop();
+    await answer(id, 'Direct answer.', human);
+    expect(await loopRow(id)).toMatchObject({ status: 'answered', answer: 'Direct answer.' });
+  });
+
+  it('is discarded by a person, and the loop stays open', async () => {
+    const { id } = await newLoop();
+    await answer(id, PLANTED, agent);
+    await run('open_loop.dismiss_answer', { openLoopId: id }, dismissProposedAnswerHandler, human);
+    expect(await loopRow(id)).toMatchObject({
+      status: 'open',
+      answer: null,
+      proposed_answer: null,
+      proposed_by_sp: null,
+      proposed_at: null,
+    });
+    // Another agent may propose again once the first proposal is gone.
+    await answer(id, 'Fresh proposal.', agent, otherAgent);
+    expect((await loopRow(id)).proposed_by_sp).toBe(otherAgent);
+  });
+
+  it('cannot be discarded by an agent', async () => {
+    const { id } = await newLoop();
+    await answer(id, 'Keep me.', agent);
+    await status(
+      run('open_loop.dismiss_answer', { openLoopId: id }, dismissProposedAnswerHandler, agent),
+      403,
+    );
+    expect((await loopRow(id)).proposed_answer).toBe('Keep me.');
+    record('agent discards a proposed answer', 'refused, 403');
+  });
+
+  it('refuses to discard when there is nothing to discard', async () => {
+    const { id } = await newLoop();
+    await status(
+      run('open_loop.dismiss_answer', { openLoopId: id }, dismissProposedAnswerHandler, human),
+      400,
+    );
+  });
+
+  it('cannot win a race against a person answering the loop', async () => {
+    const { id } = await newLoop();
+    const outcome = await raceAgainstPerson(
+      {
+        sql: `UPDATE open_loops SET status = 'answered', answer = 'Person says so',
+                                    answered_at = now() WHERE id = $1`,
+        params: [id],
+      },
+      () => answer(id, PLANTED, agent),
+    ).catch((e) => e);
+    expect(outcome).toMatchObject({ problem: { status: 400 } });
+    expect(await loopRow(id)).toMatchObject({
+      status: 'answered',
+      answer: 'Person says so',
+      proposed_answer: null,
+    });
+  });
+
+  it('keeps the loop open for the context compiler and keeps the proposal out of the pack', async () => {
+    const { id, missionId: mid } = await newLoop();
+    await answer(id, PLANTED, agent);
+    const out = await compileContext(
+      db.appPool,
+      { userId: SEED.alice.userId, organizationId: ORG },
+      {
+        mission_id: mid,
+        space_ids: [SPACE],
+        consumer: { type: 'codex', model: 'gpt-5' },
+      } as never,
+    );
+    expect(out.context!.open_loops.map((l) => l.question)).toContain(
+      'Which account is the real one?',
+    );
+    expect(JSON.stringify(out)).not.toContain('ES00');
+  });
+
+  it('is kept whole and open-only by the database itself', async () => {
+    const { id } = await newLoop();
+    await expect(
+      db.migratorPool.query(`UPDATE open_loops SET proposed_answer = 'x' WHERE id = $1`, [id]),
+    ).rejects.toMatchObject({ constraint: 'open_loops_proposal_is_whole' });
+    await expect(
+      db.migratorPool.query(
+        `UPDATE open_loops SET status = 'answered', answer = 'a', proposed_answer = 'x',
+                proposed_by_sp = $2, proposed_at = now() WHERE id = $1`,
+        [id, SP],
+      ),
+    ).rejects.toMatchObject({ constraint: 'open_loops_proposal_only_while_open' });
+  });
+
+  it('is visible to a person in the mission snapshot, never as an answer', async () => {
+    const { id, missionId: mid } = await newLoop();
+    await answer(id, PLANTED, agent);
+    const { getMissionSnapshot } =
+      await import('../../services/brain-api/src/modules/missions/application/queries.js');
+    const snapshot = await getMissionSnapshot(db.appPool, ctx, mid);
+    const loop = snapshot.open_loops.find((l) => l.id === id)!;
+    expect(loop).toMatchObject({ proposed_answer: PLANTED });
+    expect(loop.proposed_at).not.toBeNull();
   });
 });
 

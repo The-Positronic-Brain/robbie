@@ -52,7 +52,7 @@ export async function getMissionSnapshot(
     );
 
     const openLoops = await client.query<Record<string, unknown>>(
-      `SELECT id, question, loop_type, blocked_on, due_at
+      `SELECT id, question, loop_type, blocked_on, due_at, proposed_answer, proposed_at
        FROM open_loops
        WHERE mission_id = $1 AND status = 'open' AND deleted_at IS NULL
        ORDER BY COALESCE(due_at, 'infinity'::timestamptz), created_at`,

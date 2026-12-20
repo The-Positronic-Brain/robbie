@@ -66,7 +66,7 @@ Not solved: a person who accepts a poisoned claim has made it believed. Provenan
 The retrieval layer is not part of this decision: a poisoned passage is still returned by search
 when it matches (ADR 0013, addendum).
 
-## Addendum — 2026-12-20: an agent alters only its own proposals
+## Addendum — 2026-12-19: an agent alters only its own proposals
 
 Found while writing the paper, by reading the rule against the code. The decision said an agent may
 withdraw or reword "its own unaccepted proposals", but `requirePersonForBelief` checked only the
@@ -95,3 +95,44 @@ The review of that fix found a race: the handler read the claim, checked it and 
 holding the row, so a person could accept the proposal in between and the agent would still take
 it away. Accepting, retracting and correcting now lock the row when they read it. The race has its
 own test, which fails without the lock.
+
+## Addendum — 2026-12-19: closing a mission and answering a question are a person's acts
+
+The same reading of the rule against the code found two more places where an agent could settle
+something a person is waiting on, with no claim involved.
+
+**Missions.** `mission.transition` let any caller move a mission to `done` or `abandoned`, or
+reopen a closed one. A poisoned agent could close the mission a person was working on (and the
+context pack for it would go quiet), or undo a person's decision that it was finished. Now only a
+person may move a mission into or out of a terminal state; an agent gets 403 with a message
+telling it to move the mission to `review`, and keeps every other transition. The handler reads
+the row FOR UPDATE, so a person closing the mission at the same moment cannot be undone by a stale
+check: the agent waits, then sees the terminal state and is refused.
+
+**Open loops.** `open_loop.answer` closed the loop for any caller, and a closed loop leaves the
+context pack's open questions. Now a person's answer behaves as before (and clears any pending
+proposal). An agent's answer is stored on the loop as a proposal (`proposed_answer`,
+`proposed_by_sp`, `proposed_at`, migration 0030) and the loop stays `open`. There is one pending
+proposal per loop: the same service principal may replace its own, another gets 409, so an agent
+cannot overwrite what a different agent proposed. A person confirms by answering through
+`POST /v1/open-loops/:id/answer` (with the proposed text or other text), or discards the proposal
+with `open_loop.dismiss_answer`, `POST /v1/open-loops/:id/proposed-answer/dismiss`, which is
+person-only. The answer response carries `answer_state` (`answered` or `proposed`); `status` keeps
+meaning accepted or replayed. The events are `open_loop.answer_proposed` and
+`open_loop.answer_dismissed`; like the claim events, neither they nor the audit entry carry the
+answer text. The mission snapshot shows the proposal (`proposed_answer`, `proposed_at`) so a
+person can review it. The context compiler still treats the loop as open and does not put the
+proposed text in a pack, because it is unconfirmed agent text.
+
+Migration 0030 is security-sensitive: the three columns are covered by the row policies of
+`open_loops` (they decide by organisation and space, not by column) and by the table-level grants
+of 0001, so neither needs a change. A CHECK keeps the proposal whole (all three set or all null)
+and forbids one on a loop that is not open. Loops an agent closed before 0030 stay closed; they can
+be found with `status = 'answered' AND answered_by IS NULL`.
+
+As with claims, these are rules of the command handlers. The database isolates spaces, but it does
+not know which columns only a person may change: code that holds the application's own database
+credentials could write them directly. Agents never receive those credentials (threat model).
+
+The tests are in `tests/integration/poisoning-write-path.test.ts`, including a race of an agent's
+transition against a person closing the mission, which fails without the row lock.

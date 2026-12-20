@@ -7,9 +7,11 @@ import {
   AddEntityNameBody,
   AddEntityNameResult,
   AnswerOpenLoopBody,
+  AnswerOpenLoopResult,
   CorrectClaimBody,
   CreateMissionBody,
   CreateOpenLoopBody,
+  DismissProposedAnswerBody,
   EntityBackfillResult,
   EntityList,
   EntityNameConflict,
@@ -38,6 +40,7 @@ import {
   answerOpenLoopHandler,
   createMissionHandler,
   createOpenLoopHandler,
+  dismissProposedAnswerHandler,
   recordDecisionHandler,
   recordOutcomeHandler,
   transitionMissionHandler,
@@ -210,12 +213,16 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
     {
       schema: {
         operationId: 'transitionMission',
-        description: 'Move a mission between lifecycle states. Some transitions need a reason.',
+        description:
+          'Move a mission between lifecycle states. Some transitions need a reason. Moving a ' +
+          'mission into or out of done or abandoned is a person’s decision: an agent gets 403 ' +
+          'and should move the mission to review instead (ADR 0023).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: TransitionMissionBody,
         response: {
           200: Type.Unknown(),
           400: ProblemDetails,
+          403: ProblemDetails,
           404: ProblemDetails,
           409: ProblemDetails,
         },
@@ -452,10 +459,19 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
     {
       schema: {
         operationId: 'answerOpenLoop',
-        description: 'Answer an open loop and close it.',
+        description:
+          'Answer an open loop. A person’s answer closes it (answer_state "answered"). An ' +
+          'agent’s answer is stored as a proposal and the loop stays open (answer_state ' +
+          '"proposed"); a person confirms it by answering, or discards it. Only one proposal ' +
+          'is pending per loop: another agent gets 409 (ADR 0023).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: AnswerOpenLoopBody,
-        response: { 200: Type.Unknown(), 400: ProblemDetails, 404: ProblemDetails },
+        response: {
+          200: AnswerOpenLoopResult,
+          400: ProblemDetails,
+          404: ProblemDetails,
+          409: ProblemDetails,
+        },
       },
     },
     async (request) => {
@@ -477,6 +493,55 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           traceId: request.ctx.traceId,
         },
         answerOpenLoopHandler,
+      );
+
+      publish(organizationId, output.published);
+      return {
+        open_loop_id: id,
+        status: output.status,
+        // A replayed command from before 0030 has no answerState; every answer closed its loop then.
+        answer_state: output.result.answerState ?? 'answered',
+      };
+    },
+  );
+
+  app.post(
+    '/v1/open-loops/:id/proposed-answer/dismiss',
+    {
+      schema: {
+        operationId: 'dismissProposedAnswer',
+        description:
+          'Discard the answer an agent proposed for an open loop. The loop stays open. Only a ' +
+          'person may do this; an agent gets 403 (ADR 0023).',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        body: DismissProposedAnswerBody,
+        response: {
+          200: Type.Unknown(),
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+        },
+      },
+    },
+    async (request) => {
+      const { organizationId, actor: who } = actor(request);
+      const body = request.body as typeof DismissProposedAnswerBody.static;
+      const { id } = request.params as { id: string };
+      const spaceId = await resolveObjectSpace(pool, organizationId, 'open_loop', id, request);
+
+      const output = await executeCommand(
+        pool,
+        {
+          clientCommandId: body.client_command_id,
+          commandType: 'open_loop.dismiss_answer',
+          organizationId,
+          spaceId,
+          actor: who,
+          payload: { openLoopId: id },
+          requestId: request.ctx.requestId,
+          traceId: request.ctx.traceId,
+        },
+        dismissProposedAnswerHandler,
       );
 
       publish(organizationId, output.published);

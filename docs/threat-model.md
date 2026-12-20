@@ -32,9 +32,11 @@ gap on 2026-12-16: an agent holding a write grant could cite the poisoned docume
 and accept its own claim, because the evidence rule decides _whether_ a claim may be accepted
 but nothing decided _who_ accepts. Acceptance now requires a person, and so do retracting or
 correcting an accepted claim and resolving a contradiction (three more attacks of the same kind
-passed before ADR 0023). A second gap, found on 2026-12-20, let an agent retract or correct a
+passed before ADR 0023). A second gap, found on 2026-12-19, let an agent retract or correct a
 proposal it had not made and so hide it from a person's review queue; an agent may now withdraw or
-reword only its own proposals (ADR 0023, addendum).
+reword only its own proposals (ADR 0023, addendum). Closing or reopening a mission, and answering an
+open loop, are a person's acts too: an agent gets 403 on a terminal mission transition, and its
+answer to an open loop is stored as a proposal that leaves the loop open (ADR 0023, second addendum).
 
 The retrieval layer is defended **by provenance, not by ranking** (ADR 0024). A poisoned passage
 is indexed like any other, and an unrestricted search returns it when it matches:

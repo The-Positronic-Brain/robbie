@@ -112,6 +112,17 @@ export const AnswerOpenLoopBody = Type.Object({
 });
 export type AnswerOpenLoopBody = Static<typeof AnswerOpenLoopBody>;
 
+/** `status` is accepted or replayed; `answer_state` says whether the loop closed or still waits. */
+export const AnswerOpenLoopResult = Type.Object({
+  open_loop_id: Uuid,
+  status: Type.String(),
+  answer_state: Type.Union([Type.Literal('answered'), Type.Literal('proposed')]),
+});
+export type AnswerOpenLoopResult = Static<typeof AnswerOpenLoopResult>;
+
+export const DismissProposedAnswerBody = Type.Object({ client_command_id: Uuid });
+export type DismissProposedAnswerBody = Static<typeof DismissProposedAnswerBody>;
+
 /** Spec §1 — "aprendizaje evaluado por resultados". How it was verified is the point. */
 export const RecordOutcomeBody = Type.Object({
   client_command_id: Uuid,
@@ -169,6 +180,9 @@ export const MissionSnapshot = Type.Object({
       loop_type: OpenLoopType,
       blocked_on: Type.Union([Type.String(), Type.Null()]),
       due_at: Type.Union([Timestamp, Type.Null()]),
+      /** An agent's unconfirmed answer; the loop is still open. Never placed in a context pack. */
+      proposed_answer: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+      proposed_at: Type.Optional(Type.Union([Timestamp, Type.Null()])),
     }),
   ),
   recent_decisions: Type.Array(

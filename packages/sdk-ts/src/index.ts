@@ -396,11 +396,28 @@ export class RobbieClient {
     });
   }
 
+  /**
+   * A person's answer closes the loop (`answer_state: 'answered'`). An agent's is stored as a
+   * proposal and the loop stays open (`answer_state: 'proposed'`) until a person answers it.
+   */
   answerOpenLoop(id: string, answer: string) {
-    return this.#request<{ status: string }>('POST', `/v1/open-loops/${id}/answer`, {
+    return this.#request<{
+      open_loop_id: string;
+      status: string;
+      answer_state: 'answered' | 'proposed';
+    }>('POST', `/v1/open-loops/${id}/answer`, {
       client_command_id: uuid(),
       answer,
     });
+  }
+
+  /** Person only: discard an agent's proposed answer. The loop stays open. */
+  dismissProposedAnswer(id: string) {
+    return this.#request<{ open_loop_id: string; status: string }>(
+      'POST',
+      `/v1/open-loops/${id}/proposed-answer/dismiss`,
+      { client_command_id: uuid() },
+    );
   }
 
   // -- capture, search, context, audit ---------------------------------------

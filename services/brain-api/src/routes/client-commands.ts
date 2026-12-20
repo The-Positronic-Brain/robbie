@@ -31,7 +31,10 @@ import {
   proposeClaimHandler,
   retractClaimHandler,
 } from '../modules/cognition/application/handlers.js';
-import { answerOpenLoopHandler } from '../modules/missions/application/handlers.js';
+import {
+  answerOpenLoopHandler,
+  dismissProposedAnswerHandler,
+} from '../modules/missions/application/handlers.js';
 
 /**
  * `POST /v1/client-commands/batch` — draining a client's offline outbox (spec §17.2, §17.3).
@@ -221,6 +224,12 @@ const REGISTRY: Record<string, Registered> = {
     Type.Object({ open_loop_id: Uuid, answer: Type.String({ minLength: 1 }) }),
     (p) => ({ openLoopId: p.open_loop_id as string, answer: p.answer as string }),
     answerOpenLoopHandler,
+  ),
+
+  'open_loop.dismiss_answer': command(
+    Type.Object({ open_loop_id: Uuid }),
+    (p) => ({ openLoopId: p.open_loop_id as string }),
+    dismissProposedAnswerHandler,
   ),
 
   /**

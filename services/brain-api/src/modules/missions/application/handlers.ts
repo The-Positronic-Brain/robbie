@@ -1,6 +1,6 @@
 import type { TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
-import { badRequest, notFound } from '../../../platform/problem.js';
+import { badRequest, conflict, forbidden, notFound } from '../../../platform/problem.js';
 import { canTransition, isTerminal, type MissionState } from '../domain/state-machine.js';
 
 /**
@@ -118,13 +118,24 @@ export async function transitionMissionHandler(
   const { payload } = input;
 
   const { rows } = await client.query<{ state: MissionState }>(
-    'SELECT state FROM missions WHERE id = $1 AND deleted_at IS NULL',
+    'SELECT state FROM missions WHERE id = $1 AND deleted_at IS NULL FOR UPDATE',
     [payload.missionId],
   );
   const current = rows[0];
   // 404 rather than 403: an unreadable mission and a nonexistent one must be
   // indistinguishable (§8.4).
   if (!current) throw notFound();
+
+  // Closing a mission, or reopening a closed one, is a person's decision (ADR 0023). The row is
+  // locked above so a person closing it concurrently cannot be undone by a stale read here: the
+  // agent waits, then sees the terminal state and is refused.
+  if (input.actor.type !== 'user' && (isTerminal(payload.toState) || isTerminal(current.state))) {
+    const terminal = isTerminal(payload.toState) ? payload.toState : current.state;
+    throw forbidden(
+      `An agent cannot move a mission into or out of '${terminal}'. ` +
+        `Move it to 'review' and a person will close it (§3.4).`,
+    );
+  }
 
   const check = canTransition(current.state, payload.toState);
   if (!check.allowed) throw badRequest(check.reason);
@@ -340,14 +351,36 @@ export interface AnswerOpenLoopPayload {
   answer: string;
 }
 
+export type AnswerOpenLoopResult = {
+  openLoopId: string;
+  /** 'answered' closed the loop (a person); 'proposed' left it open for a person (an agent). */
+  answerState: 'answered' | 'proposed';
+};
+
+/**
+ * A person's answer closes the loop. An agent's is stored as a proposal and the loop stays open,
+ * because a closed loop leaves the context pack and an agent that obeys a poisoned document
+ * could otherwise silence any question a person is waiting on (ADR 0023, addendum).
+ *
+ * The row is read FOR UPDATE: a person answering or dismissing between this check and the write
+ * would otherwise be overwritten by a stale proposal.
+ */
 export async function answerOpenLoopHandler(
   client: TenantClient,
   input: CommandInput<AnswerOpenLoopPayload>,
-): Promise<HandlerOutcome<{ openLoopId: string }>> {
+): Promise<HandlerOutcome<AnswerOpenLoopResult>> {
   const { payload } = input;
+  if (input.actor.type !== 'user' && input.actor.type !== 'service_principal') {
+    throw forbidden('Only a person or an agent can answer an open loop.');
+  }
 
-  const { rows } = await client.query<{ mission_id: string | null; status: string }>(
-    'SELECT mission_id, status FROM open_loops WHERE id = $1 AND deleted_at IS NULL',
+  const { rows } = await client.query<{
+    mission_id: string | null;
+    status: string;
+    proposed_by_sp: string | null;
+  }>(
+    `SELECT mission_id, status, proposed_by_sp FROM open_loops
+     WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
     [payload.openLoopId],
   );
   const loop = rows[0];
@@ -356,12 +389,113 @@ export async function answerOpenLoopHandler(
     throw badRequest(`This open loop is already '${loop.status}'.`);
   }
 
+  const missionPart = loop.mission_id ? { missionId: loop.mission_id } : {};
+
+  if (input.actor.type === 'user') {
+    // Confirming a proposal and answering with other text are the same act; either way the
+    // pending proposal is cleared with the status change (the table forbids keeping it).
+    await client.query(
+      `UPDATE open_loops
+       SET status = 'answered', answer = $2, answered_at = now(), answered_by = $3,
+           proposed_answer = NULL, proposed_by_sp = NULL, proposed_at = NULL,
+           updated_at = now()
+       WHERE id = $1`,
+      [payload.openLoopId, payload.answer, input.actor.id],
+    );
+    return {
+      aggregateType: 'open_loop',
+      aggregateId: payload.openLoopId,
+      events: [
+        {
+          type: 'open_loop.answered',
+          payload: { open_loop_id: payload.openLoopId, mission_id: loop.mission_id },
+        },
+      ],
+      audit: {
+        action: 'open_loop.answer',
+        resourceType: 'open_loop',
+        resourceId: payload.openLoopId,
+        detail: {},
+      },
+      result: { openLoopId: payload.openLoopId, answerState: 'answered' },
+      ...missionPart,
+    };
+  }
+
+  // One pending proposal per loop. The same agent may replace its own; another may not, or it
+  // could overwrite what the first agent proposed before a person has looked at it.
+  if (loop.proposed_by_sp !== null && loop.proposed_by_sp !== input.actor.id) {
+    throw conflict(
+      'Another agent has already proposed an answer to this open loop. A person will confirm or ' +
+        'discard it.',
+    );
+  }
   await client.query(
     `UPDATE open_loops
-     SET status = 'answered', answer = $2, answered_at = now(), answered_by = $3,
-         updated_at = now()
+     SET proposed_answer = $2, proposed_by_sp = $3, proposed_at = now(), updated_at = now()
      WHERE id = $1`,
-    [payload.openLoopId, payload.answer, input.actor.type === 'user' ? input.actor.id : null],
+    [payload.openLoopId, payload.answer, input.actor.id],
+  );
+  return {
+    aggregateType: 'open_loop',
+    aggregateId: payload.openLoopId,
+    events: [
+      {
+        type: 'open_loop.answer_proposed',
+        payload: { open_loop_id: payload.openLoopId, mission_id: loop.mission_id },
+      },
+    ],
+    audit: {
+      action: 'open_loop.propose_answer',
+      resourceType: 'open_loop',
+      resourceId: payload.openLoopId,
+      detail: {},
+    },
+    result: { openLoopId: payload.openLoopId, answerState: 'proposed' },
+    ...missionPart,
+  };
+}
+
+export interface DismissProposedAnswerPayload {
+  openLoopId: string;
+}
+
+/** A person discards an agent's proposed answer; the loop stays open. */
+export async function dismissProposedAnswerHandler(
+  client: TenantClient,
+  input: CommandInput<DismissProposedAnswerPayload>,
+): Promise<HandlerOutcome<{ openLoopId: string }>> {
+  const { payload } = input;
+  if (input.actor.type !== 'user') {
+    throw forbidden(
+      'A proposed answer is discarded by a person. An agent may replace its own proposal by ' +
+        'proposing again (§3.4).',
+    );
+  }
+
+  const { rows } = await client.query<{
+    mission_id: string | null;
+    status: string;
+    proposed_by_sp: string | null;
+  }>(
+    `SELECT mission_id, status, proposed_by_sp FROM open_loops
+     WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+    [payload.openLoopId],
+  );
+  const loop = rows[0];
+  if (!loop) throw notFound();
+  if (loop.status !== 'open') {
+    throw badRequest(`This open loop is already '${loop.status}'.`);
+  }
+  if (loop.proposed_by_sp === null) {
+    throw badRequest('This open loop has no proposed answer to discard.');
+  }
+
+  await client.query(
+    `UPDATE open_loops
+     SET proposed_answer = NULL, proposed_by_sp = NULL, proposed_at = NULL, updated_at = now()
+     WHERE id = $1`,
+    [payload.openLoopId],
   );
 
   return {
@@ -369,12 +503,12 @@ export async function answerOpenLoopHandler(
     aggregateId: payload.openLoopId,
     events: [
       {
-        type: 'open_loop.answered',
+        type: 'open_loop.answer_dismissed',
         payload: { open_loop_id: payload.openLoopId, mission_id: loop.mission_id },
       },
     ],
     audit: {
-      action: 'open_loop.answer',
+      action: 'open_loop.dismiss_answer',
       resourceType: 'open_loop',
       resourceId: payload.openLoopId,
       detail: {},
