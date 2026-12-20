@@ -1643,7 +1643,7 @@
     "/v1/claims/{id}/correct": {
       "post": {
         "operationId": "correctClaim",
-        "summary": "Supersede a claim with a corrected statement. The original is kept and marked; dependents are flagged for review, never auto-retracted (ADR 0012). A service principal may correct only claims no person has accepted (403 otherwise; ADR 0023).",
+        "summary": "Supersede a claim with a corrected statement. The original is kept and marked; dependents are flagged for review, never auto-retracted (ADR 0012). A service principal may correct only unaccepted claims it proposed itself (403 otherwise; ADR 0023).",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -2035,7 +2035,7 @@
     "/v1/claims/{id}/retract": {
       "post": {
         "operationId": "retractClaim",
-        "summary": "Withdraw a claim. The row is kept and marked retracted; dependents are flagged for review, never auto-retracted (ADR 0012). A service principal may withdraw only claims no person has accepted (403 otherwise; ADR 0023).",
+        "summary": "Withdraw a claim. The row is kept and marked retracted; dependents are flagged for review, never auto-retracted (ADR 0012). A service principal may withdraw only unaccepted claims it proposed itself (403 otherwise; ADR 0023).",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"

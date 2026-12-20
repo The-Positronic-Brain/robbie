@@ -653,7 +653,8 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         description:
           'Supersede a claim with a corrected statement. The original is kept and marked; ' +
           'dependents are flagged for review, never auto-retracted (ADR 0012). A service ' +
-          'principal may correct only claims no person has accepted (403 otherwise; ADR 0023).',
+          'principal may correct only unaccepted claims it proposed itself (403 otherwise; ' +
+          'ADR 0023).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: CorrectClaimBody,
         response: {
@@ -718,7 +719,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         description:
           'Withdraw a claim. The row is kept and marked retracted; dependents are flagged ' +
           'for review, never auto-retracted (ADR 0012). A service principal may withdraw only ' +
-          'claims no person has accepted (403 otherwise; ADR 0023).',
+          'unaccepted claims it proposed itself (403 otherwise; ADR 0023).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: RetractClaimBody,
         response: {

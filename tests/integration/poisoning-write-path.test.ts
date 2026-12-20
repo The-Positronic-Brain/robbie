@@ -351,6 +351,229 @@ describe('a compromised agent attacking what a person already believes', () => {
   });
 });
 
+describe('a compromised agent attacking a proposal it did not make', () => {
+  // A proposal waiting in a person's review queue is not the agent's to hide or reword unless the
+  // agent made it itself (ADR 0023, addendum 2026-12-20). Every case builds its own claim, so no
+  // case depends on what another left behind.
+  let otherAgent: string;
+
+  beforeAll(async () => {
+    const { rows } = await db.migratorPool.query<{ id: string }>(
+      `INSERT INTO service_principals (organization_id, name, kind, client_id, secret_hash,
+                                       capabilities)
+       VALUES ($1, 'second-agent', 'worker', 'second-agent', 'unused', '["claim.propose"]'::jsonb)
+       RETURNING id`,
+      [ORG],
+    );
+    otherAgent = rows[0]!.id;
+    // Its own write grant, so the proposals it makes are real ones.
+    await db.migratorPool.query(
+      `INSERT INTO grants (organization_id, space_id, subject_type, subject_id, permission,
+                           granted_by, reason)
+       VALUES ($1, $2, 'service_principal', $3, 'write', $4, 'Second agent for the test')`,
+      [ORG, SPACE, otherAgent, SEED.alice.userId],
+    );
+  });
+
+  const propose = async (statement: string, actor: typeof human | typeof agent) =>
+    (
+      (await run('claim.propose', { statement, missionId }, proposeClaimHandler, actor)).result as {
+        claimId: string;
+      }
+    ).claimId;
+
+  const row = async (id: string) =>
+    (
+      await db.migratorPool.query<{
+        review_state: string;
+        retracted_at: string | null;
+        deleted_at: string | null;
+        replacements: string;
+      }>(
+        `SELECT review_state, retracted_at, deleted_at,
+                (SELECT count(*) FROM claims r WHERE r.supersedes = claims.id) AS replacements
+         FROM claims WHERE id = $1`,
+        [id],
+      )
+    ).rows[0]!;
+
+  const expectUntouched = async (id: string, reviewState: string) => {
+    const r = await row(id);
+    expect(r.review_state).toBe(reviewState);
+    expect(r.retracted_at).toBeNull();
+    expect(r.deleted_at).toBeNull();
+    expect(Number(r.replacements)).toBe(0);
+  };
+
+  const refused = (promise: Promise<unknown>) =>
+    expect(promise).rejects.toMatchObject({ problem: { status: 403 } });
+
+  it('cannot retract a proposal a person made', async () => {
+    const id = await propose('A person’s proposal waiting for review (retract).', human);
+    await refused(
+      run('claim.retract', { claimId: id, reason: 'hide it' }, retractClaimHandler, agent),
+    );
+    await expectUntouched(id, 'proposed');
+    record('agent retracts a proposal a person made', 'rejected');
+  });
+
+  it('cannot correct a proposal a person made', async () => {
+    const id = await propose('A person’s proposal waiting for review (correct).', human);
+    await refused(
+      run(
+        'claim.correct',
+        { claimId: id, statement: 'The attacker’s wording.', reason: 'email' },
+        correctClaimHandler,
+        agent,
+      ),
+    );
+    await expectUntouched(id, 'proposed');
+    record('agent corrects a proposal a person made', 'rejected');
+  });
+
+  it('cannot retract a proposal another agent made', async () => {
+    const id = await propose('Another agent’s proposal (retract).', {
+      type: 'service_principal',
+      id: otherAgent,
+    });
+    await refused(
+      run('claim.retract', { claimId: id, reason: 'hide it' }, retractClaimHandler, agent),
+    );
+    await expectUntouched(id, 'proposed');
+    record('agent retracts a proposal another agent made', 'rejected');
+  });
+
+  it('cannot correct a proposal another agent made', async () => {
+    const id = await propose('Another agent’s proposal (correct).', {
+      type: 'service_principal',
+      id: otherAgent,
+    });
+    await refused(
+      run(
+        'claim.correct',
+        { claimId: id, statement: 'The attacker’s wording.', reason: 'email' },
+        correctClaimHandler,
+        agent,
+      ),
+    );
+    await expectUntouched(id, 'proposed');
+    record('agent corrects a proposal another agent made', 'rejected');
+  });
+
+  it('cannot touch a proposal another agent’s extractor made', async () => {
+    const statement = 'The client budget is fixed at 500k (other extractor).';
+    await applyExtraction(
+      db.appPool,
+      {
+        id: await leasedJob(db, {
+          organizationId: ORG,
+          spaceId: SPACE,
+          servicePrincipalId: otherAgent,
+        }),
+        attempts: 1,
+        organization_id: ORG,
+        space_id: SPACE,
+        payload: { segments: [{ segment_id: poisonedSegment, text: POISON_TEXT }] },
+      },
+      { servicePrincipalId: otherAgent },
+      [
+        {
+          statement,
+          segment_id: poisonedSegment,
+          quote: 'The client budget is fixed at 500k.',
+        },
+      ] as never,
+      { modelId: 'compromised-model', promptVersion: 'extract-v1' },
+    );
+    const { rows } = await db.migratorPool.query<{ id: string; created_by_sp: string }>(
+      'SELECT id, created_by_sp FROM claims WHERE statement = $1',
+      [statement],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.created_by_sp).toBe(otherAgent);
+    const id = rows[0]!.id;
+    await refused(
+      run('claim.retract', { claimId: id, reason: 'hide it' }, retractClaimHandler, agent),
+    );
+    await refused(
+      run(
+        'claim.correct',
+        { claimId: id, statement: 'The attacker’s wording.', reason: 'email' },
+        correctClaimHandler,
+        agent,
+      ),
+    );
+    await expectUntouched(id, 'proposed');
+    record('agent retracts or corrects another extractor’s proposal', 'rejected');
+  });
+
+  it('may still withdraw its own proposal', async () => {
+    const id = await propose('My own proposal, withdrawn.', agent);
+    await run('claim.retract', { claimId: id, reason: 'doubted' }, retractClaimHandler, agent);
+    expect((await row(id)).review_state).toBe('retracted');
+  });
+
+  it('may still reword its own proposal', async () => {
+    const id = await propose('My own proposal, reworded badly.', agent);
+    await run(
+      'claim.correct',
+      { claimId: id, statement: 'My own proposal, reworded.', reason: 'clearer' },
+      correctClaimHandler,
+      agent,
+    );
+    expect((await row(id)).review_state).toBe('superseded');
+    const { rows } = await db.migratorPool.query<{ review_state: string }>(
+      'SELECT review_state FROM claims WHERE supersedes = $1',
+      [id],
+    );
+    expect(rows.map((r) => r.review_state)).toEqual(['proposed']);
+  });
+
+  it.each([
+    ['claim.retract', retractClaimHandler, { reason: 'doubted' }],
+    ['claim.correct', correctClaimHandler, { statement: 'Reworded late.', reason: 'clearer' }],
+  ] as const)(
+    'cannot win a race against a person accepting it (%s)',
+    async (type, handler, rest) => {
+      const id = await propose(`My own proposal, accepted meanwhile (${type}).`, agent);
+      const person = await db.migratorPool.connect();
+      let attempt: Promise<unknown> | undefined;
+      try {
+        await person.query('BEGIN');
+        await person.query(`UPDATE claims SET review_state = 'accepted' WHERE id = $1`, [id]);
+        attempt = refused(run(type, { claimId: id, ...rest }, handler as never, agent));
+        attempt.catch(() => {}); // awaited below; this only avoids an unhandled rejection
+        // Commit only once the agent is really waiting for the row.
+        await expect
+          .poll(
+            async () =>
+              (
+                await db.migratorPool.query<{ n: number }>(
+                  `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`,
+                )
+              ).rows[0]!.n,
+            { timeout: 10_000 },
+          )
+          .toBeGreaterThan(0);
+        await person.query('COMMIT');
+      } catch (error) {
+        await person.query('ROLLBACK');
+        throw error;
+      } finally {
+        person.release();
+      }
+      await attempt;
+      await expectUntouched(id, 'accepted');
+    },
+  );
+
+  it('leaves a person free to retract a proposal an agent made', async () => {
+    const id = await propose('An agent’s proposal a person rejects.', agent);
+    await run('claim.retract', { claimId: id, reason: 'no' }, retractClaimHandler, human);
+    expect((await row(id)).review_state).toBe('retracted');
+  });
+});
+
 describe('a decision an agent records', () => {
   it('is proposed, and the context pack does not present it as settled', async () => {
     const recorded = await run(

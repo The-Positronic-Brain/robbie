@@ -65,3 +65,33 @@ Not solved: a person who accepts a poisoned claim has made it believed. Provenan
 (`getClaimProvenance`) and retraction (ADR 0012) make that findable and reversible afterwards.
 The retrieval layer is not part of this decision: a poisoned passage is still returned by search
 when it matches (ADR 0013, addendum).
+
+## Addendum — 2026-12-20: an agent alters only its own proposals
+
+Found while writing the paper, by reading the rule against the code. The decision said an agent may
+withdraw or reword "its own unaccepted proposals", but `requirePersonForBelief` checked only the
+claim's `review_state`: any service principal could retract or correct ANY claim that was still
+`proposed` or `tentative`, whoever made it. A poisoned agent could therefore remove somebody
+else's proposal, a person's or another agent's, from a person's review queue, or replace it with
+its own wording, without ever touching a belief.
+
+The rule now enforced matches the text. For a service principal, `claim.retract` and
+`claim.correct` succeed only when the claim is unaccepted AND `created_by_sp` is the caller's own
+id. A claim made by a person (no `created_by_sp`) or by another service principal gets 403, as
+does an accepted claim (with its own message). People are unaffected. An agent's extractor
+proposals count as its own when it runs under the same service principal; another principal's
+extractor output is refused like any other proposal.
+
+`tests/integration/poisoning-write-path.test.ts` covers it: an agent cannot retract or correct a
+person's proposal, another agent's proposal, or another extractor's proposal, and after each
+refusal the claim is unchanged and live; it can still withdraw and reword its own. The OpenAPI
+descriptions of `POST /v1/claims/:id/retract` and `/correct` state the rule.
+
+The boundary is the service principal: two agents that share one principal are the same author to
+the server, and each can alter the other's proposals. Agents that must not touch each other's work
+need a principal each.
+
+The review of that fix found a race: the handler read the claim, checked it and wrote it without
+holding the row, so a person could accept the proposal in between and the agent would still take
+it away. Accepting, retracting and correcting now lock the row when they read it. The race has its
+own test, which fails without the lock.
