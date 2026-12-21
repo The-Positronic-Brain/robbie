@@ -608,8 +608,12 @@ async function applyTranscribeResult(
     async (client): Promise<'applied' | 'gone' | 'corrected'> => {
       await holdJobLease(client, job, worker.servicePrincipalId);
       const evidence = await client.query<{ id: string }>(
+        // Locked before the segments, in the same order as a transcript correction and a model
+        // title (correct-transcript.ts, apply-title.ts take the note row first), so the three
+        // serialize on the note instead of deadlocking on note and segments in opposite order.
         `SELECT id FROM evidence
-         WHERE id = $1 AND kind = 'audio' AND deleted_at IS NULL`,
+         WHERE id = $1 AND kind = 'audio' AND deleted_at IS NULL
+         FOR UPDATE`,
         [evidenceId],
       );
       // Deleted between lease and completion, or never in this space. Either way there is
