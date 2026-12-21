@@ -1,6 +1,7 @@
 import { segmentText } from '@robbie-brain/domain';
-import type { TenantClient } from '@robbie-brain/db';
+import { applyDerivedTitle, enqueueTitleJob, type TenantClient } from '@robbie-brain/db';
 import { enqueueClaimExtraction, extractionEnabled } from '../extraction.js';
+import { modelTitlesEnabled } from '../titles.js';
 import type { Job } from '../queue.js';
 
 /**
@@ -134,6 +135,15 @@ export async function captureIndexHandler(client: TenantClient, job: Job): Promi
   // is running, and what it produces is proposals for review, not knowledge.
   if (segments.length > 0 && extractionEnabled()) {
     await enqueueClaimExtraction(client, job, evidenceId);
+  }
+
+  // A note with no title of its own gets one from what it says, so no client has to show
+  // "Untitled note": first the deterministic one (always), then, if the operator turned it on,
+  // a model's, which replaces it when it arrives. `title` itself is never written; both go to
+  // `auto_title` and only while `title` is null.
+  if (segments.length > 0) {
+    await applyDerivedTitle(client, evidenceId, 'text');
+    if (modelTitlesEnabled()) await enqueueTitleJob(client, job, evidenceId);
   }
 
   // `available` is the terminal state of §11.1 for the text path. A capture that also needed

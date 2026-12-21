@@ -60,6 +60,7 @@ export async function search(
         evidence_id: string;
         space_id: string;
         title: string | null;
+        title_is_auto: boolean;
         created_at: string;
         source_type: SearchHit['source_type'];
         score: string;
@@ -92,7 +93,7 @@ export async function search(
              AND (e.valid_to   IS NULL OR e.valid_to   >  $5::timestamptz)
              AND s.search_vector @@ websearch_to_tsquery('simple', $1)
          )
-         SELECT m.*, e.title, e.created_at, e.source_type
+         SELECT m.*, COALESCE(e.title, e.auto_title) AS title, (e.title IS NULL AND e.auto_title IS NOT NULL) AS title_is_auto, e.created_at, e.source_type
          FROM matches m
          JOIN evidence e ON e.id = m.evidence_id
          ORDER BY m.score DESC, m.evidence_id, m.segment_id
@@ -117,6 +118,7 @@ export async function search(
             evidence_id: row.evidence_id,
             space_id: row.space_id,
             title: row.title,
+            title_is_auto: row.title_is_auto,
             score: Number(row.score),
             matched_by: ['lexical'],
             citations: [],

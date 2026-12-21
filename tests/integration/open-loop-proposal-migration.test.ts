@@ -33,7 +33,7 @@ it('rolls back without touching a loop or its answer, and comes back clean', asy
   const id = rows[0]!.id;
   expect(await columns()).toEqual(['proposed_answer', 'proposed_at', 'proposed_by_sp']);
 
-  await migrateDown(db.migratorPool, 1); // 0030 off
+  await migrateDown(db.migratorPool, 2); // 0031 and 0030 off
   expect(await columns()).toEqual([]);
   const kept = await db.migratorPool.query<{ status: string }>(
     'SELECT status FROM open_loops WHERE id = $1',

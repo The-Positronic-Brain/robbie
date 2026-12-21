@@ -312,7 +312,8 @@ export async function getBeliefGraph(
       // passage) and count against it (another), and collapsing the pair would hide one of them.
       `SELECT DISTINCT ON (s.claim_id, s.evidence_id, s.support_type)
               s.claim_id, s.evidence_id, s.support_type,
-              e.space_id, e.title, e.kind, e.source_type, e.created_at
+              e.space_id, COALESCE(e.title, e.auto_title) AS title, e.kind, e.source_type,
+              e.created_at
          FROM claim_support s
          JOIN evidence e ON e.id = s.evidence_id
         WHERE s.claim_id = ANY($1::uuid[]) AND s.deleted_at IS NULL

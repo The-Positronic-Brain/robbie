@@ -15,3 +15,11 @@ export {
 } from './tenant-context.js';
 export { migrateUp, migrateDown, migrationStatus, discoverMigrations } from './migrate.js';
 export { seed, SEED, DEV_ISSUER, DEV_CLIENT_SECRET } from './seed.js';
+export {
+  TITLE_SOURCE_CHARS,
+  applyDerivedTitle,
+  enqueueTitleJob,
+  setAutoTitle,
+  titleSourceText,
+  type AutoTitleSource,
+} from './auto-title.js';

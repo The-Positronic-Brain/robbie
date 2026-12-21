@@ -36,6 +36,7 @@ from .extraction import (
     extract_entities,
 )
 from .protocol import Job, JobFailure, JobLeaseRequest, JobResult, WorkerRegistration
+from .titles import TITLE_PROMPT_VERSION, title_note
 from .transcription import (
     Transcript,
     assign_speakers,
@@ -313,6 +314,23 @@ def handle_extract_entities(job: Job, _client: BrainClient) -> JobResult:
     )
 
 
+def handle_title_note(job: Job, _client: BrainClient) -> JobResult:
+    """Propose a short title for an untitled note (migration 0031). A proposal only: the server
+    validates it and writes it to `auto_title`, never to the person's own title."""
+    if _extractor is None:  # pragma: no cover - handler is not registered in that case
+        raise PermanentJobError("extraction_unavailable", "this worker cannot write titles")
+    text = job.payload.get("text", "")
+    try:
+        title = title_note(_extractor, text if isinstance(text, str) else "")
+    except ValueError as error:
+        raise PermanentJobError("unparseable_model_reply", str(error)[:500]) from error
+    return JobResult(
+        output={"title": title},
+        model_id=os.environ.get("ROBBIE_EXTRACTION_MODEL"),
+        prompt_version=TITLE_PROMPT_VERSION,
+    )
+
+
 HANDLERS["echo"] = handle_echo
 HANDLERS["embed"] = handle_embed
 if _transcriber is not None:
@@ -320,6 +338,7 @@ if _transcriber is not None:
 if _extractor is not None:
     HANDLERS["extract_claims"] = handle_extract_claims
     HANDLERS["extract_entities"] = handle_extract_entities
+    HANDLERS["title_note"] = handle_title_note
 
 _running = True
 

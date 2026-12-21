@@ -100,6 +100,8 @@ services:
       ROBBIE_WORKER_POLL_MS: ${ROBBIE_WORKER_POLL_MS:-500}
       # Enqueue claim extraction after indexing (ADR 0022). Needs an extraction model below.
       ROBBIE_EXTRACTION_ENABLED: ${ROBBIE_EXTRACTION_ENABLED:-}
+      # Also queue a model-written title for notes that have none (needs the model below).
+      ROBBIE_MODEL_TITLES_ENABLED: ${ROBBIE_MODEL_TITLES_ENABLED:-}
     volumes:
       - object-store:/var/lib/robbie/objects
     depends_on:

@@ -27,6 +27,32 @@ overwrite.
 **Every query names its scope** (§3.6). `space_ids` is required and has no default. There is
 no implicit search-everything, and a request without scope is refused rather than narrowed.
 
+## Note titles
+
+A note's `title` is whatever a person gave it. When they gave none, the server derives one so a
+client never has to show "Untitled note", and reports it in the same field:
+
+- `title` is `COALESCE(person title, derived title)`, and `title_is_auto` (optional boolean) is
+  `true` when it is the derived one. A client may show a derived title differently (italics, a
+  rename prompt). A client that ignores `title_is_auto` keeps working. `title` is still `null`
+  when a note has no title and nothing to derive one from (an empty transcript, say).
+- It appears on voice notes (`GET /v1/evidence/audio`, `GET /v1/evidence/{id}/audio`), on search
+  hits and related evidence, and as the label of an evidence node in the belief graph.
+- The derived title is stored beside the person's title (`evidence.auto_title`,
+  `auto_title_source`), never over it: a title a person sets always wins, and no job can replace
+  it. Setting one is not an API operation yet; a rename command would only need to write `title`.
+- First, always, with no model: the first sentence of the note's redacted text (cut at 60
+  characters on a word boundary, ending in "…" when cut), set when a transcript is applied or a
+  typed note is indexed. Secrets are already replaced in that text, so a title cannot carry one.
+- Optionally a model's: with `ROBBIE_MODEL_TITLES_ENABLED=1` on brain-worker, a `title_note` job
+  (capability `title_note`, announced by an ai-worker that has the extraction model configured)
+  proposes a short title from the redacted text. The result is validated (one line, no control
+  characters, 1 to 80 characters; anything else is ignored) and written only to `auto_title`,
+  and only while the note has no title of its own. It replaces the first-sentence title.
+- Notes captured before this existed are filled in by `pnpm titles:backfill` (add `--model` to
+  also queue the model jobs). It needs `ROBBIE_MIGRATOR_DATABASE_URL` (to list spaces) and the
+  worker database URL; it is idempotent and never touches a person's title.
+
 ## Errors
 
 RFC 9457 Problem Details, `application/problem+json`, with a `request_id` that also appears in

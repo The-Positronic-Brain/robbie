@@ -22,6 +22,7 @@ interface EvidenceRow {
   id: string;
   space_id: string;
   title: string | null;
+  title_is_auto: boolean;
   media_type: string | null;
   byte_size: string | null;
   ingest_state: string;
@@ -34,7 +35,7 @@ interface EvidenceRow {
 }
 
 const SELECT_AUDIO = `
-  SELECT e.id, e.space_id, e.title, e.media_type, e.ingest_state, e.ingest_error,
+  SELECT e.id, e.space_id, COALESCE(e.title, e.auto_title) AS title, (e.title IS NULL AND e.auto_title IS NOT NULL) AS title_is_auto, e.media_type, e.ingest_state, e.ingest_error,
          e.metadata, e.created_at, e.valid_from, e.sensitivity,
          (SELECT v.byte_size FROM evidence_versions v
            WHERE v.evidence_id = e.id AND v.version = e.current_version) AS byte_size,
@@ -142,6 +143,7 @@ function toAudioEvidence(row: EvidenceRow) {
     id: row.id,
     space_id: row.space_id,
     title: row.title,
+    title_is_auto: row.title_is_auto,
     media_type: row.media_type,
     byte_size: row.byte_size === null ? null : Number(row.byte_size),
     ingest_state: row.ingest_state as AudioEvidenceDetail['ingest_state'],

@@ -103,3 +103,9 @@ export {
   type EntityKind,
   type ProposedEntity,
 } from './entities.js';
+export {
+  DERIVED_TITLE_MAX,
+  MODEL_TITLE_MAX,
+  deriveNoteTitle,
+  sanitizeModelTitle,
+} from './note-title.js';

@@ -168,6 +168,18 @@ export const ExtractEntitiesJobOutput = Type.Object({
 export type ExtractEntitiesJobOutput = Static<typeof ExtractEntitiesJobOutput>;
 
 /**
+ * What a `title_note` job returns: one short title proposed for a note that has none.
+ *
+ * Untrusted text. The server accepts it only after `sanitizeModelTitle` (one line, no control
+ * characters, 1 to 80 characters), writes it only to the note's `auto_title`, and only while a
+ * person has set no title. A reply that fails that check is ignored, not an error.
+ */
+export const TitleNoteJobOutput = Type.Object({
+  title: Type.String({ maxLength: 2000 }),
+});
+export type TitleNoteJobOutput = Static<typeof TitleNoteJobOutput>;
+
+/**
  * Spec §18 — what a `transcribe` job returns.
  *
  * A proposal, like every worker result (§3.4). The confidence is the decoder's own average

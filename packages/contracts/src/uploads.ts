@@ -105,6 +105,11 @@ export const AudioEvidence = Type.Object({
   id: Uuid,
   space_id: Uuid,
   title: Type.Union([Type.String(), Type.Null()]),
+  /**
+   * True when `title` is one the system derived because the note has none of its own. A person's
+   * title always wins; a client may show a derived one differently (for example in italics).
+   */
+  title_is_auto: Type.Optional(Type.Boolean()),
   media_type: Type.Union([Type.String(), Type.Null()]),
   byte_size: Type.Union([Type.Integer(), Type.Null()]),
   ingest_state: IngestState,

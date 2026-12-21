@@ -1,17 +1,19 @@
 import type { Pool } from 'pg';
 import { Value } from '@sinclair/typebox/value';
-import { withSystemTransaction, withTenantTransaction } from '@robbie-brain/db';
+import { applyDerivedTitle, withSystemTransaction, withTenantTransaction } from '@robbie-brain/db';
 import { holdJobLease } from './lease-fence.js';
 import { verifyClientSecret } from '@robbie-brain/domain';
 import {
   EmbedJobOutput,
   ExtractClaimsJobOutput,
   ExtractEntitiesJobOutput,
+  TitleNoteJobOutput,
   TranscribeJobOutput,
   type LeasedJob,
 } from '@robbie-brain/contracts';
 import { applyExtraction } from './apply-extraction.js';
 import { applyEntityBackfill } from './entity-backfill.js';
+import { applyTitle } from './apply-title.js';
 import { badRequest, forbidden, notFound, unauthenticated } from '../../../platform/problem.js';
 import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';
 import {
@@ -397,6 +399,37 @@ export async function completeJob(
     return { accepted: true };
   }
 
+  if (job.job_type === 'title_note') {
+    if (!Value.Check(TitleNoteJobOutput, completion.output)) {
+      return recordFailure(
+        pool,
+        job,
+        worker,
+        'schema_validation_failed',
+        'Result did not match the schema for a title_note job.',
+        false,
+      );
+    }
+    // Model text is untrusted: `applyTitle` validates it and only ever fills `auto_title`.
+    const outcome = await applyTitle(
+      pool,
+      job as never,
+      worker,
+      (completion.output as TitleNoteJobOutput).title,
+    );
+    await withSystemTransaction(pool, async (client) => {
+      await holdJobLease(client, job, worker.servicePrincipalId);
+      await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+        job.id,
+        completion.modelId ?? null,
+        completion.promptVersion ?? null,
+        completion.durationMs ?? null,
+        JSON.stringify(outcome),
+      ]);
+    });
+    return { accepted: true };
+  }
+
   if (job.job_type !== 'embed') {
     throw badRequest(`Unsupported job type '${job.job_type}'.`);
   }
@@ -656,6 +689,11 @@ async function applyTranscribeResult(
         );
         ordinal += 1;
       }
+
+      // A recording with no title of its own gets one from what it says, so no client has to show
+      // "Untitled note". Deterministic (first sentence of the redacted text); a model title may
+      // replace it later. Only `auto_title` is written, and only while `title` is null.
+      if (ordinal > 0) await applyDerivedTitle(client, evidenceId, 'transcript');
 
       /**
        * What the transcript taught us about the recording, merged into the metadata the

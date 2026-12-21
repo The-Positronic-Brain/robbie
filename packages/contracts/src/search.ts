@@ -62,6 +62,11 @@ export const SearchHit = Type.Object({
   evidence_id: Uuid,
   space_id: Uuid,
   title: Type.Union([Type.String(), Type.Null()]),
+  /**
+   * True when `title` is one the system derived because the note has none of its own. A person's
+   * title always wins; a client may show a derived one differently (for example in italics).
+   */
+  title_is_auto: Type.Optional(Type.Boolean()),
   score: Type.Number(),
   /** Which retrieval arms produced this hit — for debugging RRF (spec §12.1 step 9). */
   matched_by: Type.Array(Type.Union([Type.Literal('lexical'), Type.Literal('vector')])),
@@ -76,6 +81,11 @@ export const RelatedEvidence = Type.Object({
   evidence_id: Uuid,
   space_id: Uuid,
   title: Type.Union([Type.String(), Type.Null()]),
+  /**
+   * True when `title` is one the system derived because the note has none of its own. A person's
+   * title always wins; a client may show a derived one differently (for example in italics).
+   */
+  title_is_auto: Type.Optional(Type.Boolean()),
   source_type: SourceType,
   /** The hit this was reached from. */
   from_evidence_id: Uuid,

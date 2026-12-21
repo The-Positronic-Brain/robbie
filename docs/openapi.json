@@ -6430,6 +6430,9 @@
                               }
                             ]
                           },
+                          "title_is_auto": {
+                            "type": "boolean"
+                          },
                           "media_type": {
                             "anyOf": [
                               {
@@ -6719,6 +6722,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "title_is_auto": {
+                      "type": "boolean"
                     },
                     "media_type": {
                       "anyOf": [
@@ -10244,6 +10250,9 @@
                               }
                             ]
                           },
+                          "title_is_auto": {
+                            "type": "boolean"
+                          },
                           "score": {
                             "type": "number"
                           },
@@ -10366,6 +10375,9 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "title_is_auto": {
+                            "type": "boolean"
                           },
                           "source_type": {
                             "anyOf": [

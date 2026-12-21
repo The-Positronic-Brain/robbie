@@ -100,6 +100,7 @@ interface SegmentHit {
   evidence_id: string;
   space_id: string;
   title: string | null;
+  title_is_auto: boolean;
   created_at: string;
   source_type: SourceType;
   start_offset: number;
@@ -143,7 +144,7 @@ async function lexicalArm(
   const tsq = parsed.mode === 'or' ? 'to_tsquery' : 'websearch_to_tsquery';
   const { rows } = await client.query<SegmentHit>(
     `WITH ranked AS (
-       SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
+       SELECT s.id AS segment_id, s.evidence_id, s.space_id, COALESCE(e.title, e.auto_title) AS title, (e.title IS NULL AND e.auto_title IS NOT NULL) AS title_is_auto, e.created_at,
               e.source_type, s.start_offset, s.end_offset,
               ts_headline('simple', s.content, ${tsq}('simple', $1),
                           'MaxFragments=1, MaxWords=40, MinWords=15, ' || ${HEADLINE_MARKERS_SQL})
@@ -158,7 +159,8 @@ async function lexicalArm(
        WHERE ${scopePredicate(8)}
          AND s.search_vector @@ ${tsq}('simple', $1)
      )
-     SELECT segment_id, evidence_id, space_id, title, created_at, source_type, start_offset,
+     SELECT segment_id, evidence_id, space_id, title, title_is_auto, created_at, source_type,
+            start_offset,
             end_offset, snippet, score
      FROM ranked
      WHERE within_evidence <= $7
@@ -197,7 +199,7 @@ async function vectorArm(
     // "higher is better" before fusion. RRF only reads the ordering, but a consistent sign
     // keeps the debug output from being quietly misleading.
     `WITH ranked AS (
-       SELECT s.id AS segment_id, s.evidence_id, s.space_id, e.title, e.created_at,
+       SELECT s.id AS segment_id, s.evidence_id, s.space_id, COALESCE(e.title, e.auto_title) AS title, (e.title IS NULL AND e.auto_title IS NOT NULL) AS title_is_auto, e.created_at,
               e.source_type, s.start_offset, s.end_offset,
               left(s.content, 240) AS snippet,
               1 - (emb.embedding <=> $1::vector) AS score,
@@ -210,7 +212,8 @@ async function vectorArm(
        WHERE ${scopePredicate(9)}
          AND emb.model_id = $6
      )
-     SELECT segment_id, evidence_id, space_id, title, created_at, source_type, start_offset,
+     SELECT segment_id, evidence_id, space_id, title, title_is_auto, created_at, source_type,
+            start_offset,
             end_offset, snippet, score
      FROM ranked
      WHERE within_evidence <= $8
@@ -270,6 +273,7 @@ export interface RelatedEvidence {
   evidence_id: string;
   space_id: string;
   title: string | null;
+  title_is_auto: boolean;
   source_type: SourceType;
   /** The evidence among the hits that led here. */
   from_evidence_id: string;
@@ -305,6 +309,7 @@ async function expandThroughClaims(
     evidence_id: string;
     space_id: string;
     title: string | null;
+    title_is_auto: boolean;
     source_type: SourceType;
     from_evidence_id: string;
     claim_id: string;
@@ -332,7 +337,8 @@ async function expandThroughClaims(
        SELECT d.dependent_claim_id, s.from_evidence_id, 'dependent'
        FROM seed s JOIN claim_dependencies d ON d.depends_on_claim_id = s.claim_id
      )
-     SELECT DISTINCT ON (e.id) e.id AS evidence_id, e.space_id, e.title, e.source_type,
+     SELECT DISTINCT ON (e.id) e.id AS evidence_id, e.space_id,
+            COALESCE(e.title, e.auto_title) AS title, (e.title IS NULL AND e.auto_title IS NOT NULL) AS title_is_auto, e.source_type,
             l.from_evidence_id,
             l.via_claim AS claim_id, live.statement, l.relation
      FROM linked l
@@ -361,6 +367,7 @@ async function expandThroughClaims(
     evidence_id: r.evidence_id,
     space_id: r.space_id,
     title: r.title,
+    title_is_auto: r.title_is_auto,
     source_type: r.source_type,
     from_evidence_id: r.from_evidence_id,
     via: { claim_id: r.claim_id, statement: r.statement, relation: r.relation },
@@ -514,6 +521,7 @@ export async function hybridSearch(
             evidence_id: segment.evidence_id,
             space_id: segment.space_id,
             title: segment.title,
+            title_is_auto: segment.title_is_auto,
             score: item.score,
             matched_by: [...new Set(item.contributions.map((c) => c.arm))] as (
               'lexical' | 'vector'
