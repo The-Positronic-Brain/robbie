@@ -8,6 +8,7 @@ import {
   ClientCommandBatch,
   ClientCommandBatchResult,
   DeclaredSourceType,
+  MissionState,
   ProblemDetails,
   ProblemType,
   Sensitivity,
@@ -33,7 +34,9 @@ import {
 } from '../modules/cognition/application/handlers.js';
 import {
   answerOpenLoopHandler,
+  createMissionHandler,
   dismissProposedAnswerHandler,
+  transitionMissionHandler,
 } from '../modules/missions/application/handlers.js';
 
 /**
@@ -230,6 +233,53 @@ const REGISTRY: Record<string, Registered> = {
     Type.Object({ open_loop_id: Uuid }),
     (p) => ({ openLoopId: p.open_loop_id as string }),
     dismissProposedAnswerHandler,
+  ),
+
+  /**
+   * Missions, so a phone can start and move work without a signal.
+   *
+   * These run the same `createMissionHandler` / `transitionMissionHandler` as the single-command
+   * routes, so every rule stays where it was written: ADR 0023 (only a person closes or reopens a
+   * mission; the batch only ever acts as a user session, so the actor is that person and an agent
+   * cannot reach this path at all), the state machine, the reason requirement, and
+   * `expected_version`, which `executeCommand` checks and which surfaces per item as a 409.
+   */
+  'mission.create': command(
+    Type.Object({
+      title: Type.String({ minLength: 1, maxLength: 300 }),
+      objective: Type.String({ minLength: 1 }),
+      definition_of_done: Type.Optional(Type.String()),
+      intent_id: Type.Optional(Uuid),
+      priority: Type.Optional(Type.Integer()),
+      due_at: Type.Optional(Timestamp),
+      sensitivity: Type.Optional(Sensitivity),
+    }),
+    (p) => ({
+      title: p.title as string,
+      objective: p.objective as string,
+      ...(p.definition_of_done !== undefined
+        ? { definitionOfDone: p.definition_of_done as string }
+        : {}),
+      ...(p.intent_id !== undefined ? { intentId: p.intent_id as string } : {}),
+      ...(p.priority !== undefined ? { priority: p.priority as number } : {}),
+      ...(p.due_at !== undefined ? { dueAt: p.due_at as string } : {}),
+      ...(p.sensitivity !== undefined ? { sensitivity: p.sensitivity as string } : {}),
+    }),
+    createMissionHandler,
+  ),
+
+  'mission.transition': command(
+    Type.Object({
+      mission_id: Uuid,
+      to_state: MissionState,
+      reason: Type.Optional(Type.String()),
+    }),
+    (p) => ({
+      missionId: p.mission_id as string,
+      toState: p.to_state as MissionState,
+      ...(p.reason !== undefined ? { reason: p.reason as string } : {}),
+    }),
+    transitionMissionHandler,
   ),
 
   /**

@@ -19,6 +19,7 @@ import {
   MergeEntityBody,
   MergeEntityResult,
   MissionSnapshot,
+  OpenLoopList,
   ProblemDetails,
   ContextPack,
   ContextRequest,
@@ -49,6 +50,7 @@ import {
   getMissionSnapshot,
   getMissionTimeline,
   listMissions,
+  listOpenLoops,
 } from '../modules/missions/application/queries.js';
 import {
   acceptClaimHandler,
@@ -410,6 +412,46 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         status: output.status,
         decided_at: output.result.decidedAt,
       };
+    },
+  );
+
+  app.get(
+    '/v1/open-loops',
+    {
+      schema: {
+        operationId: 'listOpenLoops',
+        description:
+          'Open questions in the named spaces, with or without a mission, newest first. An ' +
+          'agent’s suggested answer appears as `proposal` (is_proposal: true), never as ' +
+          '`answer`: only a person’s answer settles a loop (ADR 0023). Same visibility as ' +
+          'GET /v1/missions.',
+        querystring: Type.Object({
+          space_ids: Type.String({ description: 'Comma-separated space ids. Required.' }),
+          status: Type.Optional(
+            Type.Union([Type.Literal('open'), Type.Literal('answered'), Type.Literal('dropped')]),
+          ),
+          mission_id: Type.Optional(Type.String({ format: 'uuid' })),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+          cursor: Type.Optional(Type.String()),
+        }),
+        response: { 200: OpenLoopList, 400: ProblemDetails, 403: ProblemDetails },
+      },
+    },
+    async (request) => {
+      const query = request.query as {
+        space_ids: string;
+        status?: 'open' | 'answered' | 'dropped';
+        mission_id?: string;
+        limit?: number;
+        cursor?: string;
+      };
+      const ctx = readContext(request, spaceIdsFrom(query.space_ids));
+      return listOpenLoops(pool, ctx, {
+        ...(query.status !== undefined ? { status: query.status } : {}),
+        ...(query.mission_id !== undefined ? { missionId: query.mission_id } : {}),
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+        ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+      });
     },
   );
 

@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
 import type { MissionSnapshot, TimelineEntry } from '@robbie-brain/contracts';
-import { notFound } from '../../../platform/problem.js';
+import { badRequest, notFound } from '../../../platform/problem.js';
 
 /**
  * Mission reads (spec §9.5 F08, §17.2).
@@ -226,5 +226,84 @@ export async function listMissions(
       ],
     );
     return { items: rows, next_cursor: null };
+  });
+}
+
+export interface ListOpenLoopsOptions {
+  status?: 'open' | 'answered' | 'dropped';
+  missionId?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+/**
+ * Open loops across missions (and the ones that belong to none).
+ *
+ * Visibility is the one `listMissions` has: a tenant transaction (RLS) plus an explicit
+ * organization and space filter, so a loop in another tenant or another space the caller did not
+ * name never appears. Ordered newest first with a keyset cursor on (created_at, id); the cursor is
+ * opaque to clients and only ever narrows the same filtered set.
+ *
+ * A pending agent answer is returned as `proposal`, never in `answer` (ADR 0023).
+ */
+export async function listOpenLoops(
+  pool: Pool,
+  ctx: QueryContext,
+  options: ListOpenLoopsOptions = {},
+): Promise<{ items: Record<string, unknown>[]; next_cursor: string | null }> {
+  const limit = Math.min(options.limit ?? 50, 200);
+
+  let cursorTs: string | null = null;
+  let cursorId: string | null = null;
+  if (options.cursor !== undefined) {
+    const decoded = Buffer.from(options.cursor, 'base64url').toString('utf8');
+    const match = /^v1:(.+)\|([0-9a-f-]{36})$/i.exec(decoded);
+    if (!match) throw badRequest('`cursor` is not a valid cursor.');
+    cursorTs = match[1] ?? null;
+    cursorId = match[2] ?? null;
+  }
+
+  return withTenantTransaction(pool, ctx, async (client) => {
+    const { rows } = await client.query<Record<string, unknown>>(
+      `SELECT o.id, o.space_id, o.mission_id, m.title AS mission_title, o.question, o.loop_type,
+              o.status, o.blocked_on, o.due_at, o.answer, o.answered_at,
+              CASE WHEN o.status = 'open' AND o.proposed_answer IS NOT NULL
+                   THEN jsonb_build_object('is_proposal', true,
+                                           'answer', o.proposed_answer,
+                                           'proposed_at', o.proposed_at,
+                                           'proposed_by_agent_id', o.proposed_by_sp)
+              END AS proposal,
+              o.created_at, o.updated_at, o.created_at::text AS cursor_ts
+       FROM open_loops o
+       LEFT JOIN missions m ON m.id = o.mission_id AND m.deleted_at IS NULL
+       WHERE o.organization_id = $1
+         AND o.space_id = ANY($2::uuid[])
+         AND o.deleted_at IS NULL
+         AND o.status = $3
+         AND ($4::uuid IS NULL OR o.mission_id = $4::uuid)
+         AND ($5::timestamptz IS NULL OR (o.created_at, o.id) < ($5::timestamptz, $6::uuid))
+       ORDER BY o.created_at DESC, o.id DESC
+       LIMIT $7`,
+      [
+        ctx.organizationId,
+        ctx.spaceIds,
+        options.status ?? 'open',
+        options.missionId ?? null,
+        cursorTs,
+        cursorId,
+        limit + 1,
+      ],
+    );
+
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const next_cursor =
+      rows.length > limit && last
+        ? Buffer.from(`v1:${String(last.cursor_ts)}|${String(last.id)}`, 'utf8').toString(
+            'base64url',
+          )
+        : null;
+    const items = page.map(({ cursor_ts: _cursor, ...item }) => item);
+    return { items, next_cursor };
   });
 }

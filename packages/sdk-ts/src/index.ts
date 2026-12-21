@@ -21,6 +21,7 @@ import type {
   MergeEntityResult,
   MeResponse,
   MissionSnapshot,
+  OpenLoopList,
   Notification,
   NotificationList,
   ProblemDetails,
@@ -201,6 +202,24 @@ export class RobbieClient {
     const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
     if (states?.length) query.set('states', states.join(','));
     return this.#request<{ items: MissionListItem[] }>('GET', `/v1/missions?${query}`);
+  }
+
+  /** Open questions in the named spaces, newest first. A pending agent answer is `proposal`. */
+  openLoops(
+    spaceIds: readonly string[],
+    options: {
+      status?: 'open' | 'answered' | 'dropped';
+      missionId?: string;
+      limit?: number;
+      cursor?: string;
+    } = {},
+  ) {
+    const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
+    if (options.status) query.set('status', options.status);
+    if (options.missionId) query.set('mission_id', options.missionId);
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.cursor) query.set('cursor', options.cursor);
+    return this.#request<OpenLoopList>('GET', `/v1/open-loops?${query}`);
   }
 
   missionSnapshot(missionId: string, spaceIds: readonly string[]): Promise<MissionSnapshot> {
@@ -739,6 +758,7 @@ export type {
   DeviceList,
   Enrollment,
   MissionSnapshot,
+  OpenLoopList,
   SearchResponse,
   TimelineEntry,
   AuditEntry,

@@ -2283,7 +2283,7 @@
     "/v1/client-commands/batch": {
       "post": {
         "operationId": "submitClientCommands",
-        "summary": "Drain a client offline outbox (spec §17.2, §17.3). Commands are applied in order and reported individually — one refusal does not hold up the rest. Each payload is the body of the matching single-command endpoint without its envelope fields. Allowed command_type values: capture.create, claim.accept, claim.correct, claim.propose, claim.retract, open_loop.answer, open_loop.dismiss_answer, transcript.correct.",
+        "summary": "Drain a client offline outbox (spec §17.2, §17.3). Commands are applied in order and reported individually — one refusal does not hold up the rest. Each payload is the body of the matching single-command endpoint without its envelope fields. Allowed command_type values: capture.create, claim.accept, claim.correct, claim.propose, claim.retract, mission.create, mission.transition, open_loop.answer, open_loop.dismiss_answer, transcript.correct.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -9337,6 +9337,347 @@
       }
     },
     "/v1/open-loops": {
+      "get": {
+        "operationId": "listOpenLoops",
+        "summary": "Open questions in the named spaces, with or without a mission, newest first. An agent’s suggested answer appears as `proposal` (is_proposal: true), never as `answer`: only a person’s answer settles a loop (ADR 0023). Same visibility as GET /v1/missions.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          },
+          {
+            "name": "space_ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "description": "Comma-separated space ids. Required.",
+              "type": "string"
+            },
+            "description": "Comma-separated space ids. Required."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "open",
+                  "type": "string"
+                },
+                {
+                  "const": "answered",
+                  "type": "string"
+                },
+                {
+                  "const": "dropped",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          {
+            "name": "mission_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "space_id",
+                          "mission_id",
+                          "mission_title",
+                          "question",
+                          "loop_type",
+                          "status",
+                          "blocked_on",
+                          "due_at",
+                          "answer",
+                          "answered_at",
+                          "proposal",
+                          "created_at",
+                          "updated_at"
+                        ],
+                        "properties": {
+                          "id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "space_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "mission_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "mission_title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "question": {
+                            "type": "string"
+                          },
+                          "loop_type": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "blocked_on": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "due_at": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "answer": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "answered_at": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "proposal": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "required": [
+                                  "is_proposal",
+                                  "answer",
+                                  "proposed_at",
+                                  "proposed_by_agent_id"
+                                ],
+                                "properties": {
+                                  "is_proposal": {
+                                    "const": true,
+                                    "type": "boolean"
+                                  },
+                                  "answer": {
+                                    "type": "string"
+                                  },
+                                  "proposed_at": {
+                                    "format": "date-time",
+                                    "description": "ISO-8601 instant in UTC.",
+                                    "type": "string"
+                                  },
+                                  "proposed_by_agent_id": {
+                                    "format": "uuid",
+                                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "next_cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "operationId": "createOpenLoop",
         "summary": "Record an unresolved question or dependency (spec §9.5).",

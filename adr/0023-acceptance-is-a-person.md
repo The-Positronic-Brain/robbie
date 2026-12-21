@@ -136,3 +136,16 @@ credentials could write them directly. Agents never receive those credentials (t
 
 The tests are in `tests/integration/poisoning-write-path.test.ts`, including a race of an agent's
 transition against a person closing the mission, which fails without the row lock.
+
+## Addendum 2026-12-21 — listing open questions, and missions in the offline batch
+
+- `GET /v1/open-loops` lists questions across missions (filters: `status`, default `open`;
+  `mission_id`; `limit` with `cursor`). Visibility is that of `GET /v1/missions`: a tenant
+  transaction (RLS) plus explicit organization and space filters, and a user session is required.
+  An agent's suggested answer is returned as `proposal` with `is_proposal: true`; it is never in
+  `answer`, which only holds a person's answer.
+- `mission.create` and `mission.transition` are now allowed in `POST /v1/client-commands/batch`.
+  They run `createMissionHandler` and `transitionMissionHandler` through `executeCommand`, so the
+  rules in this ADR (only a person closes or reopens a mission), the state machine, the reason
+  requirement, `expected_version` (a per-item 409) and idempotency keys are the ones the direct
+  routes apply. The batch itself accepts user sessions only, so an agent cannot reach it.

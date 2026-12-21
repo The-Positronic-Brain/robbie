@@ -225,10 +225,10 @@ describe('§17.3 — draining an outbox', () => {
   });
 
   it('refuses a command type that was not deliberately made queueable', async () => {
-    // `mission.create` has a handler and a route. It is not on the allowlist, and this endpoint
+    // `decision.record` has a handler and a route. It is not on the allowlist, and this endpoint
     // is not a way to reach every handler in the process.
     const body = (
-      await submit([envelope('mission.create', { title: 'x', objective: 'y' })])
+      await submit([envelope('decision.record', { title: 'x', statement: 'y' })])
     ).json();
     expect(body.results[0].status).toBe('rejected');
     expect(body.results[0].problem.detail).toMatch(/cannot be queued/);

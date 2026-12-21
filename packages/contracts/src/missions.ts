@@ -120,6 +120,45 @@ export const AnswerOpenLoopResult = Type.Object({
 });
 export type AnswerOpenLoopResult = Static<typeof AnswerOpenLoopResult>;
 
+/**
+ * One question in the open-loop list (`GET /v1/open-loops`).
+ *
+ * `answer` is a person's confirmed answer (only present once the loop is answered). A pending
+ * agent suggestion is never in `answer`: it is `proposal`, which is non-null only while the loop
+ * is open and always carries `is_proposal: true`, so a client cannot render it as settled (ADR 0023).
+ */
+export const OpenLoopListItem = Type.Object({
+  id: Uuid,
+  space_id: Uuid,
+  mission_id: Type.Union([Uuid, Type.Null()]),
+  mission_title: Type.Union([Type.String(), Type.Null()]),
+  question: Type.String(),
+  loop_type: Type.String(),
+  status: Type.String(),
+  blocked_on: Type.Union([Type.String(), Type.Null()]),
+  due_at: Type.Union([Timestamp, Type.Null()]),
+  answer: Type.Union([Type.String(), Type.Null()]),
+  answered_at: Type.Union([Timestamp, Type.Null()]),
+  proposal: Type.Union([
+    Type.Object({
+      is_proposal: Type.Literal(true),
+      answer: Type.String(),
+      proposed_at: Timestamp,
+      proposed_by_agent_id: Uuid,
+    }),
+    Type.Null(),
+  ]),
+  created_at: Timestamp,
+  updated_at: Timestamp,
+});
+export type OpenLoopListItem = Static<typeof OpenLoopListItem>;
+
+export const OpenLoopList = Type.Object({
+  items: Type.Array(OpenLoopListItem),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+});
+export type OpenLoopList = Static<typeof OpenLoopList>;
+
 export const DismissProposedAnswerBody = Type.Object({ client_command_id: Uuid });
 export type DismissProposedAnswerBody = Static<typeof DismissProposedAnswerBody>;
 
