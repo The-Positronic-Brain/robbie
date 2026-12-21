@@ -71,6 +71,35 @@ export async function applyDerivedTitle(
 }
 
 /**
+ * Re-derive the deterministic title after a person corrected a note's words. Unlike
+ * `applyDerivedTitle`, this replaces a model title too: that title described the old words, and
+ * a fresh model title (if model titles are on) is queued by the `transcript.reembed` job that
+ * follows the correction. Still guarded by `title IS NULL`: a person's title always wins.
+ */
+export async function refreshDerivedTitle(
+  client: TenantClient,
+  evidenceId: string,
+  source: 'transcript' | 'text',
+): Promise<string | null> {
+  const title = deriveNoteTitle(await titleSourceText(client, evidenceId), DERIVED_TITLE_MAX);
+  if (title === null) {
+    await client.query(
+      `UPDATE evidence SET auto_title = NULL, auto_title_source = NULL, updated_at = now()
+        WHERE id = $1 AND deleted_at IS NULL AND title IS NULL AND auto_title IS NOT NULL`,
+      [evidenceId],
+    );
+    return null;
+  }
+  const result = await client.query(
+    `UPDATE evidence SET auto_title = $2, auto_title_source = $3, updated_at = now()
+      WHERE id = $1 AND deleted_at IS NULL AND title IS NULL
+        AND (auto_title IS DISTINCT FROM $2 OR auto_title_source IS DISTINCT FROM $3)`,
+    [evidenceId, title, source],
+  );
+  return (result.rowCount ?? 0) > 0 ? title : null;
+}
+
+/**
  * Queue one `title_note` job for a note that has no title of its own and no model title yet.
  *
  * Only the redacted text crosses the boundary, bounded in length, with the note's sensitivity so
@@ -99,9 +128,17 @@ export async function enqueueTitleJob(
         AND e.auto_title_source IS DISTINCT FROM 'model'
         AND EXISTS (SELECT 1 FROM document_segments s
                      WHERE s.evidence_id = e.id AND s.deleted_at IS NULL)
+        -- A job still waiting for the same text makes this one redundant. A job made from
+        -- words a person has since corrected does not: its result will be refused as stale
+        -- (apply-title.ts), so a new job for the current text is queued alongside it.
         AND NOT EXISTS (SELECT 1 FROM ai_jobs j
                          WHERE j.job_type = 'title_note' AND j.status IN ('pending', 'leased')
-                           AND j.payload ->> 'evidence_id' = e.id::text)`,
+                           AND j.payload ->> 'evidence_id' = e.id::text
+                           AND j.payload ->> 'text' IS NOT DISTINCT FROM
+                               (SELECT left(string_agg(COALESCE(s.egress_text, s.content), E'\\n'
+                                                       ORDER BY s.ordinal), $5)
+                                  FROM document_segments s
+                                 WHERE s.evidence_id = e.id AND s.deleted_at IS NULL))`,
     [scope.organizationId, scope.spaceId, evidenceId, scope.traceId ?? null, TITLE_SOURCE_CHARS],
   );
   return (result.rowCount ?? 0) > 0;

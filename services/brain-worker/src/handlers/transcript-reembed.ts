@@ -1,4 +1,5 @@
-import type { TenantClient } from '@robbie-brain/db';
+import { enqueueTitleJob, type TenantClient } from '@robbie-brain/db';
+import { modelTitlesEnabled } from '../titles.js';
 import type { Job } from '../queue.js';
 
 /**
@@ -27,6 +28,10 @@ export async function transcriptReembedHandler(client: TenantClient, job: Job): 
   // Deleted between the correction and this lease. §19.5 expects deletion to race with
   // in-flight jobs, and no number of retries would find it again.
   if (!evidence.rows[0]) return;
+
+  // The correction re-derived the deterministic title; a model title for the corrected words
+  // replaces it when model titles are on. Skipped by the enqueue itself if a person titled it.
+  if (modelTitlesEnabled()) await enqueueTitleJob(client, job, evidenceId);
 
   const pending = await client.query<{ count: string }>(
     `SELECT count(*)::text AS count FROM document_segments

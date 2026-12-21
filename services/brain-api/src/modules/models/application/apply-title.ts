@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { setAutoTitle, withTenantTransaction } from '@robbie-brain/db';
+import { setAutoTitle, titleSourceText, withTenantTransaction } from '@robbie-brain/db';
 import { sanitizeModelTitle } from '@robbie-brain/domain';
 import { holdJobLease } from './lease-fence.js';
 
@@ -21,12 +21,12 @@ export interface TitleJob {
   attempts: number;
   organization_id: string;
   space_id: string;
-  payload: { evidence_id?: string };
+  payload: { evidence_id?: string; text?: string };
 }
 
 export type TitleOutcome = {
   applied: boolean;
-  reason?: 'invalid_title' | 'has_title' | 'unchanged' | 'gone';
+  reason?: 'invalid_title' | 'has_title' | 'unchanged' | 'gone' | 'stale';
   length?: number;
 };
 
@@ -57,6 +57,11 @@ export async function applyTitle(
       );
       if (!note.rows[0]) return { applied: false, reason: 'gone' };
       if (note.rows[0].title !== null) return { applied: false, reason: 'has_title' };
+      // A person corrected the words after this job was queued: the title describes text the
+      // note no longer holds. The correction already queued a job for the current text.
+      if ((job.payload.text ?? '') !== (await titleSourceText(client, evidenceId))) {
+        return { applied: false, reason: 'stale' };
+      }
 
       if (!(await setAutoTitle(client, evidenceId, title, 'model'))) {
         return { applied: false, reason: 'unchanged' };

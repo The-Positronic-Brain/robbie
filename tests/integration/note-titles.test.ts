@@ -546,6 +546,93 @@ describe('a model title', () => {
   });
 });
 
+describe('a corrected transcript', () => {
+  const segmentsOf = async (evidenceId: string) => {
+    const { rows } = await db.migratorPool.query<{ id: string }>(
+      `SELECT id FROM document_segments WHERE evidence_id = $1 AND deleted_at IS NULL
+        ORDER BY ordinal`,
+      [evidenceId],
+    );
+    return rows;
+  };
+  const correct = async (evidenceId: string, segmentId: string, content: string) => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/v1/evidence/${evidenceId}/transcript`,
+      headers: { ...asUser(), 'content-type': 'application/json' },
+      payload: { client_command_id: crypto.randomUUID(), segments: [{ id: segmentId, content }] },
+    });
+    expect(res.statusCode).toBeLessThan(300);
+  };
+  const reembed = (evidenceId: string) =>
+    withTenantTransaction(db.appPool, ctx(), async (client) => {
+      const { transcriptReembedHandler } =
+        await import('../../services/brain-worker/src/handlers/transcript-reembed.js');
+      await transcriptReembedHandler(client, {
+        id: crypto.randomUUID(),
+        organizationId: ORG,
+        spaceId: SPACE,
+        jobType: 'transcript.reembed',
+        payload: { evidence_id: evidenceId },
+        attempts: 1,
+        maxAttempts: 3,
+        traceId: null,
+      });
+    });
+
+  it('re-derives the title from the corrected words, even over a model title', async () => {
+    const id = await audioNote();
+    await transcribe(id, ['Call Rob easy about the lease.']);
+    await withModelTitles(() => runTranscriptExtract(id));
+    const job = await leaseJob('title_note', id);
+    await complete(job!.id, { title: 'Call about the lease' });
+    expect((await row(id)).auto_title_source).toBe('model');
+
+    const [segment] = await segmentsOf(id);
+    await correct(id, segment!.id, 'Call Robbie about the garden.');
+    expect(await row(id)).toEqual({
+      title: null,
+      auto_title: 'Call Robbie about the garden',
+      auto_title_source: 'transcript',
+    });
+  });
+
+  it('refuses a model title made from the old words and queues one for the new', async () => {
+    const id = await audioNote();
+    await transcribe(id, ['Meet Lucia at the old office.']);
+    await withModelTitles(() => runTranscriptExtract(id));
+    const stale = await leaseJob('title_note', id);
+
+    const [segment] = await segmentsOf(id);
+    await correct(id, segment!.id, 'Meet Lucia at the new studio.');
+    await withModelTitles(() => reembed(id));
+
+    const late = await complete(stale!.id, { title: 'Meeting at the old office' });
+    expect(late.json().accepted).toBe(true);
+    expect(await row(id)).toMatchObject({
+      auto_title: 'Meet Lucia at the new studio',
+      auto_title_source: 'transcript',
+    });
+
+    const fresh = await leaseJob('title_note', id);
+    expect(fresh).toBeDefined();
+    expect(fresh!.id).not.toBe(stale!.id);
+    await complete(fresh!.id, { title: 'Meeting at the new studio' });
+    expect(await row(id)).toMatchObject({
+      auto_title: 'Meeting at the new studio',
+      auto_title_source: 'model',
+    });
+  });
+
+  it('leaves a person title alone', async () => {
+    const id = await audioNote('Kept by hand');
+    await transcribe(id, ['Some words in the note.']);
+    const [segment] = await segmentsOf(id);
+    await correct(id, segment!.id, 'Other words in the note.');
+    expect((await row(id)).title).toBe('Kept by hand');
+  });
+});
+
 describe('the database refuses an inconsistent derived title', () => {
   it.each([
     ['a title without a source', `auto_title = 'x'`],

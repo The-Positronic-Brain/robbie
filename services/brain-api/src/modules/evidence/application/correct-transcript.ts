@@ -1,4 +1,4 @@
-import type { TenantClient } from '@robbie-brain/db';
+import { refreshDerivedTitle, type TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
 import { badRequest, forbidden, notFound } from '../../../platform/problem.js';
 
@@ -156,6 +156,10 @@ export async function correctTranscriptHandler(
     await client.query('DELETE FROM segment_embeddings WHERE segment_id = ANY($1::uuid[])', [
       changed,
     ]);
+    // A title the system derived (or a model wrote) from the old words would now describe a
+    // sentence the note no longer says. Re-derive it from the corrected text; a person's own
+    // title is untouched. The reembed job below queues a new model title when those are on.
+    await refreshDerivedTitle(client, payload.evidenceId, 'transcript');
   }
 
   return {

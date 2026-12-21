@@ -18,6 +18,7 @@ export { seed, SEED, DEV_ISSUER, DEV_CLIENT_SECRET } from './seed.js';
 export {
   TITLE_SOURCE_CHARS,
   applyDerivedTitle,
+  refreshDerivedTitle,
   enqueueTitleJob,
   setAutoTitle,
   titleSourceText,
