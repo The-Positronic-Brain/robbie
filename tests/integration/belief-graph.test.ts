@@ -192,3 +192,78 @@ describe('the belief graph', () => {
     expect(asAliceSpace?.nodes ?? []).toEqual([]);
   });
 });
+
+describe('the belief graph, claim standing', () => {
+  let rivalA: string;
+  let rivalB: string;
+  let waiting: string;
+  const bob = {
+    userId: SEED.bob.userId,
+    organizationId: SEED.bob.organizationId,
+    spaceIds: [SEED.bob.spaceId],
+  };
+
+  beforeAll(async () => {
+    rivalA = await accepted('Meridian ships from Porto.');
+    rivalB = await accepted('Meridian ships from Lisbon.');
+    await db.migratorPool.query(
+      `INSERT INTO claim_contradictions (organization_id, space_id, claim_a_id, claim_b_id)
+       VALUES ($1,$2,$3,$4)`,
+      [ORG, SPACE, rivalA, rivalB],
+    );
+    await db.migratorPool.query(
+      `UPDATE claims SET needs_review_since = now(), needs_review_reason = 'Source was corrected'
+        WHERE id = $1`,
+      [rivalB],
+    );
+    const proposed = await run(
+      'claim.propose',
+      { statement: 'Lucia owns the Halcyon launch.', modelId: 'test-model', support: [] },
+      proposeClaimHandler,
+    );
+    waiting = (proposed.result as { claimId: string }).claimId;
+  }, 60_000);
+
+  it('says what state each claim is in, and whether it is contested or due for review', async () => {
+    const graph = await getBeliefGraph(db.appPool, ctx);
+    const node = (id: string) => graph.nodes.find((n) => n.id === id);
+    expect(node(rivalA)).toMatchObject({
+      review_state: 'accepted',
+      contested: true,
+      needs_review: false,
+    });
+    expect(node(rivalB)).toMatchObject({
+      contested: true,
+      needs_review: true,
+      needs_review_reason: 'Source was corrected',
+    });
+    expect(node(premise)).toMatchObject({ contested: false, needs_review: false });
+  });
+
+  it('does not return a proposed claim unless asked', async () => {
+    const plain = await getBeliefGraph(db.appPool, ctx);
+    expect(plain.nodes.map((n) => n.id)).not.toContain(waiting);
+    const asked = await getBeliefGraph(db.appPool, ctx, { includeProposed: true });
+    expect(asked.nodes.find((n) => n.id === waiting)).toMatchObject({
+      kind: 'claim',
+      review_state: 'proposed',
+    });
+    // Everything the default returned is still there.
+    expect(asked.nodes.map((n) => n.id)).toEqual(
+      expect.arrayContaining(plain.nodes.map((n) => n.id)),
+    );
+  });
+
+  it('never shows another tenant or space a proposed claim, even when asked', async () => {
+    const graph = await getBeliefGraph(db.appPool, bob, { includeProposed: true });
+    expect(graph.nodes.map((n) => n.id)).not.toContain(waiting);
+    const crossing = await getBeliefGraph(
+      db.appPool,
+      { ...bob, spaceIds: [SPACE] },
+      {
+        includeProposed: true,
+      },
+    ).catch(() => null);
+    expect(crossing?.nodes ?? []).toEqual([]);
+  });
+});

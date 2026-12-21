@@ -251,10 +251,15 @@ export class RobbieClient {
    * What is believed now, as a graph. `entities: true` adds the people, organisations,
    * projects and places the claims name (`entity` nodes joined by `mentions` edges).
    */
-  beliefGraph(spaceIds: readonly string[], limit?: number, options: { entities?: boolean } = {}) {
+  beliefGraph(
+    spaceIds: readonly string[],
+    limit?: number,
+    options: { entities?: boolean; include?: 'proposed' } = {},
+  ) {
     const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
     if (limit !== undefined) query.set('limit', String(limit));
     if (options.entities) query.set('entities', 'true');
+    if (options.include) query.set('include', options.include);
     return this.#request<BeliefGraphView>('GET', `/v1/graph?${query}`);
   }
 
@@ -692,6 +697,13 @@ export interface BeliefGraphView {
     /** Claim type, evidence source type, mission state, or entity kind. */
     detail: string | null;
     at: string | null;
+    /** Claim nodes: the claim's real state; `proposed`/`tentative` only with `include: 'proposed'`. */
+    review_state?: string;
+    /** Claim nodes: a person was asked to look at it again (see `needs_review_reason`). */
+    needs_review?: boolean;
+    needs_review_reason?: string | null;
+    /** Claim nodes: an open contradiction joins it to another claim in the graph. */
+    contested?: boolean;
   }[];
   edges: {
     source: string;

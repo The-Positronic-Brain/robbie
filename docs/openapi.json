@@ -7410,7 +7410,7 @@
     "/v1/graph": {
       "get": {
         "operationId": "getBeliefGraph",
-        "summary": "What is believed now, as a graph: accepted claims, the evidence supporting them, their missions, and dependency and contradiction edges between them. Past `limit` claims the newest are kept and `truncated` is true. Edges join only nodes returned. With `entities=true`, also the people, organisations, projects and places the claims name (`entity` nodes, `mentions` edges); off by default, so a client that predates them never receives a kind it does not know.",
+        "summary": "What is believed now, as a graph: accepted claims, the evidence supporting them, their missions, and dependency and contradiction edges between them. Past `limit` claims the newest are kept and `truncated` is true. Edges join only nodes returned. With `entities=true`, also the people, organisations, projects and places the claims name (`entity` nodes, `mentions` edges); off by default, so a client that predates them never receives a kind it does not know. Claim nodes carry their `review_state`, `needs_review` (with its reason) and `contested` (an open contradiction joins it to another claim in the graph). `include=proposed` also returns claims still awaiting review (`proposed`, `tentative`), within the same spaces; off by default.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -7439,6 +7439,15 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "const": "proposed",
+              "type": "string"
             }
           }
         ],

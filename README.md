@@ -69,8 +69,8 @@ the whole chain: a recording queued with no network, uploaded resumably, transcr
 by a person, cited as a claim, accepted in review, and rendered as a citation in a compiled
 context pack.
 
-**It has never been run from a real phone.** That is the honest remaining step, and it is
-deliberately not claimed by any test above.
+**It has now been run end to end on a real Android phone**: recording, upload, transcription
+and extraction. That run was done by hand and is deliberately not claimed by any test above.
 
 Still missing from Fase 5: iOS parity with Android, and the two watch apps
 ([ADR 0017](adr/0017-mobile-and-watch-clients.md)).

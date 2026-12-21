@@ -910,21 +910,32 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           'claims the newest are kept and `truncated` is true. Edges join only nodes returned. ' +
           'With `entities=true`, also the people, organisations, projects and places the ' +
           'claims name (`entity` nodes, `mentions` edges); off by default, so a client that ' +
-          'predates them never receives a kind it does not know.',
+          'predates them never receives a kind it does not know. Claim nodes carry their ' +
+          '`review_state`, `needs_review` (with its reason) and `contested` (an open ' +
+          'contradiction joins it to another claim in the graph). `include=proposed` also ' +
+          'returns claims still awaiting review (`proposed`, `tentative`), within the same ' +
+          'spaces; off by default.',
         querystring: Type.Object({
           space_ids: Type.String(),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
           entities: Type.Optional(Type.Boolean()),
+          include: Type.Optional(Type.Union([Type.Literal('proposed')])),
         }),
         response: { 400: ProblemDetails },
       },
     },
     async (request) => {
-      const query = request.query as { space_ids: string; limit?: number; entities?: boolean };
+      const query = request.query as {
+        space_ids: string;
+        limit?: number;
+        entities?: boolean;
+        include?: 'proposed';
+      };
       const ctx = readContext(request, spaceIdsFrom(query.space_ids));
       return getBeliefGraph(pool, ctx, {
         ...(query.limit !== undefined ? { limit: query.limit } : {}),
         entities: query.entities === true,
+        includeProposed: query.include === 'proposed',
       });
     },
   );

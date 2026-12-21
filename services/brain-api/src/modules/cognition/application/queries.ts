@@ -262,6 +262,14 @@ export interface BeliefGraph {
     space_id: string;
     detail: string | null;
     at: string | null;
+    /** Claim nodes only: the claim's real state (`accepted`, or `proposed`/`tentative` when asked for). */
+    review_state?: string;
+    /** Claim nodes only: a person was asked to look at this claim again. */
+    needs_review?: boolean;
+    /** Claim nodes only: why, when `needs_review`. */
+    needs_review_reason?: string | null;
+    /** Claim nodes only: an open contradiction joins it to another claim in this graph. */
+    contested?: boolean;
   }[];
   edges: { source: string; target: string; kind: GraphEdgeKind; detail: string | null }[];
   /** More claims were believed than `limit`; the newest were kept. */
@@ -279,13 +287,11 @@ export interface BeliefGraph {
 export async function getBeliefGraph(
   pool: Pool,
   ctx: QueryContext,
-  options: { limit?: number; entities?: boolean } = {},
+  options: { limit?: number; entities?: boolean; includeProposed?: boolean } = {},
 ): Promise<BeliefGraph> {
   return withTenantTransaction(pool, ctx, async (client) => {
-    const beliefs = await selectBeliefs(client, ctx, {
-      order: 'newest',
-      limit: Math.min(options.limit ?? 200, 500),
-    });
+    const limit = Math.min(options.limit ?? 200, 500);
+    const beliefs = await selectBeliefs(client, ctx, { order: 'newest', limit });
     const claims = beliefs.items as {
       id: string;
       space_id: string;
@@ -294,6 +300,35 @@ export async function getBeliefGraph(
       claim_type: string | null;
       accepted_at: string | Date | null;
     }[];
+    let truncated = beliefs.truncated;
+    if (options.includeProposed) {
+      // Opt-in: claims still waiting for a person. Same organisation, same spaces, and the
+      // same RLS-scoped client as the accepted set; only the state filter differs.
+      const pending = await client.query<(typeof claims)[number]>(
+        `SELECT id, space_id, mission_id, statement, claim_type, created_at AS accepted_at
+           FROM claims
+          WHERE organization_id = $1 AND space_id = ANY($2::uuid[])
+            AND deleted_at IS NULL AND retracted_at IS NULL
+            AND review_state IN ('proposed','tentative')
+          ORDER BY created_at DESC, id DESC
+          LIMIT $3`,
+        [ctx.organizationId, ctx.spaceIds, limit + 1],
+      );
+      if (pending.rows.length > limit) truncated = true;
+      claims.push(...pending.rows.slice(0, limit));
+    }
+    const standing = await client.query<{
+      id: string;
+      review_state: string;
+      needs_review_since: Date | null;
+      needs_review_reason: string | null;
+    }>(
+      `SELECT id, review_state, needs_review_since, needs_review_reason
+         FROM claims
+        WHERE id = ANY($1::uuid[]) AND organization_id = $2 AND space_id = ANY($3::uuid[])`,
+      [claims.map((c) => c.id), ctx.organizationId, ctx.spaceIds],
+    );
+    const standingById = new Map(standing.rows.map((r) => [r.id, r]));
     const claimIds = claims.map((c) => c.id);
     const iso = (v: string | Date | null) =>
       v === null ? null : v instanceof Date ? v.toISOString() : v;
@@ -355,14 +390,26 @@ export async function getBeliefGraph(
       [missionIds, ctx.spaceIds],
     );
 
-    const nodes: BeliefGraph['nodes'] = claims.map((c) => ({
-      id: c.id,
-      kind: 'claim',
-      label: c.statement,
-      space_id: c.space_id,
-      detail: c.claim_type,
-      at: iso(c.accepted_at),
-    }));
+    const contested = new Set(
+      contradictions.rows
+        .filter((c) => c.status === 'open')
+        .flatMap((c) => [c.claim_a_id, c.claim_b_id]),
+    );
+    const nodes: BeliefGraph['nodes'] = claims.map((c) => {
+      const st = standingById.get(c.id);
+      return {
+        id: c.id,
+        kind: 'claim' as const,
+        label: c.statement,
+        space_id: c.space_id,
+        detail: c.claim_type,
+        at: iso(c.accepted_at),
+        review_state: st?.review_state ?? 'accepted',
+        needs_review: st?.needs_review_since != null,
+        needs_review_reason: st?.needs_review_reason ?? null,
+        contested: contested.has(c.id),
+      };
+    });
     const evidenceSeen = new Set<string>();
     for (const row of support.rows) {
       if (evidenceSeen.has(row.evidence_id)) continue;
@@ -466,7 +513,7 @@ export async function getBeliefGraph(
         edges.push({ source: m.claim_id, target: m.entity_id, kind: 'mentions', detail: null });
       }
     }
-    return { nodes, edges, truncated: beliefs.truncated };
+    return { nodes, edges, truncated };
   });
 }
 
