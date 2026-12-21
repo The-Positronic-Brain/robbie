@@ -52,7 +52,9 @@ export async function applyTitle(
     async (client): Promise<TitleOutcome> => {
       await holdJobLease(client, job, worker.servicePrincipalId);
       const note = await client.query<{ title: string | null }>(
-        `SELECT title FROM evidence WHERE id = $1 AND deleted_at IS NULL`,
+        // Locked so a transcript correction cannot commit between the staleness check below
+        // and the write: the correction takes the same row lock first (correct-transcript.ts).
+        `SELECT title FROM evidence WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
         [evidenceId],
       );
       if (!note.rows[0]) return { applied: false, reason: 'gone' };

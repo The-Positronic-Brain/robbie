@@ -78,6 +78,13 @@ export async function correctTranscriptHandler(
    * explicit that a cross-tenant miss must be indistinguishable from an id that was never
    * issued, and RLS makes both of them zero rows here.
    */
+  // The note row first, then its segments: a model title being applied holds the same row
+  // lock while it compares its source text (apply-title.ts), so a title made from the old
+  // words either lands before this correction (which then re-derives it) or sees the new words
+  // and is refused. Without it the two could interleave and restore a stale title.
+  await client.query(`SELECT id FROM evidence WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, [
+    payload.evidenceId,
+  ]);
   const found = await client.query<SegmentRow>(
     `SELECT id, content, speaker, original_content, original_speaker, edited_at
        FROM document_segments
