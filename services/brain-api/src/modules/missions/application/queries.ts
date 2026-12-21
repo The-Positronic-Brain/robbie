@@ -244,7 +244,12 @@ export interface ListOpenLoopsOptions {
  * name never appears. Ordered newest first with a keyset cursor on (created_at, id); the cursor is
  * opaque to clients and only ever narrows the same filtered set.
  *
- * A pending agent answer is returned as `proposal`, never in `answer` (ADR 0023).
+ * A pending agent answer is returned as `proposal`, never in `answer` (ADR 0023). `answer` is
+ * filled only when a person confirmed it (`answered_by` set); a loop an agent closed before
+ * migration 0030 (answered, `answered_by` NULL) exposes its text as `unconfirmed_answer`.
+ *
+ * `mission_id` comes from the joined mission row, not from the loop: when RLS hides that mission
+ * the join finds nothing, so neither its id nor its title leaks.
  */
 export async function listOpenLoops(
   pool: Pool,
@@ -257,16 +262,37 @@ export async function listOpenLoops(
   let cursorId: string | null = null;
   if (options.cursor !== undefined) {
     const decoded = Buffer.from(options.cursor, 'base64url').toString('utf8');
-    const match = /^v1:(.+)\|([0-9a-f-]{36})$/i.exec(decoded);
-    if (!match) throw badRequest('`cursor` is not a valid cursor.');
+    const match = /^v1:(.+)\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
+      decoded,
+    );
+    // Both halves are cast in SQL, so a malformed one must be refused here as a 400 rather than
+    // reach the cast and come back as a 500. The timestamp is the `created_at::text` form
+    // (`2026-12-21 17:04:23.123456+00`), so it is checked by shape and by being a real date.
+    const stamp =
+      match?.[1] !== undefined
+        ? /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/.exec(
+            match[1],
+          )
+        : null;
+    if (!match || !stamp || Number.isNaN(Date.parse(match[1] as string))) {
+      throw badRequest('`cursor` is not a valid cursor.');
+    }
     cursorTs = match[1] ?? null;
     cursorId = match[2] ?? null;
   }
 
   return withTenantTransaction(pool, ctx, async (client) => {
     const { rows } = await client.query<Record<string, unknown>>(
-      `SELECT o.id, o.space_id, o.mission_id, m.title AS mission_title, o.question, o.loop_type,
-              o.status, o.blocked_on, o.due_at, o.answer, o.answered_at,
+      `SELECT o.id, o.space_id,
+              m.id AS mission_id, m.title AS mission_title, o.question, o.loop_type,
+              o.status, o.blocked_on, o.due_at,
+              CASE WHEN o.answered_by IS NOT NULL THEN o.answer END AS answer,
+              CASE WHEN o.status = 'answered' AND o.answered_by IS NULL AND o.answer IS NOT NULL
+                   THEN jsonb_build_object('is_confirmed', false,
+                                           'answer', o.answer,
+                                           'answered_at', o.answered_at)
+              END AS unconfirmed_answer,
+              o.answered_at,
               CASE WHEN o.status = 'open' AND o.proposed_answer IS NOT NULL
                    THEN jsonb_build_object('is_proposal', true,
                                            'answer', o.proposed_answer,
@@ -280,7 +306,7 @@ export async function listOpenLoops(
          AND o.space_id = ANY($2::uuid[])
          AND o.deleted_at IS NULL
          AND o.status = $3
-         AND ($4::uuid IS NULL OR o.mission_id = $4::uuid)
+         AND ($4::uuid IS NULL OR m.id = $4::uuid)
          AND ($5::timestamptz IS NULL OR (o.created_at, o.id) < ($5::timestamptz, $6::uuid))
        ORDER BY o.created_at DESC, o.id DESC
        LIMIT $7`,

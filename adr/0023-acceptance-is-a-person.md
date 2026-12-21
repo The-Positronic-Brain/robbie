@@ -149,3 +149,15 @@ transition against a person closing the mission, which fails without the row loc
   rules in this ADR (only a person closes or reopens a mission), the state machine, the reason
   requirement, `expected_version` (a per-item 409) and idempotency keys are the ones the direct
   routes apply. The batch itself accepts user sessions only, so an agent cannot reach it.
+
+Review fixes, 2026-12-21:
+
+- `GET /v1/open-loops` takes `mission_id` and `mission_title` from the joined (RLS-visible)
+  mission, so a mission in a space the caller did not name is neither named nor usable as a
+  filter probe. Creating a loop now refuses (404) a `mission_id` that is not a readable mission of
+  the loop's own space. A database constraint tying the two spaces together is a follow-up.
+- `answer` is filled only when a person confirmed it (`answered_by` set). Loops an agent closed
+  before migration 0030 expose their text as `unconfirmed_answer` (`is_confirmed: false`).
+- `mission.transition` in the batch requires `expected_version` (400, not retryable);
+  `mission.create` returns `version` (direct route and batch) for the follow-up transition.
+- A malformed list cursor (timestamp or uuid) is a 400, not a 500.

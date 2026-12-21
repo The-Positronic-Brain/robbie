@@ -111,6 +111,14 @@ function envelope(commandType: string, payload: unknown, overrides: Record<strin
   };
 }
 
+const versionOf = async (missionId: string): Promise<number> => {
+  const { rows } = await db.migratorPool.query<{ version: number }>(
+    `SELECT version FROM aggregate_versions WHERE aggregate_id = $1`,
+    [missionId],
+  );
+  return rows[0]!.version;
+};
+
 const batch = (commands: unknown[], headers = asUser(aliceToken)) =>
   app.inject({
     method: 'POST',
@@ -210,6 +218,7 @@ describe('GET /v1/open-loops', () => {
     }[];
     expect(done.map((i) => i.id)).toEqual([answered]);
     expect(done[0]?.answer).toBe('Yes');
+    expect((done[0] as { unconfirmed_answer?: unknown }).unconfirmed_answer).toBeNull();
 
     const byMission = (await list(`space_ids=${SPACE}&mission_id=${mission}`)).json().items as {
       id: string;
@@ -243,6 +252,118 @@ describe('GET /v1/open-loops', () => {
 
     const bad = await list(`space_ids=${SPACE}&cursor=not-a-cursor`);
     expect(bad.statusCode).toBe(400);
+
+    // Well-shaped cursors with a bad timestamp or uuid are a 400, not a cast error (500).
+    const forge = (ts: string, id: string) =>
+      Buffer.from(`v1:${ts}|${id}`, 'utf8').toString('base64url');
+    const goodId = crypto.randomUUID();
+    for (const cursor of [
+      forge('yesterday', goodId),
+      forge('2026-13-45 99:99:99+00', goodId),
+      forge('2026-12-21 10:00:00+00', 'zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz'),
+      forge('2026-12-21 10:00:00+00', '12345678901234567890123456789012345-'),
+      forge("2026-12-21'; DROP TABLE x;--", goodId),
+    ]) {
+      const res = await list(`space_ids=${SPACE}&cursor=${cursor}`);
+      expect(res.statusCode).toBe(400);
+    }
+    const ok = await list(`space_ids=${SPACE}&cursor=${forge('2999-01-01 00:00:00+00', goodId)}`);
+    expect(ok.statusCode).toBe(200);
+  });
+
+  it('exposes an agent-closed legacy answer only as unconfirmed, never as answer', async () => {
+    const loop = await createLoop('Legacy closed by an agent');
+    await db.migratorPool.query(
+      `UPDATE open_loops SET status = 'answered', answer = 'Agent said so', answered_at = now(),
+              answered_by = NULL WHERE id = $1`,
+      [loop],
+    );
+    const item = (
+      (await list(`space_ids=${SPACE}&status=answered&limit=200`)).json().items as {
+        id: string;
+        answer: string | null;
+        unconfirmed_answer: { is_confirmed: boolean; answer: string } | null;
+      }[]
+    ).find((i) => i.id === loop)!;
+    expect(item.answer).toBeNull();
+    expect(item.unconfirmed_answer).toMatchObject({ is_confirmed: false, answer: 'Agent said so' });
+  });
+
+  it('shows a caller who can read two spaces only the one they name', async () => {
+    await db.migratorPool.query(
+      `INSERT INTO grants (organization_id, space_id, subject_type, subject_id, permission,
+                           granted_by, reason)
+       VALUES ($1,$2,'user',$3,'write',$3,'second space for the test')
+       ON CONFLICT DO NOTHING`,
+      [ORG, otherSpace, SEED.alice.userId],
+    );
+    const inPorto = await db.migratorPool.query<{ id: string }>(
+      `INSERT INTO open_loops (organization_id, space_id, question)
+       VALUES ($1,$2,'Porto budget question') RETURNING id`,
+      [ORG, otherSpace],
+    );
+    const both = (await list(`space_ids=${SPACE},${otherSpace}&limit=200`)).json().items as {
+      id: string;
+    }[];
+    expect(both.map((i) => i.id)).toContain(inPorto.rows[0]!.id);
+    const named = (await list(`space_ids=${SPACE}&limit=200`)).json().items as { id: string }[];
+    expect(named.map((i) => i.id)).not.toContain(inPorto.rows[0]!.id);
+  });
+
+  it('does not reveal a mission in a space the caller did not name', async () => {
+    // A loop in the caller's space linked (as legacy or hand-made data could be) to a mission
+    // in a space the caller does not read.
+    await db.migratorPool.query(
+      `INSERT INTO grants (organization_id, space_id, subject_type, subject_id, permission,
+                           granted_by, reason)
+       VALUES ($1,$2,'user',$3,'write',$3,'second space for the test')
+       ON CONFLICT DO NOTHING`,
+      [ORG, otherSpace, SEED.alice.userId],
+    );
+    const hiddenMission = await db.migratorPool.query<{ id: string }>(
+      `INSERT INTO missions (organization_id, space_id, title, objective, created_by, source_type,
+                             source_id, state)
+       VALUES ($1,$2,'Porto hidden mission','o',$3,'user',$3,'draft') RETURNING id`,
+      [ORG, otherSpace, SEED.alice.userId],
+    );
+    const hiddenId = hiddenMission.rows[0]!.id;
+    const loop = await createLoop('Linked across spaces');
+    await db.migratorPool.query(`UPDATE open_loops SET mission_id = $2 WHERE id = $1`, [
+      loop,
+      hiddenId,
+    ]);
+
+    const named = (await list(`space_ids=${SPACE}&limit=200`)).json().items as {
+      id: string;
+      mission_id: string | null;
+      mission_title: string | null;
+    }[];
+    const item = named.find((i) => i.id === loop)!;
+    expect(item.mission_id).toBeNull();
+    expect(item.mission_title).toBeNull();
+    expect(JSON.stringify(named)).not.toContain(hiddenId);
+
+    // Filtering by the hidden mission's id must not confirm the link either.
+    const probe = await list(`space_ids=${SPACE}&mission_id=${hiddenId}`);
+    expect(probe.json().items).toEqual([]);
+  });
+
+  it('refuses to create a loop linked to a mission in another space or one that does not exist', async () => {
+    const elsewhere = await db.migratorPool.query<{ id: string }>(
+      `INSERT INTO missions (organization_id, space_id, title, objective, created_by, source_type,
+                             source_id, state)
+       VALUES ($1,$2,'Porto other mission','o',$3,'user',$3,'draft') RETURNING id`,
+      [ORG, otherSpace, SEED.alice.userId],
+    );
+    for (const missionId of [elsewhere.rows[0]!.id, crypto.randomUUID()]) {
+      const res = await post('/v1/open-loops', {
+        client_command_id: crypto.randomUUID(),
+        space_id: SPACE,
+        question: 'Cross-space link',
+        mission_id: missionId,
+      });
+      expect(res.statusCode).toBe(404);
+    }
   });
 
   it('requires named spaces, like the mission list', async () => {
@@ -350,14 +471,21 @@ describe('mission commands in the client-commands batch', () => {
     expect(first.statusCode).toBe(200);
     expect(first.json().accepted).toBe(1);
     const missionId = first.json().results[0].result.missionId as string;
+    // The create result carries the version a queued transition must name.
+    const version = first.json().results[0].result.version as number;
+    expect(version).toBe(1);
 
     const moved = await batch([
-      envelope('mission.transition', { mission_id: missionId, to_state: 'active' }),
-      envelope('mission.transition', {
-        mission_id: missionId,
-        to_state: 'done',
-        reason: 'Shipped',
-      }),
+      envelope(
+        'mission.transition',
+        { mission_id: missionId, to_state: 'active' },
+        { expected_version: version },
+      ),
+      envelope(
+        'mission.transition',
+        { mission_id: missionId, to_state: 'done', reason: 'Shipped' },
+        { expected_version: version + 1 },
+      ),
     ]);
     expect(moved.json().accepted).toBe(2);
     const { rows } = await db.migratorPool.query(
@@ -379,9 +507,21 @@ describe('mission commands in the client-commands batch', () => {
   it('keeps the handler’s rules: reason required, state machine, unknown mission', async () => {
     const missionId = await createMission('Rules');
     const res = await batch([
-      envelope('mission.transition', { mission_id: missionId, to_state: 'abandoned' }),
-      envelope('mission.transition', { mission_id: missionId, to_state: 'review' }),
-      envelope('mission.transition', { mission_id: crypto.randomUUID(), to_state: 'active' }),
+      envelope(
+        'mission.transition',
+        { mission_id: missionId, to_state: 'abandoned' },
+        { expected_version: 1 },
+      ),
+      envelope(
+        'mission.transition',
+        { mission_id: missionId, to_state: 'review' },
+        { expected_version: 1 },
+      ),
+      envelope(
+        'mission.transition',
+        { mission_id: crypto.randomUUID(), to_state: 'active' },
+        { expected_version: 1 },
+      ),
     ]);
     const body = res.json();
     expect(body.results[0].status).toBe('rejected');
@@ -421,9 +561,54 @@ describe('mission commands in the client-commands batch', () => {
     expect(rows[0].state).toBe('review');
 
     const closed = await batch([
-      envelope('mission.transition', { mission_id: missionId, to_state: 'done', reason: 'Ok' }),
+      envelope(
+        'mission.transition',
+        { mission_id: missionId, to_state: 'done', reason: 'Ok' },
+        { expected_version: await versionOf(missionId) },
+      ),
     ]);
     expect(closed.json().accepted).toBe(1);
+  });
+
+  it('requires expected_version for a queued transition, so a stale done cannot close a changed mission', async () => {
+    const missionId = await createMission('Stale close');
+    const res = await batch([
+      envelope('mission.transition', { mission_id: missionId, to_state: 'active' }),
+    ]);
+    const body = res.json();
+    expect(body.accepted).toBe(0);
+    expect(body.results[0].status).toBe('rejected');
+    expect(body.results[0].problem.status).toBe(400);
+    expect(body.results[0].problem.detail).toMatch(/expected_version/);
+    expect(body.results[0].retryable).toBe(false);
+    const { rows } = await db.migratorPool.query('SELECT state FROM missions WHERE id = $1', [
+      missionId,
+    ]);
+    expect(rows[0].state).toBe('draft');
+
+    // Someone else moves it; the queued close, which names the version it saw, is refused.
+    await post(`/v1/missions/${missionId}/transitions`, {
+      client_command_id: crypto.randomUUID(),
+      to_state: 'active',
+    });
+    const stale = await batch([
+      envelope(
+        'mission.transition',
+        { mission_id: missionId, to_state: 'done', reason: 'Seen long ago' },
+        { expected_version: 1 },
+      ),
+    ]);
+    expect(stale.json().results[0].problem.status).toBe(409);
+  });
+
+  it('returns the version of a mission created directly, too', async () => {
+    const res = await post('/v1/missions', {
+      client_command_id: crypto.randomUUID(),
+      space_id: SPACE,
+      title: 'Versioned',
+      objective: 'o',
+    });
+    expect(res.json().version).toBe(1);
   });
 
   it('reports a version conflict per item and applies nothing for it', async () => {
@@ -495,7 +680,7 @@ describe('mission commands in the client-commands batch', () => {
       envelope(
         'mission.transition',
         { mission_id: missionId, to_state: 'active' },
-        { space_id: otherSpace },
+        { space_id: otherSpace, expected_version: 1 },
       ),
     ]);
     expect(wrongSpace.json().results[0].problem.status).toBe(404);

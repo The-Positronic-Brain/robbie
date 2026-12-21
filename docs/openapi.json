@@ -9430,6 +9430,7 @@
                           "blocked_on",
                           "due_at",
                           "answer",
+                          "unconfirmed_answer",
                           "answered_at",
                           "proposal",
                           "created_at",
@@ -9503,6 +9504,42 @@
                             "anyOf": [
                               {
                                 "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "unconfirmed_answer": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "required": [
+                                  "is_confirmed",
+                                  "answer",
+                                  "answered_at"
+                                ],
+                                "properties": {
+                                  "is_confirmed": {
+                                    "const": false,
+                                    "type": "boolean"
+                                  },
+                                  "answer": {
+                                    "type": "string"
+                                  },
+                                  "answered_at": {
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "description": "ISO-8601 instant in UTC.",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                }
                               },
                               {
                                 "type": "null"

@@ -205,6 +205,8 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         status: output.status,
         state: output.result.state,
         revision: output.aggregateVersion,
+        // The version to send as `expected_version` in the next command on this mission.
+        version: output.aggregateVersion,
         created_at: output.result.createdAt,
       };
     },

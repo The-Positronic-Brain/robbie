@@ -186,10 +186,9 @@ describe('the belief graph', () => {
     expect(graph.nodes.map((n) => n.id)).not.toEqual(
       expect.arrayContaining([premise, derived, evidence]),
     );
-    const asAliceSpace = await getBeliefGraph(db.appPool, { ...bob, spaceIds: [SPACE] }).catch(
-      () => null,
-    );
-    expect(asAliceSpace?.nodes ?? []).toEqual([]);
+    // A query error must fail the test, not read as an empty graph.
+    const asAliceSpace = await getBeliefGraph(db.appPool, { ...bob, spaceIds: [SPACE] });
+    expect(asAliceSpace.nodes).toEqual([]);
   });
 });
 
@@ -260,10 +259,53 @@ describe('the belief graph, claim standing', () => {
     const crossing = await getBeliefGraph(
       db.appPool,
       { ...bob, spaceIds: [SPACE] },
+      { includeProposed: true },
+    );
+    expect(crossing.nodes).toEqual([]);
+  });
+
+  it('shows a same-organization caller proposed claims only of the spaces they name', async () => {
+    const second = await db.migratorPool.query<{ id: string }>(
+      `INSERT INTO spaces (organization_id, slug, name, kind)
+       VALUES ($1,'porto','Porto','project') RETURNING id`,
+      [ORG],
+    );
+    const porto = second.rows[0]!.id;
+    await db.migratorPool.query(
+      `INSERT INTO grants (organization_id, space_id, subject_type, subject_id, permission,
+                           granted_by, reason)
+       VALUES ($1,$2,'user',$3,'write',$3,'second space for the test')`,
+      [ORG, porto, SEED.alice.userId],
+    );
+    const proposed = await executeCommand(
+      db.appPool,
       {
-        includeProposed: true,
+        clientCommandId: crypto.randomUUID(),
+        commandType: 'claim.propose',
+        organizationId: ORG,
+        spaceId: porto,
+        actor: human,
+        payload: {
+          statement: 'Mariana owns the Porto budget.',
+          modelId: 'test-model',
+          support: [],
+        },
       },
-    ).catch(() => null);
-    expect(crossing?.nodes ?? []).toEqual([]);
+      proposeClaimHandler,
+    );
+    const hidden = (proposed.result as { claimId: string }).claimId;
+
+    // The fixture is sound: naming both spaces does show it.
+    const both = await getBeliefGraph(
+      db.appPool,
+      { ...ctx, spaceIds: [SPACE, porto] },
+      { includeProposed: true },
+    );
+    expect(both.nodes.map((n) => n.id)).toContain(hidden);
+
+    // Naming only the first space: the second space's proposal must not appear.
+    const named = await getBeliefGraph(db.appPool, ctx, { includeProposed: true });
+    expect(named.nodes.map((n) => n.id)).not.toContain(hidden);
+    expect(named.nodes.map((n) => n.id)).toContain(waiting);
   });
 });

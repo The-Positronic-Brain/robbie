@@ -243,6 +243,8 @@ const REGISTRY: Record<string, Registered> = {
    * mission; the batch only ever acts as a user session, so the actor is that person and an agent
    * cannot reach this path at all), the state machine, the reason requirement, and
    * `expected_version`, which `executeCommand` checks and which surfaces per item as a 409.
+   * `mission.transition` must carry it (checked before dispatch); `mission.create` reports the
+   * new mission's `version` in its result.
    */
   'mission.create': command(
     Type.Object({
@@ -449,6 +451,28 @@ export async function registerClientCommandRoutes(app: FastifyInstance, deps: De
         }
 
         /**
+         * A queued mission move must say which version of the mission it was decided against.
+         *
+         * Without it a `done` that sat in an outbox for a week would close a mission that other
+         * people have changed since, and closing is a person's decision about what they saw.
+         * The create result carries `version` so an offline client can chain a transition.
+         */
+        if (
+          envelope.command_type === 'mission.transition' &&
+          envelope.expected_version === undefined
+        ) {
+          reject(envelope.client_command_id, {
+            type: ProblemType.VALIDATION,
+            title: 'Bad Request',
+            status: 400,
+            detail:
+              'mission.transition in the batch requires expected_version: the mission version ' +
+              'the client last saw (the `version` of mission.create, or `revision` of the snapshot).',
+          });
+          continue;
+        }
+
+        /**
          * The digest the envelope has always carried and nothing has ever checked (§10.4).
          *
          * This is the one place it is worth something: a payload that sat in a client database
@@ -516,7 +540,13 @@ export async function registerClientCommandRoutes(app: FastifyInstance, deps: De
             client_command_id: envelope.client_command_id,
             status: output.status,
             command_id: output.commandId,
-            result: output.result,
+            // The mission's version after creation, so a queued transition can name it.
+            result:
+              envelope.command_type === 'mission.create' &&
+              output.result !== null &&
+              typeof output.result === 'object'
+                ? { ...output.result, version: output.aggregateVersion }
+                : output.result,
             problem: null,
             retryable: false,
           });

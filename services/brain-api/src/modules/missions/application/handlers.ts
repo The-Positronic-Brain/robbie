@@ -303,6 +303,19 @@ export async function createOpenLoopHandler(
 ): Promise<HandlerOutcome<{ openLoopId: string }>> {
   const { payload } = input;
 
+  // A loop may only point at a mission that lives in the same space and that this caller can
+  // read (RLS applies to this query). Otherwise the loop would carry a link into a space its
+  // readers may not see. 404 rather than 400, so an unreadable mission and a nonexistent one are
+  // indistinguishable (§8.4).
+  if (payload.missionId !== undefined) {
+    const { rows: linked } = await client.query(
+      `SELECT 1 FROM missions
+        WHERE id = $1 AND space_id = $2 AND organization_id = $3 AND deleted_at IS NULL`,
+      [payload.missionId, input.spaceId, input.organizationId],
+    );
+    if (!linked[0]) throw notFound();
+  }
+
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO open_loops (organization_id, space_id, mission_id, question, loop_type,
                              blocked_on, due_at, created_by)

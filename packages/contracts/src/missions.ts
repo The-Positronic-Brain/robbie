@@ -130,6 +130,7 @@ export type AnswerOpenLoopResult = Static<typeof AnswerOpenLoopResult>;
 export const OpenLoopListItem = Type.Object({
   id: Uuid,
   space_id: Uuid,
+  /** The linked mission's id, or null when there is none or the caller cannot read it. */
   mission_id: Type.Union([Uuid, Type.Null()]),
   mission_title: Type.Union([Type.String(), Type.Null()]),
   question: Type.String(),
@@ -137,7 +138,20 @@ export const OpenLoopListItem = Type.Object({
   status: Type.String(),
   blocked_on: Type.Union([Type.String(), Type.Null()]),
   due_at: Type.Union([Timestamp, Type.Null()]),
+  /** Only a person's confirmed answer (`answered_by` set); otherwise null. */
   answer: Type.Union([Type.String(), Type.Null()]),
+  /**
+   * Text of a loop an agent closed before person-only answers (migration 0030): answered, but
+   * never confirmed by a person. Never render it as settled. Null for every other loop.
+   */
+  unconfirmed_answer: Type.Union([
+    Type.Object({
+      is_confirmed: Type.Literal(false),
+      answer: Type.String(),
+      answered_at: Type.Union([Timestamp, Type.Null()]),
+    }),
+    Type.Null(),
+  ]),
   answered_at: Type.Union([Timestamp, Type.Null()]),
   proposal: Type.Union([
     Type.Object({

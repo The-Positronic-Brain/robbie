@@ -20,7 +20,8 @@ export const CommandEnvelope = Type.Object({
   payload: Type.Unknown(),
   /**
    * Spec §10.3 — required for interactive updates to versioned aggregates, omitted for
-   * append-only capture, which cannot conflict.
+   * append-only capture, which cannot conflict. `mission.transition` in the batch refuses to run
+   * without it (400, not retryable): `mission.create` returns the `version` to use.
    */
   expected_version: Type.Optional(Type.Integer({ minimum: 0 })),
 });
