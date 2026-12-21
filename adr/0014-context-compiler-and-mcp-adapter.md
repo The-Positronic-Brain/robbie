@@ -92,3 +92,23 @@ protocol settles.
 
 **Let an agent accept its own proposals when confidence is high.** Rejected — §3.4 admits no
 confidence threshold, and a threshold is exactly how a prompt injection becomes a fact.
+
+## Addendum 2026-12-21 — flagged constraints and procedures
+
+**Gap.** ADR 0012 flags dependents of a retracted or corrected claim (`needs_review_reason`) and
+leaves them `accepted`. The compiler honoured the flag for verified claims, which the Markdown
+renderer files under a "Contested" heading, but it selected accepted constraints and procedures
+without reading it. A flagged constraint or procedure therefore reached an agent as an ordinary
+instruction. Separately, when a budget cut dropped a section, the omission note named the section
+but not whether any of what it held was contested, so "nothing in doubt" and "the doubtful items
+were cut" looked alike.
+
+**Fix.** Flagged constraints and procedures are moved out of `constraints` and
+`relevant_procedures` into optional `constraints_in_doubt` / `procedures_in_doubt` (id, statement,
+reason). They are separate fields rather than flags in place because constraints are bare strings
+and a consumer unaware of the new field would otherwise still read a doubtful item as settled.
+Markdown renders them under "Constraints in doubt" / "Procedures in doubt — recheck before
+following", after the settled claims, with the reason. They travel with their section: dropping
+`constraints` or `relevant_procedures` for budget drops the matching in-doubt list. The pack gains
+an optional `omitted_contested` map (section to count of review-flagged items it held), and the
+Markdown omission footer states those counts, or that none were omitted. No migration.

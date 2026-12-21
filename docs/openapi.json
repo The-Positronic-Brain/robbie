@@ -2774,6 +2774,30 @@
                             "type": "string"
                           }
                         },
+                        "constraints_in_doubt": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "statement",
+                              "needs_review_reason"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "statement": {
+                                "type": "string"
+                              },
+                              "needs_review_reason": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
                         "current_state": {
                           "type": "object",
                           "required": [
@@ -3222,6 +3246,30 @@
                             }
                           }
                         },
+                        "procedures_in_doubt": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "statement",
+                              "needs_review_reason"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "statement": {
+                                "type": "string"
+                              },
+                              "needs_review_reason": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
                         "artifacts": {
                           "type": "array",
                           "items": {
@@ -3331,6 +3379,14 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "omitted_contested": {
+                      "type": "object",
+                      "patternProperties": {
+                        "^(.*)$": {
+                          "type": "integer"
+                        }
                       }
                     },
                     "over_budget": {

@@ -50,6 +50,27 @@ const SECTION_PRIORITY: Record<string, number> = Object.fromEntries(
 );
 
 /** Losing these makes a pack useless rather than merely thinner. */
+/** Fields that live and die with a section: dropping the section drops them too. */
+const COMPANIONS: Record<string, string> = {
+  constraints: 'constraints_in_doubt',
+  relevant_procedures: 'procedures_in_doubt',
+};
+
+/** Counts review-flagged items a section holds, so truncating it can say what was lost. */
+function contestedCount(ir: ContextIR, section: string): number {
+  switch (section) {
+    case 'verified_claims':
+    case 'uncertain_claims':
+      return ir[section].filter((c) => c.needs_review_reason).length;
+    case 'constraints':
+      return ir.constraints_in_doubt?.length ?? 0;
+    case 'relevant_procedures':
+      return ir.procedures_in_doubt?.length ?? 0;
+    default:
+      return 0;
+  }
+}
+
 const REQUIRED_SECTIONS = new Set(['objective', 'definition_of_done', 'current_state']);
 
 /**
@@ -308,8 +329,12 @@ async function loadMissionContext(
 
   // Constraints are claims of type `constraint` — they are beliefs like any other, and
   // modelling them separately would mean a constraint could not be corrected or retracted.
-  const constraints = await client.query<{ statement: string }>(
-    `SELECT statement FROM claims
+  const constraints = await client.query<{
+    id: string;
+    statement: string;
+    needs_review_reason: string | null;
+  }>(
+    `SELECT id, statement, needs_review_reason FROM claims
      WHERE mission_id = $1 AND claim_type = 'constraint' AND review_state = 'accepted'
        AND retracted_at IS NULL AND superseded_by IS NULL AND deleted_at IS NULL
        AND sensitivity = ANY($2::text[])
@@ -318,8 +343,12 @@ async function loadMissionContext(
     [missionId, allowedSensitivity],
   );
 
-  const procedures = await client.query<{ id: string; statement: string }>(
-    `SELECT id, statement FROM claims
+  const procedures = await client.query<{
+    id: string;
+    statement: string;
+    needs_review_reason: string | null;
+  }>(
+    `SELECT id, statement, needs_review_reason FROM claims
      WHERE mission_id = $1 AND claim_type = 'procedure' AND review_state = 'accepted'
        AND retracted_at IS NULL AND superseded_by IS NULL AND deleted_at IS NULL
        AND sensitivity = ANY($2::text[])
@@ -327,6 +356,22 @@ async function loadMissionContext(
      ORDER BY created_at LIMIT 20`,
     [missionId, allowedSensitivity],
   );
+
+  // A flagged constraint or procedure is still accepted (ADR 0012) but not settled. Unlike a
+  // verified claim it cannot carry its flag in place — constraints are bare strings and an old
+  // consumer would read a flagged procedure as a normal one — so flagged items are moved out of
+  // the settled lists into `*_in_doubt`, mirroring the separate "Contested" heading verified
+  // claims get in Markdown. Nothing is hidden; it is just not filed as an instruction.
+  const inDoubt = (rows: { id: string; statement: string; needs_review_reason: string | null }[]) =>
+    rows
+      .filter((r) => r.needs_review_reason)
+      .map((r) => ({
+        id: r.id,
+        statement: r.statement,
+        needs_review_reason: r.needs_review_reason!,
+      }));
+  const settledOnly = <T extends { needs_review_reason: string | null }>(rows: T[]) =>
+    rows.filter((r) => !r.needs_review_reason);
 
   for (const d of decisions.rows) {
     manifest.push({ objectType: 'decision', objectId: d.id, contentHash: null });
@@ -360,7 +405,8 @@ async function loadMissionContext(
   const ir: ContextIR = {
     objective: row.objective,
     definition_of_done: row.definition_of_done,
-    constraints: constraints.rows.map((c) => c.statement),
+    constraints: settledOnly(constraints.rows).map((c) => c.statement),
+    constraints_in_doubt: inDoubt(constraints.rows),
     current_state: {
       mission_id: row.id,
       title: row.title,
@@ -384,7 +430,11 @@ async function loadMissionContext(
       rejected_options: optionsByDecision.get(d.id) ?? [],
     })),
     open_loops: openLoops.rows,
-    relevant_procedures: procedures.rows,
+    relevant_procedures: settledOnly(procedures.rows).map((p) => ({
+      id: p.id,
+      statement: p.statement,
+    })),
+    procedures_in_doubt: inDoubt(procedures.rows),
     artifacts: artifacts.rows,
     allowed_actions: actions.allowed,
     forbidden_actions: actions.forbidden,
@@ -491,7 +541,12 @@ export async function compileContext(
       const sections: BudgetSection[] = CONTEXT_SECTIONS.map((name) => ({
         name,
         priority: SECTION_PRIORITY[name] ?? 99,
-        tokens: estimateJsonTokens((loaded.ir as unknown as Record<string, unknown>)[name]),
+        tokens: estimateJsonTokens([
+          (loaded.ir as unknown as Record<string, unknown>)[name],
+          COMPANIONS[name]
+            ? (loaded.ir as unknown as Record<string, unknown>)[COMPANIONS[name]]
+            : null,
+        ]),
         required: REQUIRED_SECTIONS.has(name),
       }));
       /**
@@ -500,9 +555,17 @@ export async function compileContext(
        * overflow once rendered. Plan, render, measure, and tighten the planning budget by the
        * overshoot until it fits or nothing droppable is left (required sections never drop).
        */
+      const omittedFor = (dropped: readonly string[]): Record<string, number> => {
+        const out: Record<string, number> = {};
+        for (const name of dropped) {
+          const n = contestedCount(loaded.ir, name);
+          if (n > 0) out[name] = n;
+        }
+        return out;
+      };
       const render = (candidate: ContextIR, dropped: readonly string[]): string | null =>
         format === 'markdown'
-          ? renderMarkdown(candidate, dropped)
+          ? renderMarkdown(candidate, dropped, omittedFor(dropped))
           : format === 'mobile'
             ? renderMobile(candidate)
             : null;
@@ -513,6 +576,8 @@ export async function compileContext(
           // Emptied rather than deleted: a consumer reading `contradictions: []` alongside
           // `truncated_sections: ["contradictions"]` can tell "none" from "not shown".
           trimmed[dropped] = Array.isArray(trimmed[dropped]) ? [] : null;
+          const companion = COMPANIONS[dropped];
+          if (companion) trimmed[companion] = [];
         }
         const candidate = trimmed as unknown as ContextIR;
         const text = render(candidate, plan.dropped);
@@ -533,6 +598,7 @@ export async function compileContext(
       }
       const { plan, ir, rendered } = built;
       const included = new Set(plan.included);
+      const omitted = omittedFor(plan.dropped);
       const overBudget = built.measured > maxTokens;
 
       /**
@@ -654,6 +720,7 @@ export async function compileContext(
         ...(rendered === null ? { context: ir } : { rendered }),
         token_estimate: tokenEstimate,
         truncated_sections: plan.dropped,
+        ...(Object.keys(omitted).length > 0 ? { omitted_contested: omitted } : {}),
         over_budget: overBudget,
         is_delta: isDelta,
         base_revision: baseRevision,

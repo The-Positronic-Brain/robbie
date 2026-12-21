@@ -107,6 +107,19 @@ export const ContextClaim = Type.Object({
 });
 export type ContextClaim = Static<typeof ContextClaim>;
 
+/**
+ * A constraint or procedure that is still accepted but carries a review flag (ADR 0012): a
+ * premise beneath it was corrected or retracted and nobody has re-examined it. Kept apart from
+ * the settled `constraints` / `relevant_procedures` so that a consumer which ignores this field
+ * does not read a doubtful instruction as a settled one (ADR 0014 addendum, 2026-12-21).
+ */
+export const ContextInDoubtItem = Type.Object({
+  id: Uuid,
+  statement: Type.String(),
+  needs_review_reason: Type.String(),
+});
+export type ContextInDoubtItem = Static<typeof ContextInDoubtItem>;
+
 export const ContextContradiction = Type.Object({
   id: Uuid,
   claim_a: Type.Object({ id: Uuid, statement: Type.String() }),
@@ -126,7 +139,10 @@ export type ContextContradiction = Static<typeof ContextContradiction>;
 export const ContextIR = Type.Object({
   objective: Type.Union([Type.String(), Type.Null()]),
   definition_of_done: Type.Union([Type.String(), Type.Null()]),
+  /** Settled constraints only. Flagged ones are in `constraints_in_doubt`. */
   constraints: Type.Array(Type.String()),
+  /** Accepted constraints with a review flag — recheck before following. Optional: older packs lack it. */
+  constraints_in_doubt: Type.Optional(Type.Array(ContextInDoubtItem)),
   current_state: Type.Object({
     mission_id: Type.Union([Uuid, Type.Null()]),
     title: Type.Union([Type.String(), Type.Null()]),
@@ -160,7 +176,10 @@ export const ContextIR = Type.Object({
       blocked_on: Type.Union([Type.String(), Type.Null()]),
     }),
   ),
+  /** Settled procedures only. Flagged ones are in `procedures_in_doubt`. */
   relevant_procedures: Type.Array(Type.Object({ id: Uuid, statement: Type.String() })),
+  /** Accepted procedures with a review flag — recheck before following. Optional: older packs lack it. */
+  procedures_in_doubt: Type.Optional(Type.Array(ContextInDoubtItem)),
   artifacts: Type.Array(
     Type.Object({
       id: Uuid,
@@ -204,6 +223,12 @@ export const ContextPack = Type.Object({
   token_estimate: Type.Integer(),
   /** Sections dropped to fit the budget. Empty when everything fitted. */
   truncated_sections: Type.Array(Type.String()),
+  /**
+   * How many contested (review-flagged) items each dropped section held, for sections that held
+   * any. Absent or empty means no contested item was omitted; it lets a consumer tell "nothing
+   * is in doubt" from "the doubtful items were cut for budget".
+   */
+  omitted_contested: Type.Optional(Type.Record(Type.String(), Type.Integer())),
   /**
    * True when the pack exceeds `max_tokens` even after every droppable section was dropped,
    * because required sections (objective, definition of done, current state) are never dropped.

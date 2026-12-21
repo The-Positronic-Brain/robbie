@@ -20,7 +20,11 @@ import type { ContextIR } from '@robbie-brain/contracts';
 
 const bullet = (text: string) => `- ${text}`;
 
-export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string[] = []): string {
+export function renderMarkdown(
+  ir: ContextIR,
+  truncatedSections: readonly string[] = [],
+  omittedContested: Readonly<Record<string, number>> = {},
+): string {
   const out: string[] = [];
   const truncated = new Set(truncatedSections);
 
@@ -99,7 +103,13 @@ export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string
     settled.forEach(renderClaim);
     out.push('');
   } else if (truncated.has('verified_claims')) {
-    out.push('## What is believed', '', '_Not included: token budget exceeded._', '');
+    const n = omittedContested.verified_claims ?? 0;
+    out.push(
+      '## What is believed',
+      '',
+      `_Not included: token budget exceeded.${n > 0 ? ` ${n} contested claim(s) are among those omitted.` : ''}_`,
+      '',
+    );
   }
 
   if (contested.length > 0) {
@@ -110,6 +120,26 @@ export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string
       '',
     );
     contested.forEach(renderClaim);
+    out.push('');
+  }
+
+  const doubtNote =
+    '_Accepted, but a premise beneath it was corrected or retracted. Recheck before following; ' +
+    'do not treat it as settled._';
+  const doubtful = (items: ContextIR['constraints_in_doubt']) => {
+    for (const item of items ?? []) {
+      out.push(bullet(item.statement));
+      out.push(`  > ⚠ Needs review — ${item.needs_review_reason}`);
+    }
+  };
+  if ((ir.constraints_in_doubt ?? []).length > 0) {
+    out.push('## Constraints in doubt — recheck before following', '', doubtNote, '');
+    doubtful(ir.constraints_in_doubt);
+    out.push('');
+  }
+  if ((ir.procedures_in_doubt ?? []).length > 0) {
+    out.push('## Procedures in doubt — recheck before following', '', doubtNote, '');
+    doubtful(ir.procedures_in_doubt);
     out.push('');
   }
 
@@ -181,6 +211,13 @@ export function renderMarkdown(ir: ContextIR, truncatedSections: readonly string
     out.push(
       `_Sections omitted to fit the token budget: ${truncatedSections.join(', ')}. ` +
         `Request a larger budget or fewer sections to see them._`,
+    );
+    const lost = Object.entries(omittedContested);
+    out.push(
+      '',
+      lost.length > 0
+        ? `_Contested (review-flagged) items omitted: ${lost.map(([k, n]) => `${k} ${n}`).join(', ')}. Do not assume nothing is in doubt._`
+        : '_No contested (review-flagged) items were among the omitted sections._',
     );
     out.push('');
   }
