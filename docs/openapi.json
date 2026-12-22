@@ -13284,6 +13284,712 @@
         }
       }
     },
+    "/v1/notes": {
+      "get": {
+        "operationId": "listNotes",
+        "summary": "Notes of every kind in the given spaces, newest first by captured_at, then id.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          },
+          {
+            "name": "space_ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "description": "Comma-separated. Spec §3.6 — no implicit scope.",
+              "type": "string"
+            },
+            "description": "Comma-separated. Spec §3.6 — no implicit scope."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "audio",
+                  "type": "string"
+                },
+                {
+                  "const": "text",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          {
+            "name": "mission_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+              "type": "string"
+            },
+            "description": "UUIDv7 — time-ordered, so IDs sort by creation."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "description": "Every word must appear in the title or the text. Case and accents are ignored.",
+              "type": "string"
+            },
+            "description": "Every word must appear in the title or the text. Case and accents are ignored."
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "description": "ISO-8601 instant in UTC.",
+              "type": "string"
+            },
+            "description": "ISO-8601 instant in UTC."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "description": "ISO-8601 instant in UTC.",
+              "type": "string"
+            },
+            "description": "ISO-8601 instant in UTC."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor",
+                    "total"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "space_id",
+                          "kind",
+                          "source_type",
+                          "title",
+                          "title_is_auto",
+                          "preview",
+                          "captured_at",
+                          "created_at",
+                          "ingest_state",
+                          "duration_ms",
+                          "mission_id",
+                          "transcript_edited_at",
+                          "claims"
+                        ],
+                        "properties": {
+                          "id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "space_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "anyOf": [
+                              {
+                                "const": "text",
+                                "type": "string"
+                              },
+                              {
+                                "const": "file",
+                                "type": "string"
+                              },
+                              {
+                                "const": "audio",
+                                "type": "string"
+                              },
+                              {
+                                "const": "image",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "source_type": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "title_is_auto": {
+                            "type": "boolean"
+                          },
+                          "preview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "captured_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "ingest_state": {
+                            "anyOf": [
+                              {
+                                "const": "received",
+                                "type": "string"
+                              },
+                              {
+                                "const": "stored",
+                                "type": "string"
+                              },
+                              {
+                                "const": "parsed",
+                                "type": "string"
+                              },
+                              {
+                                "const": "segmented",
+                                "type": "string"
+                              },
+                              {
+                                "const": "enriched",
+                                "type": "string"
+                              },
+                              {
+                                "const": "proposed",
+                                "type": "string"
+                              },
+                              {
+                                "const": "reviewed",
+                                "type": "string"
+                              },
+                              {
+                                "const": "indexed",
+                                "type": "string"
+                              },
+                              {
+                                "const": "available",
+                                "type": "string"
+                              },
+                              {
+                                "const": "failed",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "duration_ms": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "mission_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "transcript_edited_at": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "claims": {
+                            "type": "object",
+                            "required": [
+                              "proposed",
+                              "accepted",
+                              "in_doubt"
+                            ],
+                            "properties": {
+                              "proposed": {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "accepted": {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "in_doubt": {
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next_cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "total": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notes/{id}": {
+      "get": {
+        "operationId": "getNote",
+        "summary": "One note of any kind with its text segments.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "space_id",
+                    "kind",
+                    "source_type",
+                    "title",
+                    "title_is_auto",
+                    "preview",
+                    "captured_at",
+                    "created_at",
+                    "ingest_state",
+                    "duration_ms",
+                    "mission_id",
+                    "transcript_edited_at",
+                    "claims",
+                    "segments",
+                    "unprocessed_text"
+                  ],
+                  "properties": {
+                    "id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "space_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "anyOf": [
+                        {
+                          "const": "text",
+                          "type": "string"
+                        },
+                        {
+                          "const": "file",
+                          "type": "string"
+                        },
+                        {
+                          "const": "audio",
+                          "type": "string"
+                        },
+                        {
+                          "const": "image",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "source_type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "title_is_auto": {
+                      "type": "boolean"
+                    },
+                    "preview": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "captured_at": {
+                      "format": "date-time",
+                      "description": "ISO-8601 instant in UTC.",
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "format": "date-time",
+                      "description": "ISO-8601 instant in UTC.",
+                      "type": "string"
+                    },
+                    "ingest_state": {
+                      "anyOf": [
+                        {
+                          "const": "received",
+                          "type": "string"
+                        },
+                        {
+                          "const": "stored",
+                          "type": "string"
+                        },
+                        {
+                          "const": "parsed",
+                          "type": "string"
+                        },
+                        {
+                          "const": "segmented",
+                          "type": "string"
+                        },
+                        {
+                          "const": "enriched",
+                          "type": "string"
+                        },
+                        {
+                          "const": "proposed",
+                          "type": "string"
+                        },
+                        {
+                          "const": "reviewed",
+                          "type": "string"
+                        },
+                        {
+                          "const": "indexed",
+                          "type": "string"
+                        },
+                        {
+                          "const": "available",
+                          "type": "string"
+                        },
+                        {
+                          "const": "failed",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "duration_ms": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "mission_id": {
+                      "anyOf": [
+                        {
+                          "format": "uuid",
+                          "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "transcript_edited_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "description": "ISO-8601 instant in UTC.",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "claims": {
+                      "type": "object",
+                      "required": [
+                        "proposed",
+                        "accepted",
+                        "in_doubt"
+                      ],
+                      "properties": {
+                        "proposed": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "accepted": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "in_doubt": {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "segments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "ordinal",
+                          "content",
+                          "heading_path",
+                          "start_ms",
+                          "end_ms",
+                          "speaker"
+                        ],
+                        "properties": {
+                          "id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "ordinal": {
+                            "type": "integer"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "heading_path": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "start_ms": {
+                            "anyOf": [
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "end_ms": {
+                            "anyOf": [
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "speaker": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "unprocessed_text": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/notifications": {
       "get": {
         "operationId": "listNotifications",

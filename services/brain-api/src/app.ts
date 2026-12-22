@@ -23,6 +23,7 @@ import { registerVoiceRoutes } from './routes/voice.js';
 import { registerClientCommandRoutes } from './routes/client-commands.js';
 import { registerDeviceAuthRoutes, registerDeviceRoutes } from './routes/devices.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
+import { registerNoteRoutes } from './routes/notes.js';
 import { registerAccountAuthRoutes, registerAccountRoutes } from './routes/accounts.js';
 import {
   DEVICE_SESSION_ISSUER,
@@ -235,6 +236,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       await registerVoiceRoutes(scoped, { pool, store, broadcaster });
       await registerClientCommandRoutes(scoped, { pool, broadcaster });
       await registerNotificationRoutes(scoped, { pool });
+      await registerNoteRoutes(scoped, { pool });
       await registerDeviceRoutes(scoped, { pool, broadcaster });
       await registerAccountRoutes(scoped, { pool, accounts, broadcaster });
     },

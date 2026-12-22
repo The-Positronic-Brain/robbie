@@ -32,6 +32,8 @@ import type {
   MissionSuggestionList,
   NoteMissions,
   OpenLoopList,
+  NoteDetail,
+  NoteList,
   Notification,
   NotificationList,
   PersonList,
@@ -692,6 +694,37 @@ export class RobbieClient {
    * else. The bearer token stays out of URLs, where it would be replayable against the whole
    * API and copied into every access log and proxy trace on the way.
    */
+  // -- notes of every kind ---------------------------------------------------
+
+  /** Typed and spoken notes, newest first. `total` counts every match, not just the page. */
+  listNotes(
+    spaceIds: readonly string[],
+    options: {
+      kind?: 'audio' | 'text';
+      missionId?: string;
+      /** Every word must appear; case and accents are ignored. */
+      q?: string;
+      before?: string;
+      after?: string;
+      cursor?: string;
+      limit?: number;
+    } = {},
+  ): Promise<NoteList> {
+    const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
+    if (options.kind) query.set('kind', options.kind);
+    if (options.missionId) query.set('mission_id', options.missionId);
+    if (options.q) query.set('q', options.q);
+    if (options.before) query.set('before', options.before);
+    if (options.after) query.set('after', options.after);
+    if (options.cursor) query.set('cursor', options.cursor);
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    return this.#request('GET', `/v1/notes?${query.toString()}`);
+  }
+
+  note(evidenceId: string): Promise<NoteDetail> {
+    return this.#request('GET', `/v1/notes/${evidenceId}`);
+  }
+
   // -- voice notes ----------------------------------------------------------
 
   /** Open a resumable upload session (spec §17.2). */
@@ -927,6 +960,8 @@ export interface RetractionResultView {
 }
 
 export type {
+  NoteDetail,
+  NoteList,
   AddEntityNameResult,
   EntityBackfillResult,
   EntityList,

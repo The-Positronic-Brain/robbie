@@ -44,6 +44,8 @@ interface VoiceDeps {
   broadcaster: Broadcaster;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function requireUser(request: { ctx: { principal: unknown; organizationId: string | null } }) {
   const principal = request.ctx.principal;
   if (!principal || typeof principal !== 'object' || !isUser(principal as never)) {
@@ -232,6 +234,10 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: VoiceDeps)
       const spaceIds = query.space_ids.split(',').filter(Boolean);
       if (spaceIds.length === 0) {
         throw badRequest('space_ids is required. There is no implicit scope (spec §3.6).');
+      }
+      // Anything else would reach the tenant context, which refuses it as a server fault.
+      if (!spaceIds.every((id) => UUID_RE.test(id))) {
+        throw badRequest('`space_ids` must be a comma-separated list of ids.');
       }
 
       return listAudioEvidence(
