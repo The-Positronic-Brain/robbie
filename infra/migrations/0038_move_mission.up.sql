@@ -76,7 +76,8 @@ AS $$
     -- The claims a person is shown as the mission's. The rest are unlinked all the same.
     (SELECT count(*)::integer FROM claims c
       WHERE c.mission_id = p_mission_id AND c.deleted_at IS NULL AND c.retracted_at IS NULL
-        AND c.superseded_by IS NULL AND (c.valid_to IS NULL OR c.valid_to > now())
+        AND c.superseded_by IS NULL AND (c.valid_from IS NULL OR c.valid_from <= now())
+        AND (c.valid_to IS NULL OR c.valid_to > now())
         AND c.review_state IN ('accepted', 'proposed', 'tentative')),
     (SELECT count(*)::integer FROM mission_entities t WHERE t.mission_id = p_mission_id),
     (SELECT count(*)::integer FROM open_loops o

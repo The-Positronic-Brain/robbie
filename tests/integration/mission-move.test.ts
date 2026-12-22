@@ -419,6 +419,8 @@ describe('what goes and what stays', () => {
     const replaced = await claim(lucia, missionId, 'Replaced.', noteId);
     const expired = await claim(lucia, missionId, 'Expired.', noteId);
     const newer = await claim(lucia, missionId, 'Newer.', noteId);
+    const early = await claim(lucia, missionId, 'Not yet.', noteId);
+    await sql(`UPDATE claims SET valid_from = now() + interval '1 day' WHERE id = $1`, [early]);
     await sql('UPDATE claims SET superseded_by = $2 WHERE id = $1', [replaced, newer]);
     await sql(`UPDATE claims SET valid_to = now() - interval '1 day' WHERE id = $1`, [expired]);
     expect(await ok(preview(lucia, missionId, target))).toMatchObject({

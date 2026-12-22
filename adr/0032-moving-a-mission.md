@@ -66,7 +66,7 @@ was, are deleted.
 ## The counts
 
 The preview and the move use one function. Claims are counted as a person is shown them:
-accepted, proposed or tentative, not superseded, retracted or expired; the others are unlinked
+accepted, proposed or tentative, not superseded, retracted or outside their validity; the others are unlinked
 without being counted. Notes and claims can be linked between the preview and the move without
 changing the mission's version, so the move does not refuse: it answers with what it did unlink,
 counted while both spaces are held.
