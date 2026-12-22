@@ -720,6 +720,66 @@ describe('capturing for a mission', () => {
   });
 });
 
+describe('a note with a secret in it', () => {
+  const KEY = `sk-${'Vuelalto7'.repeat(4)}`;
+  const PASSWORD = 'larguero-carbono-7';
+
+  it('is never shown it, nor suggested because of it, in any list', async () => {
+    // Everything a mission could match on is inside the secret.
+    const id = await mission({ title: `Clave ${KEY}`, objective: `Usar ${PASSWORD}` });
+    const other = await note(`Guardar password=${PASSWORD} del taller`);
+    const secret = await note(`Halcyon abre con password=${PASSWORD} y ${KEY} desde hoy`);
+    const pending = async () => {
+      const response = await send(lucia, 'GET', `/v1/mission-suggestions?space_ids=${shared}`);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json() as { items: { evidence_id: string; excerpt: string }[] };
+    };
+    expect((await pending()).items).toEqual([]);
+    expect(suggestedIds(await snapshot(id))).toEqual([]);
+
+    // Two notes with a password have no subject in common, so linking one suggests no other.
+    await link(id, other);
+    expect((await pending()).items).toEqual([]);
+
+    // Suggested for another reason, it is shown with the secret replaced.
+    const glider = await mission();
+    const listed = await pending();
+    expect(listed.items.map((item) => item.evidence_id)).toEqual([secret]);
+    expect(listed.items[0]!.excerpt).toContain('[REDACTED:password]');
+    const claimed = await claim('Halcyon abre hoy', [secret]);
+
+    const before = await snapshot(glider);
+    expect(suggestedIds(before)).toEqual([secret]);
+    const reasons = await missionsOf(secret);
+    await link(glider, secret);
+    const get = async (url: string) => {
+      const response = await send(lucia, 'GET', url);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json() as unknown;
+    };
+    const outputs = {
+      pending: listed,
+      suggested: before,
+      reasons,
+      linked: await snapshot(glider),
+      missionsOf: await missionsOf(secret),
+      pack: await compile(glider),
+      markdown: await compile(glider, { format: 'markdown' }),
+      notes: await get(`/v1/notes?space_ids=${shared}`),
+      review: await get(`/v1/claims/review-queue?space_ids=${shared}`),
+      provenance: await get(`/v1/claims/${claimed}/provenance?space_ids=${shared}`),
+      graph: await get(`/v1/graph?space_ids=${shared}&entities=true&include=proposed`),
+      notifications: await get('/v1/notifications'),
+    };
+    for (const [name, output] of Object.entries(outputs)) {
+      // The other mission's own title is what a person typed there; it is in none of these.
+      const text = JSON.stringify(output).replaceAll(`Clave ${KEY}`, '');
+      expect(text, name).not.toContain(KEY);
+      expect(text, name).not.toContain(PASSWORD);
+    }
+  });
+});
+
 describe('suggestions', () => {
   /** Real use with the names changed; see mission-suggestions.test.ts in packages/domain. */
   async function realUse() {

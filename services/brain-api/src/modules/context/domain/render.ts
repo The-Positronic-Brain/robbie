@@ -157,6 +157,7 @@ export function renderMarkdown(
     out.push('_Proposals awaiting review. Do not treat these as settled._', '');
     for (const claim of ir.uncertain_claims) {
       out.push(bullet(claim.statement));
+      if (claim.needs_review_reason) out.push(`  - _${claim.needs_review_reason}_`);
       // A proposal's evidence is what a reviewer weighs first, and text an agent captured is
       // the shape a poisoning chain leaves.
       evidence(claim);

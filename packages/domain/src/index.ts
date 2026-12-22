@@ -20,6 +20,29 @@ export {
 } from './rerank.js';
 export { buildLexicalQuery, STOPWORDS, type LexicalQuery } from './lexical-query.js';
 export { MIN_QUOTE_LENGTH, normaliseStatement, quoteIsGrounded } from './claim-grounding.js';
+export {
+  lineWords,
+  passageIsIn,
+  passageWasLost,
+  sourceWords,
+  wordSimilarity,
+} from './source-words.js';
+export {
+  decisiveDifference,
+  isDecisiveWord,
+  lineDiff,
+  mayChangeMeaning,
+  namesIn,
+  noteMayChangeMeaning,
+  type NoteLineChange,
+  type SpokenLine,
+} from './source-meaning.js';
+export {
+  planRereading,
+  type NewReading,
+  type PriorClaim,
+  type RereadingPlan,
+} from './rereading.js';
 export { backoffDelayMs, isDeadLettered, type BackoffOptions } from './backoff.js';
 export { segmentText, type Segment, type SegmentOptions } from './segmentation.js';
 export {

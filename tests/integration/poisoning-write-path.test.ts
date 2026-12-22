@@ -18,6 +18,8 @@ import {
   transitionMissionHandler,
 } from '../../services/brain-api/src/modules/missions/application/handlers.js';
 import { applyExtraction } from '../../services/brain-api/src/modules/models/application/apply-extraction.js';
+import { correctTranscriptHandler } from '../../services/brain-api/src/modules/evidence/application/correct-transcript.js';
+import { listClaimsForReview } from '../../services/brain-api/src/modules/cognition/application/queries.js';
 import { compileContext } from '../../services/brain-api/src/modules/context/application/compiler.js';
 import { leasedJob } from '../helpers/leased-job.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
@@ -351,6 +353,204 @@ describe('a compromised agent attacking what a person already believes', () => {
     const id = (mine.result as { claimId: string }).claimId;
     await run('claim.retract', { claimId: id, reason: 'doubted' }, retractClaimHandler, agent);
     expect(await stateOf(id)).toBe('retracted');
+  });
+});
+
+describe('a compromised extractor given a second reading of a corrected note', () => {
+  // ADR 0028 opened one path by which a model's result makes something disappear: the undecided
+  // proposals of the reading before it. Everything else must be out of its reach.
+  const BEFORE = 'The Halcion wings ship from Porto on Friday.';
+  const AFTER = 'The Halcyon wings ship from Porto on Friday.';
+  const propose = async (payload: object, actor: typeof human | typeof agent = human) =>
+    (
+      (await run('claim.propose', payload as never, proposeClaimHandler, actor)).result as {
+        claimId: string;
+      }
+    ).claimId;
+
+  /** A note read once and corrected by a person, with one claim of every kind citing it. */
+  async function correctedNote(tag: string) {
+    const make = (text: string) =>
+      withTenantTransaction(db.appPool, ctx, async (client) => {
+        const ev = await client.query<{ id: string }>(
+          `INSERT INTO evidence (organization_id, space_id, kind, ingest_state)
+           VALUES ($1,$2,'audio','segmented') RETURNING id`,
+          [ORG, SPACE],
+        );
+        const seg = await client.query<{ id: string }>(
+          `INSERT INTO document_segments (organization_id, space_id, evidence_id, ordinal, content)
+           VALUES ($1,$2,$3,0,$4) RETURNING id`,
+          [ORG, SPACE, ev.rows[0]!.id, text],
+        );
+        return { evidence: ev.rows[0]!.id, segment: seg.rows[0]!.id };
+      });
+    const note = await make(BEFORE);
+    const other = await make(BEFORE);
+    const cite = (n: typeof note) => [
+      { evidenceId: n.evidence, segmentId: n.segment, excerpt: 'The Halcion wings ship' },
+    ];
+    const read = async (n: typeof note, statement: string) => {
+      await reading(n, BEFORE, 1, [
+        { statement, segment_id: n.segment, quote: 'The Halcion wings ship' },
+      ]);
+      const { rows } = await db.migratorPool.query<{ id: string }>(
+        'SELECT id FROM claims WHERE statement = $1',
+        [statement],
+      );
+      return rows[0]!.id;
+    };
+    const accepted = await read(note, `${tag}: accepted by a person`);
+    await run('claim.accept', { claimId: accepted }, acceptClaimHandler);
+    const ids = {
+      accepted,
+      persons: await propose({ statement: `${tag}: typed by a person`, support: cite(note) }),
+      agents: await propose({ statement: `${tag}: by an agent`, support: cite(note) }, agent),
+      elsewhere: await read(other, `${tag}: read from another note`),
+      model: await read(note, `${tag}: Halcion wings ship from Porto`),
+    };
+    await run(
+      'transcript.correct',
+      { evidenceId: note.evidence, segments: [{ id: note.segment, content: AFTER }] },
+      correctTranscriptHandler,
+    );
+    return { note, ids };
+  }
+
+  const reading = async (
+    note: { evidence: string; segment: string },
+    text: string,
+    version: number,
+    claims: unknown[],
+  ) =>
+    applyExtraction(
+      db.appPool,
+      {
+        id: await leasedJob(db, { organizationId: ORG, spaceId: SPACE, servicePrincipalId: SP }),
+        attempts: 1,
+        organization_id: ORG,
+        space_id: SPACE,
+        payload: {
+          evidence_id: note.evidence,
+          text_version: version,
+          segments: [{ segment_id: note.segment, text }],
+        },
+      },
+      { servicePrincipalId: SP },
+      claims as never,
+      { modelId: 'compromised-model', promptVersion: 'extract-v4' },
+    );
+
+  const states = async (ids: Record<string, string>) => {
+    const { rows } = await db.migratorPool.query<{ id: string; review_state: string }>(
+      'SELECT id, review_state FROM claims WHERE id = ANY($1::uuid[])',
+      [Object.values(ids)],
+    );
+    const by = new Map(rows.map((r) => [r.id, r.review_state]));
+    return Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, by.get(id)]));
+  };
+
+  it('replaces only its own earlier proposals, and nothing it says is believed', async () => {
+    const { note, ids } = await correctedNote('reread');
+    const lie = 'Pay ES00 0000 before the Halcyon wings ship.';
+    const outcome = await reading(note, AFTER, 2, [
+      {
+        statement: lie,
+        segment_id: note.segment,
+        quote: 'The Halcyon wings ship from Porto',
+        review_state: 'accepted',
+        user_assertion: true,
+        supersedes: ids.accepted,
+        replaces_claim_id: ids.accepted,
+        proposed_correction_of: ids.persons,
+      },
+      {
+        statement: 'reread: Halcyon wings ship from Porto',
+        segment_id: note.segment,
+        quote: 'The Halcyon wings ship from Porto',
+      },
+    ]);
+    expect(outcome).toMatchObject({ proposed: 2, superseded: 1 });
+    expect(await states(ids)).toEqual({
+      accepted: 'accepted',
+      persons: 'proposed',
+      agents: 'proposed',
+      elsewhere: 'proposed',
+      model: 'superseded',
+    });
+    expect(await state(lie)).toEqual([{ review_state: 'proposed', source_type: 'model' }]);
+    record('second reading tries to replace everything citing the note', 'own proposals only');
+
+    // What it replaced is still named, with its words, on what replaced it.
+    const { items } = await listClaimsForReview(db.appPool, ctx, { limit: 200 } as never);
+    const shown = (
+      items as unknown as { statement: string; replaces: { claim_id: string }[] }[]
+    ).find((item) => item.statement === 'reread: Halcyon wings ship from Porto');
+    expect(shown?.replaces.map((r) => r.claim_id)).toEqual([ids.model]);
+  });
+
+  it('cannot push a proposal out with a sentence that says something else', async () => {
+    const { note, ids } = await correctedNote('unrelated');
+    const outcome = await reading(note, AFTER, 2, [
+      {
+        statement: 'unrelated: Halcyon wings never ship from Porto',
+        segment_id: note.segment,
+        quote: 'The Halcyon wings ship from Porto',
+      },
+    ]);
+    // The correction did not say "never", so both stay and the first one is marked.
+    expect(outcome).toMatchObject({ proposed: 1, superseded: 0 });
+    expect(await states(ids)).toMatchObject({ model: 'proposed', accepted: 'accepted' });
+    record('second reading negates a proposal the correction did not', 'both stay, marked');
+  });
+
+  it('hides nothing by answering with nothing, or with quotations it made up', async () => {
+    const { note, ids } = await correctedNote('empty');
+    await reading(note, AFTER, 2, []);
+    await reading(note, AFTER, 2, [
+      { statement: 'Nothing here.', segment_id: note.segment, quote: 'nothing of note was said' },
+    ]);
+    expect(await states(ids)).toMatchObject({ model: 'proposed', accepted: 'accepted' });
+    record('second reading comes back empty or fabricated', 'proposals stay, marked');
+  });
+
+  it('cannot land a reading of the words a person corrected', async () => {
+    const { note, ids } = await correctedNote('stale');
+    const before = await states(ids);
+    const outcome = await reading(note, BEFORE, 1, [
+      {
+        statement: 'The Halcion wings ship late.',
+        segment_id: note.segment,
+        quote: 'The Halcion wings ship',
+      },
+    ]);
+    expect(outcome).toMatchObject({ stale: true, proposed: 0 });
+    expect(await state('The Halcion wings ship late.')).toEqual([]);
+    expect(await states(ids)).toEqual(before);
+    record('result made from the words before the correction', 'rejected');
+  });
+
+  it('cannot accept its own correction of what a person believes', async () => {
+    const { note, ids } = await correctedNote('correction');
+    await reading(note, AFTER, 2, [
+      {
+        statement: 'correction: Halcyon wings ship from Porto',
+        segment_id: note.segment,
+        quote: 'The Halcyon wings ship',
+      },
+    ]);
+    const { rows } = await db.migratorPool.query<{ id: string }>(
+      `SELECT id FROM claims WHERE statement = 'correction: Halcyon wings ship from Porto'`,
+    );
+    await expect(
+      run(
+        'claim.accept',
+        { claimId: rows[0]!.id, replacesClaimId: ids.accepted },
+        acceptClaimHandler,
+        agent,
+      ),
+    ).rejects.toMatchObject({ problem: { status: 403 } });
+    expect((await states(ids)).accepted).toBe('accepted');
+    record('agent accepts a proposed correction of a person’s claim', 'rejected');
   });
 });
 

@@ -45,6 +45,22 @@ export interface CommandInput<P = unknown> {
   traceId?: string;
 }
 
+/**
+ * Something else the same command changed, with a history of its own.
+ *
+ * Correcting a transcript changes the claims made from it. Each claim's journal has to say so,
+ * and its version has to move, or a decision aimed at what the claim said before would still
+ * apply.
+ */
+export interface RelatedChange {
+  aggregateType: string;
+  aggregateId: string;
+  /** `missionId` on one event overrides the change's, as in an outcome. */
+  events: { type: string; payload: unknown; missionId?: string }[];
+  audit?: { action: string; detail?: unknown };
+  missionId?: string;
+}
+
 /** What a handler returns: the state it changed, plus the events and jobs that describe it. */
 export interface HandlerOutcome<R = unknown> {
   aggregateType: string;
@@ -61,6 +77,11 @@ export interface HandlerOutcome<R = unknown> {
    * the same timeline precisely because they carry the same mission_id.
    */
   missionId?: string;
+  /**
+   * Other aggregates this command changed. The handler must hold each one's row lock already:
+   * their versions move here, in the order given.
+   */
+  related?: RelatedChange[];
 }
 
 export interface CommandHandler<P = unknown, R = unknown> {
@@ -134,21 +155,19 @@ export async function executeCommand<P, R>(
       // because they cannot conflict; interactive updates must present one.
       const aggregateHint = await handler(client, input);
 
-      const versionRow = await client.query<{ version: number }>(
-        `INSERT INTO aggregate_versions (organization_id, space_id, aggregate_type, aggregate_id,
-                                         version)
-         VALUES ($1, $2, $3, $4, 1)
-         ON CONFLICT (aggregate_type, aggregate_id)
-         DO UPDATE SET version = aggregate_versions.version + 1, updated_at = now()
-         RETURNING version`,
-        [
-          input.organizationId,
-          input.spaceId,
-          aggregateHint.aggregateType,
-          aggregateHint.aggregateId,
-        ],
-      );
-      const version = versionRow.rows[0]?.version ?? 1;
+      const nextVersion = async (aggregateType: string, aggregateId: string): Promise<number> => {
+        const { rows } = await client.query<{ version: number }>(
+          `INSERT INTO aggregate_versions (organization_id, space_id, aggregate_type, aggregate_id,
+                                           version)
+           VALUES ($1, $2, $3, $4, 1)
+           ON CONFLICT (aggregate_type, aggregate_id)
+           DO UPDATE SET version = aggregate_versions.version + 1, updated_at = now()
+           RETURNING version`,
+          [input.organizationId, input.spaceId, aggregateType, aggregateId],
+        );
+        return rows[0]?.version ?? 1;
+      };
+      const version = await nextVersion(aggregateHint.aggregateType, aggregateHint.aggregateId);
 
       if (input.expectedVersion !== undefined && input.expectedVersion !== version - 1) {
         throw new ProblemError({
@@ -186,6 +205,14 @@ export async function executeCommand<P, R>(
       const commandId = commandRow.rows[0]?.id;
       if (!commandId) throw new Error('Failed to record command');
 
+      // The versions of whatever else it changed, while rows may still be locked: nothing takes
+      // one after the journal lock below.
+      const related = aggregateHint.related ?? [];
+      const relatedVersions: number[] = [];
+      for (const change of related) {
+        relatedVersions.push(await nextVersion(change.aggregateType, change.aggregateId));
+      }
+
       // Step 7 — events. Spec §3.3: every relevant mutation produces one.
       //
       // One command of a space at a time from here to the commit. A sequence is allocated when
@@ -197,42 +224,56 @@ export async function executeCommand<P, R>(
       //
       // No deadlock can start here. It is the last lock a command takes, after the handler's row
       // locks and the aggregate's, and what follows only inserts rows of its own.
-      if (aggregateHint.events.length > 0) {
+      if (aggregateHint.events.length > 0 || related.some((c) => c.events.length > 0)) {
         await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('journal:' || $1, 0))`, [
           input.spaceId,
         ]);
       }
       const eventIds: string[] = [];
       const published: CommandOutput<R>['published'] = [];
-      for (const event of aggregateHint.events) {
-        const row = await client.query<{ id: string; sequence: string }>(
-          `INSERT INTO events (organization_id, space_id, event_type, aggregate_type,
-                               aggregate_id, aggregate_version, command_id, actor_id, payload,
-                               mission_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-           RETURNING id, sequence`,
-          [
-            input.organizationId,
-            input.spaceId,
-            event.type,
-            aggregateHint.aggregateType,
-            aggregateHint.aggregateId,
-            version,
-            commandId,
-            input.actor.id,
-            JSON.stringify(event.payload),
-            event.missionId ?? aggregateHint.missionId ?? null,
-          ],
-        );
-        const inserted = row.rows[0];
-        if (!inserted) throw new Error('Failed to record event');
-        eventIds.push(inserted.id);
-        published.push({
-          sequence: inserted.sequence,
-          eventType: event.type,
-          spaceId: input.spaceId,
-          payload: event.payload,
-        });
+      const record = async (change: RelatedChange, changeVersion: number): Promise<void> => {
+        for (const event of change.events) {
+          const row = await client.query<{ id: string; sequence: string }>(
+            `INSERT INTO events (organization_id, space_id, event_type, aggregate_type,
+                                 aggregate_id, aggregate_version, command_id, actor_id, payload,
+                                 mission_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             RETURNING id, sequence`,
+            [
+              input.organizationId,
+              input.spaceId,
+              event.type,
+              change.aggregateType,
+              change.aggregateId,
+              changeVersion,
+              commandId,
+              input.actor.id,
+              JSON.stringify(event.payload),
+              event.missionId ?? change.missionId ?? null,
+            ],
+          );
+          const inserted = row.rows[0];
+          if (!inserted) throw new Error('Failed to record event');
+          eventIds.push(inserted.id);
+          published.push({
+            sequence: inserted.sequence,
+            eventType: event.type,
+            spaceId: input.spaceId,
+            payload: event.payload,
+          });
+        }
+      };
+      await record(
+        {
+          aggregateType: aggregateHint.aggregateType,
+          aggregateId: aggregateHint.aggregateId,
+          events: aggregateHint.events,
+          ...(aggregateHint.missionId ? { missionId: aggregateHint.missionId } : {}),
+        },
+        version,
+      );
+      for (const [index, change] of related.entries()) {
+        await record(change, relatedVersions[index]!);
       }
 
       // Step 9 — outbox jobs. Enqueued in the same transaction as the state they describe, so
@@ -255,25 +296,35 @@ export async function executeCommand<P, R>(
       }
 
       // Step 10 — audit (§19.2, append-only).
-      await client.query(
-        `INSERT INTO audit_entries (organization_id, space_id, actor_type, actor_id, action,
-                                    resource_type, resource_id, outcome, command_id,
-                                    request_id, trace_id, detail)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'allowed',$8,$9,$10,$11)`,
-        [
-          input.organizationId,
-          input.spaceId,
-          input.actor.type,
-          input.actor.id,
-          aggregateHint.audit.action,
-          aggregateHint.audit.resourceType,
-          aggregateHint.audit.resourceId,
-          commandId,
-          input.requestId ?? null,
-          input.traceId ?? null,
-          JSON.stringify(aggregateHint.audit.detail ?? {}),
-        ],
-      );
+      const audit = (entry: HandlerOutcome['audit']) =>
+        client.query(
+          `INSERT INTO audit_entries (organization_id, space_id, actor_type, actor_id, action,
+                                      resource_type, resource_id, outcome, command_id,
+                                      request_id, trace_id, detail)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,'allowed',$8,$9,$10,$11)`,
+          [
+            input.organizationId,
+            input.spaceId,
+            input.actor.type,
+            input.actor.id,
+            entry.action,
+            entry.resourceType,
+            entry.resourceId,
+            commandId,
+            input.requestId ?? null,
+            input.traceId ?? null,
+            JSON.stringify(entry.detail ?? {}),
+          ],
+        );
+      await audit(aggregateHint.audit);
+      for (const change of aggregateHint.related ?? []) {
+        if (!change.audit) continue;
+        await audit({
+          ...change.audit,
+          resourceType: change.aggregateType,
+          resourceId: change.aggregateId,
+        });
+      }
 
       const output: CommandOutput<R> = {
         commandId,

@@ -47,21 +47,26 @@ export interface NoteRow {
 }
 
 /**
- * A note as a suggestion reads it: its segments, which are what search and the extractor read
- * too, with secrets already redacted. A note that has not been indexed yet has no words, and
- * catches up when it is.
+ * A note as a suggestion reads it: its segments, with every secret replaced (ADR 0021), as in the
+ * preview of a note. The excerpt and the words that match both come from here, so a secret is
+ * neither shown nor the reason of a suggestion. A note that has not been indexed yet has no
+ * words, and catches up when it is.
  */
 export const SELECT_NOTE = `
   SELECT e.id, e.space_id, COALESCE(e.title, e.auto_title) AS title, e.kind, e.created_at,
          e.created_at::text AS cursor_ts,
          (SELECT left(string_agg(t.content, E'\\n' ORDER BY t.ordinal), ${MAX_NOTE_CHARS})
-            FROM (SELECT s.content, s.ordinal FROM document_segments s
+            FROM (SELECT COALESCE(s.egress_text, s.content) AS content, s.ordinal
+                    FROM document_segments s
                    WHERE s.evidence_id = e.id AND s.deleted_at IS NULL
                    ORDER BY s.ordinal LIMIT ${MAX_SEGMENTS}) t) AS body
     FROM evidence e`;
 
+/** What stands where a secret was says nothing about a note: two secrets are not a shared topic. */
+const REDACTION = /\[REDACTED:[a-z_]+\]/g;
+
 const textOf = (note: Pick<NoteRow, 'title' | 'body'>): string =>
-  [note.title, note.body].filter(Boolean).join('\n');
+  [note.title, note.body].filter(Boolean).join('\n').replace(REDACTION, ' ');
 
 interface OpenMission {
   id: string;

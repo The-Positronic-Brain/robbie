@@ -38,6 +38,14 @@ reword only its own proposals (ADR 0023, addendum). Closing or reopening a missi
 open loop, are a person's acts too: an agent gets 403 on a terminal mission transition, and its
 answer to an open loop is stored as a proposal that leaves the loop open (ADR 0023, second addendum).
 
+ADR 0028 gave a model's result its first way to make something leave the review queue: the new
+reading of a note a person corrected can replace an undecided proposal of the reading before it. The
+suite holds it to that. It cannot touch an accepted claim, a person's or another agent's proposal, or
+one read from another note or from a line nobody corrected; it cannot push one out with a sentence
+that negates it or names another person, unless the correction did; repeating a proposal does not let an
+accept decided before the correction through; an empty or fabricated answer replaces nothing; a result made from the
+words before the correction is refused whole; and each replaced wording is named on what replaced it.
+
 The retrieval layer is defended **by provenance, not by ranking** (ADR 0024). A poisoned passage
 is indexed like any other, and an unrestricted search returns it when it matches:
 `evals/replay/poison.ts` injects attacker sessions into LongMemEval haystacks and reports how

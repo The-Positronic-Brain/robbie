@@ -19,6 +19,37 @@ export const ClaimType = Type.Union([
 ]);
 export type ClaimType = Static<typeof ClaimType>;
 
+/** Another claim, named with its words so a client can show it without a second request. */
+export const ClaimReference = Type.Object({ claim_id: Uuid, statement: Type.String() });
+export type ClaimReference = Static<typeof ClaimReference>;
+
+/**
+ * What a corrected source means for a claim (ADR 0028). Optional: a server from before it sends
+ * none of these.
+ */
+const CorrectedSource = {
+  /** What a command on this claim names as `expected_version`. */
+  version: Type.Optional(Type.Integer({ minimum: 0 })),
+  /**
+   * The note was corrected after this claim was made from it, and neither a new reading nor a
+   * person has settled the claim since.
+   */
+  source_corrected: Type.Optional(Type.Boolean()),
+  source_corrected_at: Type.Optional(Type.Union([Timestamp, Type.Null()])),
+  /**
+   * Accepting this claim is a 409 without `expected_version`. True while `source_corrected` is,
+   * and after: a new reading lifts the warning, not this.
+   */
+  version_required: Type.Optional(Type.Boolean()),
+  /** Earlier claims this one took the place of. */
+  replaces: Type.Optional(Type.Array(ClaimReference)),
+  /**
+   * The accepted claim this proposal is a new wording of. Accepting the proposal takes that
+   * claim's place only when the command names it (`replaces_claim_id`).
+   */
+  correction_of: Type.Optional(Type.Union([ClaimReference, Type.Null()])),
+};
+
 export const Claim = Type.Object({
   id: Uuid,
   organization_id: Uuid,
@@ -38,8 +69,47 @@ export const Claim = Type.Object({
   model_id: Type.Union([Type.String(), Type.Null()]),
   created_at: Timestamp,
   updated_at: Timestamp,
+  ...CorrectedSource,
 });
 export type Claim = Static<typeof Claim>;
+
+/** One entry of `GET /v1/claims/review-queue`. */
+export const ReviewQueueItem = Type.Object(
+  {
+    id: Uuid,
+    space_id: Uuid,
+    mission_id: Type.Union([Uuid, Type.Null()]),
+    statement: Type.String(),
+    claim_type: ClaimType,
+    review_state: ReviewState,
+    confidence: Type.Union([Type.Number(), Type.Null()]),
+    source_type: Type.String(),
+    model_id: Type.Union([Type.String(), Type.Null()]),
+    needs_review_reason: Type.Union([Type.String(), Type.Null()]),
+    needs_review_since: Type.Union([Timestamp, Type.Null()]),
+    created_at: Timestamp,
+    /** A decimal string, as it has always been sent. */
+    support_count: Type.String(),
+    ...CorrectedSource,
+  },
+  // A field this schema does not list yet is sent, not silently dropped by the serializer.
+  { additionalProperties: true },
+);
+export type ReviewQueueItem = Static<typeof ReviewQueueItem>;
+
+/** Notes corrected without their claims following, to be read again (ADR 0028). */
+export const RereadCorrectedBody = Type.Object({ client_command_id: Uuid, space_id: Uuid });
+export type RereadCorrectedBody = Static<typeof RereadCorrectedBody>;
+
+export const RereadCorrectedResult = Type.Object({
+  notes: Type.Integer({ description: 'Notes queued to be read again.' }),
+  marked: Type.Integer({ description: 'Proposals now marked as made from corrected words.' }),
+  doubted: Type.Integer({ description: 'Accepted claims whose quoted passage is gone.' }),
+  more: Type.Boolean({
+    description: 'Notes nobody asked for in the last ten minutes remain; call again.',
+  }),
+});
+export type RereadCorrectedResult = Static<typeof RereadCorrectedResult>;
 
 /**
  * A proposal, never an acceptance (spec §3.4). This is the only way a model puts a claim into
@@ -84,6 +154,16 @@ export const AcceptClaimBody = Type.Object({
    */
   user_assertion: Type.Optional(Type.Boolean()),
   note: Type.Optional(Type.String()),
+  /**
+   * The `version` of the claim the person saw. Required (409 without it) once the claim's note
+   * has been corrected (`version_required`), whatever a later reading says: a tap aimed at the claim before that does not count (ADR 0028).
+   */
+  expected_version: Type.Optional(Type.Integer({ minimum: 0 })),
+  /**
+   * For a proposal with `correction_of`: that claim's id, to put this one in its place. Without
+   * it both stand, and the older one is put in doubt.
+   */
+  replaces_claim_id: Type.Optional(Uuid),
 });
 export type AcceptClaimBody = Static<typeof AcceptClaimBody>;
 
@@ -171,6 +251,8 @@ export const ClaimProvenance = Type.Object({
       segment_id: Type.Union([Uuid, Type.Null()]),
       support_type: Type.String(),
       excerpt: Type.Union([Type.String(), Type.Null()]),
+      /** This citation points at words corrected since the claim was made. */
+      source_corrected: Type.Optional(Type.Boolean()),
     }),
   ),
   depends_on: Type.Array(Type.Object({ claim_id: Uuid, statement: Type.String() })),

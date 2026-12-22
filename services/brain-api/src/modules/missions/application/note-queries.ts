@@ -50,7 +50,10 @@ export async function listLinkedNotes(
     [missionId],
   );
   const claims = await client.query<LinkedNoteClaim & { evidence_id: string }>(
-    `SELECT s.evidence_id, c.id, c.statement, c.claim_type, c.review_state, c.needs_review_reason
+    `SELECT s.evidence_id, c.id, c.statement, c.claim_type, c.review_state, c.needs_review_reason,
+            EXISTS (SELECT 1 FROM claim_support m
+                     WHERE m.claim_id = c.id AND m.deleted_at IS NULL
+                       AND m.source_corrected_at IS NOT NULL) AS source_corrected
        FROM (SELECT DISTINCT evidence_id, claim_id FROM claim_support
               WHERE evidence_id = ANY($1::uuid[]) AND deleted_at IS NULL
                 AND support_type = 'supports') s

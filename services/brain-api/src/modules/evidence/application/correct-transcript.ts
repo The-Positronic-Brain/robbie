@@ -1,5 +1,10 @@
 import { refreshDerivedTitle, type TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import {
+  examineClaimsCiting,
+  wordsChanged,
+  type CorrectedLine,
+} from '../../cognition/application/corrected-sources.js';
 import { badRequest, forbidden, notFound } from '../../../platform/problem.js';
 
 /**
@@ -20,6 +25,9 @@ import { badRequest, forbidden, notFound } from '../../../platform/problem.js';
  *     that span is the same span after a word in it is spelled correctly. Superseding the row
  *     the way a claim correction does (§11.3) would break every citation into it in order to
  *     record a typo.
+ *
+ * And it reaches what was made from the old words: the claims that cite a changed line are
+ * examined in this transaction, and the note is queued to be read again (ADR 0028).
  */
 
 export interface CorrectTranscriptPayload {
@@ -40,6 +48,7 @@ interface SegmentRow {
   original_content: string | null;
   original_speaker: string | null;
   edited_at: string | null;
+  egress_text: string | null;
 }
 
 export async function correctTranscriptHandler(
@@ -86,7 +95,8 @@ export async function correctTranscriptHandler(
     payload.evidenceId,
   ]);
   const found = await client.query<SegmentRow>(
-    `SELECT id, content, speaker, original_content, original_speaker, edited_at
+    `SELECT id, content, speaker, original_content, original_speaker, edited_at,
+            egress_text
        FROM document_segments
       WHERE evidence_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL
       FOR UPDATE`,
@@ -96,6 +106,7 @@ export async function correctTranscriptHandler(
 
   const current = new Map(found.rows.map((row) => [row.id, row]));
   const changed: string[] = [];
+  const lines: CorrectedLine[] = [];
   let corrected = 0;
   let reverted = 0;
 
@@ -130,28 +141,40 @@ export async function correctTranscriptHandler(
     const machineContent = wasEdited ? (row.original_content ?? row.content) : row.content;
     const machineSpeaker = wasEdited ? row.original_speaker : row.speaker;
 
+    let written: { rows: { egress_text: string | null }[] };
     if (nextContent === machineContent && nextSpeaker === machineSpeaker) {
       // Back to exactly what was transcribed: the line is the machine's again, and saying so
       // is more honest than leaving it marked as corrected to its own original text.
-      await client.query(
+      written = await client.query<{ egress_text: string | null }>(
         `UPDATE document_segments
             SET content = $2, speaker = $3, original_content = NULL, original_speaker = NULL,
                 edited_by = NULL, edited_at = NULL, embedded_at = NULL
-          WHERE id = $1`,
+          WHERE id = $1
+        RETURNING egress_text`,
         [row.id, machineContent, machineSpeaker],
       );
       reverted += 1;
     } else {
-      await client.query(
+      written = await client.query<{ egress_text: string | null }>(
         `UPDATE document_segments
             SET content = $2, speaker = $3, original_content = $4, original_speaker = $5,
                 edited_by = $6, edited_at = now(), embedded_at = NULL
-          WHERE id = $1`,
+          WHERE id = $1
+        RETURNING egress_text`,
         [row.id, nextContent, nextSpeaker, machineContent, machineSpeaker, input.actor.id],
       );
       corrected += 1;
     }
     changed.push(row.id);
+    lines.push({
+      segmentId: row.id,
+      before: { content: row.content, egress: row.egress_text, speaker: row.speaker },
+      after: {
+        content: nextContent,
+        egress: written.rows[0]?.egress_text ?? null,
+        speaker: nextSpeaker,
+      },
+    });
   }
 
   if (changed.length > 0) {
@@ -168,6 +191,19 @@ export async function correctTranscriptHandler(
     // title is untouched. The reembed job below queues a new model title when those are on.
     await refreshDerivedTitle(client, payload.evidenceId, 'transcript');
   }
+
+  // Fixing a comma changes no words: what was made from this note still stands, and a reading
+  // under way is still a reading of it.
+  // (Unless it also changed what may leave: "password: x" is a secret, "password x" is not.)
+  const reworded = lines.some(
+    (line) => wordsChanged(line) || line.before.egress !== line.after.egress,
+  );
+  if (reworded) await supersedeReadings(client, payload.evidenceId);
+  const claims = await examineClaimsCiting(
+    client,
+    { spaceId: input.spaceId, evidenceId: payload.evidenceId },
+    lines,
+  );
 
   return {
     aggregateType: 'evidence',
@@ -190,16 +226,51 @@ export async function correctTranscriptHandler(
     // `capture.index` gives: `ai_jobs` is leased over HTTP by a process outside the trust
     // boundary, and §15.2's routing and sensitivity rules apply in one place.
     ...(changed.length > 0
-      ? { jobs: [{ type: 'transcript.reembed', payload: { evidence_id: payload.evidenceId } }] }
+      ? {
+          jobs: [
+            { type: 'transcript.reembed', payload: { evidence_id: payload.evidenceId } },
+            ...(reworded
+              ? [{ type: 'transcript.reread', payload: { evidence_id: payload.evidenceId } }]
+              : []),
+          ],
+        }
       : {}),
+    related: claims.related,
     audit: {
       action: 'transcript.correct',
       resourceType: 'evidence',
       resourceId: payload.evidenceId,
-      detail: { corrected, reverted, segments: changed.length },
+      detail: {
+        corrected,
+        reverted,
+        segments: changed.length,
+        claims_marked: claims.marked,
+        claims_doubted: claims.doubted,
+        claims_restored: claims.restored,
+      },
     },
     result: { evidenceId: payload.evidenceId, corrected, reverted },
   };
+}
+
+/**
+ * The note's words changed: every reading made from an earlier version is now out of date.
+ *
+ * One still waiting is cancelled, so several quick corrections cost one reading. One already
+ * with a worker cannot be called back; its result names an older version and is refused when it
+ * arrives (apply-extraction.ts).
+ */
+export async function supersedeReadings(client: TenantClient, evidenceId: string): Promise<void> {
+  await client.query('UPDATE evidence SET text_version = text_version + 1 WHERE id = $1', [
+    evidenceId,
+  ]);
+  await client.query(
+    `UPDATE ai_jobs SET status = 'cancelled', updated_at = now(),
+                        last_error = 'The note was corrected before it was read.'
+      WHERE job_type = 'extract_claims' AND status = 'pending'
+        AND payload ->> 'evidence_id' = $1`,
+    [evidenceId],
+  );
 }
 
 /**

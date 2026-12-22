@@ -53,7 +53,15 @@ export async function captureIndexHandler(client: TenantClient, job: Job): Promi
   }
 
   // Rebuild rather than patch: see the idempotency note above.
-  await client.query('DELETE FROM document_segments WHERE evidence_id = $1', [evidenceId]);
+  const rebuilt = await client.query('DELETE FROM document_segments WHERE evidence_id = $1', [
+    evidenceId,
+  ]);
+  if (rebuilt.rowCount > 0) {
+    // New segments, so an extraction made from the old ones cites lines that are gone (ADR 0028).
+    await client.query('UPDATE evidence SET text_version = text_version + 1 WHERE id = $1', [
+      evidenceId,
+    ]);
+  }
 
   const document = await client.query<{ id: string }>(
     `INSERT INTO documents (evidence_id, organization_id, space_id, parser, parser_version,

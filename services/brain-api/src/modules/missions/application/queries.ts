@@ -113,6 +113,8 @@ export async function getMissionSnapshot(
        FROM claims
        WHERE mission_id = $1
          AND needs_review_since IS NOT NULL
+         AND review_state IN ('accepted', 'proposed', 'tentative')
+         AND superseded_by IS NULL
          AND retracted_at IS NULL
          AND deleted_at IS NULL
        ORDER BY needs_review_since DESC`,

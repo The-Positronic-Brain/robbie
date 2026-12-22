@@ -5,6 +5,9 @@ import { addSpace } from '../helpers/spaces.js';
 
 /** Migration 0033 on a database that was in use before it. Its own, because it rolls back. */
 
+/** Migrations after it: 0034. They come off first, and go on again with it. */
+const SINCE = 1;
+
 let db: TestDatabase;
 const ORG = SEED.alice.organizationId;
 const SPACE = SEED.alice.spaceId;
@@ -34,7 +37,7 @@ const shape = () =>
 
 it('turns what captures were made for into links, down and up again', async () => {
   const after = await shape();
-  await migrateDown(db.migratorPool, 1);
+  await migrateDown(db.migratorPool, SINCE + 1);
   const before = await shape();
   expect(JSON.stringify(before)).not.toMatch(
     /mission_evidence|mission_entities|_id_scope|newest_in_space/,
@@ -103,7 +106,7 @@ it('turns what captures were made for into links, down and up again', async () =
 
   // What was decided since does not survive the way down, and the captures' own record does.
   await query(`UPDATE mission_evidence SET standing = 'dismissed'`);
-  await migrateDown(db.migratorPool, 1);
+  await migrateDown(db.migratorPool, SINCE + 1);
   expect(await shape()).toEqual(before);
   expect(
     await query('SELECT mission_id FROM evidence WHERE id = ANY($1::uuid[]) ORDER BY id', [

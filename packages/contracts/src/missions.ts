@@ -317,6 +317,12 @@ export const LinkedNoteClaim = Type.Object({
   claim_type: Type.String(),
   review_state: Type.String({ description: 'accepted, proposed or tentative.' }),
   needs_review_reason: Type.Union([Type.String(), Type.Null()]),
+  source_corrected: Type.Optional(
+    Type.Boolean({
+      description:
+        'The note was corrected after this was read from it, and nobody has looked since.',
+    }),
+  ),
 });
 export type LinkedNoteClaim = Static<typeof LinkedNoteClaim>;
 

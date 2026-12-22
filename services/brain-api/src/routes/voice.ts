@@ -8,6 +8,8 @@ import {
   CorrectTranscriptBody,
   CreateUploadBody,
   ProblemDetails,
+  RereadCorrectedBody,
+  RereadCorrectedResult,
   TranscriptCorrectionResult,
   UploadSession,
 } from '@robbie-brain/contracts';
@@ -26,6 +28,7 @@ import {
   resolveAudioObject,
 } from '../modules/evidence/application/audio-queries.js';
 import { correctTranscriptHandler } from '../modules/evidence/application/correct-transcript.js';
+import { rereadCorrectedNotes } from '../modules/evidence/application/reread-corrected.js';
 import { executeCommand } from '../modules/journal/application/command-bus.js';
 import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 
@@ -333,7 +336,9 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: VoiceDeps)
         operationId: 'correctTranscript',
         description:
           'Correct the words or the speaker labels of a transcript. Keeps what the model ' +
-          'produced, so a correction can be seen and undone (spec §3.9).',
+          'produced, so a correction can be seen and undone (spec §3.9). Claims made from the ' +
+          'old words are marked or put in doubt, never rewritten, and the note is read again ' +
+          'when extraction is on (ADR 0028).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: CorrectTranscriptBody,
         response: {
@@ -390,6 +395,48 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: VoiceDeps)
         corrected: output.result.corrected,
         reverted: output.result.reverted,
       };
+    },
+  );
+
+  app.post(
+    '/v1/evidence/reread-corrected',
+    {
+      schema: {
+        operationId: 'rereadCorrectedNotes',
+        description:
+          'Bring claims up to date with notes that were corrected without them (ADR 0028): ' +
+          'notes corrected before the server did this by itself, and notes whose new reading ' +
+          'never arrived because extraction was off or failed. Marks what the corrections ' +
+          'touch and queues one reading per note. People with write access only. Safe to repeat.',
+        body: RereadCorrectedBody,
+        response: {
+          202: RereadCorrectedResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { user, organizationId } = requireUser(request);
+      const body = request.body as typeof RereadCorrectedBody.static;
+      const { result, published } = await rereadCorrectedNotes(pool, {
+        clientCommandId: body.client_command_id,
+        organizationId,
+        spaceId: body.space_id,
+        actor: { type: 'user', id: user.userId, deviceId: user.deviceId },
+        requestId: request.ctx.requestId,
+        traceId: request.ctx.traceId,
+      });
+      for (const change of published) {
+        broadcaster.publish(organizationId, {
+          sequence: change.sequence,
+          eventType: change.eventType,
+          spaceId: change.spaceId,
+          payload: change.payload,
+        });
+      }
+      return reply.code(202).send(result);
     },
   );
 }

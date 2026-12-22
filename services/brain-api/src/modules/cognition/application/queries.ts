@@ -10,6 +10,44 @@ import type { QueryContext } from '../../missions/application/queries.js';
  */
 
 /**
+ * What a corrected source means for a claim (ADR 0028), for a row `c` of `claims`:
+ *
+ * - `version`: what a command on this claim names as `expected_version`;
+ * - `version_required`: a source of it was corrected at some point, so an accept has to name the
+ *   version, even after a new reading has lifted `source_corrected`;
+ * - `source_corrected`: the note was corrected after the claim was made from it, and neither a
+ *   new reading nor a person has looked at the claim since. Accepting it needs the version;
+ * - `replaces`: the earlier claims this one took the place of;
+ * - `correction_of`: the accepted claim this proposal is a new wording of, while that claim is
+ *   still accepted.
+ */
+const CORRECTED_SOURCE_COLUMNS = `
+              COALESCE((SELECT v.version FROM aggregate_versions v
+                         WHERE v.aggregate_type = 'claim' AND v.aggregate_id = c.id), 0) AS version,
+              src.corrected_at IS NOT NULL AS source_corrected,
+              src.corrected_at AS source_corrected_at,
+              (c.retracted_at IS NULL AND c.review_state IN ('proposed','tentative','accepted')
+               AND (c.accept_needs_version OR src.corrected_at IS NOT NULL)) AS version_required,
+              COALESCE((SELECT json_agg(json_build_object('claim_id', p.id,
+                                                          'statement', p.statement)
+                                        ORDER BY p.created_at, p.id)
+                          FROM claims p
+                         WHERE p.superseded_by = c.id AND p.deleted_at IS NULL),
+                       '[]'::json) AS replaces,
+              (SELECT json_build_object('claim_id', o.id, 'statement', o.statement)
+                 FROM claims o
+                WHERE o.id = c.proposed_correction_of
+                  AND c.review_state IN ('proposed','tentative')
+                  AND o.review_state = 'accepted' AND o.retracted_at IS NULL
+                  AND o.deleted_at IS NULL) AS correction_of`;
+const CORRECTED_SOURCE_JOIN = `
+       LEFT JOIN LATERAL (
+         SELECT max(cs.source_corrected_at) AS corrected_at FROM claim_support cs
+          WHERE cs.claim_id = c.id AND cs.deleted_at IS NULL
+            AND c.review_state IN ('proposed','tentative','accepted') AND c.retracted_at IS NULL
+       ) src ON true`;
+
+/**
  * Where a claim came from and what leans on it.
  *
  * §1 keeps "provenance, vigencia, corrección, retractación y olvido" from the original
@@ -27,19 +65,22 @@ export async function getClaimProvenance(
 ): Promise<ClaimProvenance> {
   return withTenantTransaction(pool, ctx, async (client) => {
     const claim = await client.query<Record<string, unknown>>(
-      `SELECT id, organization_id, space_id, mission_id, statement, claim_type, review_state,
-              confidence, sensitivity, superseded_by, retracted_at, retraction_reason,
-              needs_review_reason, needs_review_since, source_type, model_id, created_at,
-              updated_at
-       FROM claims
-       WHERE id = $1 AND deleted_at IS NULL`,
+      `SELECT c.id, c.organization_id, c.space_id, c.mission_id, c.statement, c.claim_type,
+              c.review_state, c.confidence, c.sensitivity, c.superseded_by, c.retracted_at,
+              c.retraction_reason, c.needs_review_reason, c.needs_review_since, c.source_type,
+              c.model_id, c.created_at, c.updated_at,
+              ${CORRECTED_SOURCE_COLUMNS}
+       FROM claims c
+       ${CORRECTED_SOURCE_JOIN}
+       WHERE c.id = $1 AND c.deleted_at IS NULL`,
       [claimId],
     );
     const row = claim.rows[0];
     if (!row) throw notFound();
 
     const support = await client.query<Record<string, unknown>>(
-      `SELECT evidence_id, segment_id, support_type, excerpt
+      `SELECT evidence_id, segment_id, support_type, excerpt,
+              source_corrected_at IS NOT NULL AS source_corrected
        FROM claim_support
        WHERE claim_id = $1 AND deleted_at IS NULL
        ORDER BY created_at`,
@@ -118,12 +159,15 @@ export async function listClaimsForReview(
               c.needs_review_since, c.created_at,
               (SELECT count(*) FROM claim_support s
                 WHERE s.claim_id = c.id AND s.support_type = 'supports'
-                  AND s.deleted_at IS NULL) AS support_count
+                  AND s.deleted_at IS NULL) AS support_count,
+              ${CORRECTED_SOURCE_COLUMNS}
        FROM claims c
+       ${CORRECTED_SOURCE_JOIN}
        WHERE c.organization_id = $1
          AND c.space_id = ANY($2::uuid[])
          AND c.deleted_at IS NULL
          AND c.retracted_at IS NULL
+         AND c.review_state NOT IN ('rejected', 'superseded')
          AND ($3::uuid IS NULL OR c.mission_id = $3::uuid)
          AND (c.review_state IN ('proposed', 'tentative') OR c.needs_review_since IS NOT NULL)
        ORDER BY c.needs_review_since DESC NULLS LAST, c.created_at DESC
@@ -200,7 +244,14 @@ const BELIEF_TIMED_CTE = `timed AS (
                 CASE WHEN c.supersedes IS NOT NULL AND c.source_type = 'user'
                      THEN c.created_at END
               ) AS accepted_at,
-              (SELECT s.created_at FROM claims s WHERE s.id = c.superseded_by) AS superseded_at
+              -- A proposed correction takes its place when a person accepts it, not when it
+              -- was proposed (ADR 0028); a person's own correction does so when it is made.
+              (SELECT COALESCE(
+                        (SELECT min(e.occurred_at) FROM events e
+                          WHERE e.aggregate_type = 'claim' AND e.aggregate_id = s.id
+                            AND e.event_type = 'claim.accepted'),
+                        s.created_at)
+                 FROM claims s WHERE s.id = c.superseded_by) AS superseded_at
        FROM claims c
        WHERE c.organization_id = $1
          AND c.space_id = ANY($2::uuid[])

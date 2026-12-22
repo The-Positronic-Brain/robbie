@@ -130,10 +130,11 @@ A person says which notes belong to a mission; the server suggests
   links the note that is already there, unless somebody has decided about the pair since the queued
   capture was issued. Text declared `model` is never linked: the agent chose the mission, not the person.
 - `GET /v1/evidence/{id}/missions` has a note's missions, `confirmed`, `dismissed` and `suggested`.
-  `GET /v1/missions/{id}` gains `linked_notes` (with their claims as they stand; nothing is accepted by
-  linking), `suggested_notes` and `entities`. `GET /v1/mission-suggestions` lists the notes waiting for
+  `GET /v1/missions/{id}` gains `linked_notes` (with their claims as they stand, `source_corrected` when
+  the note was corrected since; nothing is accepted by linking), `suggested_notes` and `entities`. `GET /v1/mission-suggestions` lists the notes waiting for
   a decision across the named spaces, 10 at most; more is 400.
-- Suggestions are computed for each request from at most 500 notes, and every one has a `reason`: its
+- Suggestions are computed for each request from at most 500 notes, read with their secrets replaced as in
+  a preview, and every one has a `reason`: its
   `kind`, the `terms` it rests on in the note's own spelling, and the entity or claim involved. Follow
   `next_cursor` until it is null; a page may be empty before that. `suggested_notes` looks at the
   newest notes and at older ones whose claims name what the mission is about.
@@ -142,6 +143,43 @@ A person says which notes belong to a mission; the server suggests
   a note never costs the mission a section; when some did not fit, `truncated_sections` names it.
 - `GET /v1/entities` points out `similar` names in the same space ("Halcyon", "Halcion"). Merging them is
   still `POST /v1/entities/{id}/merge`.
+
+## Corrected notes
+
+`PATCH /v1/evidence/{id}/transcript` also reaches the claims made from the old words (ADR 0028). A
+change of case, accents, spacing or punctuation alone reaches nothing.
+
+**On claims** (`GET /v1/claims/review-queue`, `GET /v1/claims/{id}/provenance`), all additive:
+
+- `version`: what a command on this claim names as `expected_version`.
+- `source_corrected`, `source_corrected_at`: the note was corrected after the claim was made from it,
+  and neither a new reading nor a person has looked at the claim since. A **proposal** says it here
+  only; `needs_review_since` still means an accepted claim in doubt.
+- `version_required`: accepting this claim is a `409` without `expected_version`. It stays true after a
+  new reading lifts `source_corrected`, until a person accepts naming the version.
+- `replaces`: `[{claim_id, statement}]`, earlier claims this one took the place of.
+- `correction_of`: `{claim_id, statement}` or null. The accepted claim this proposal is a new wording
+  of, while that claim is still accepted.
+- In provenance, each `support` entry has its own `source_corrected`.
+
+**Accepting** (`POST /v1/claims/{id}/accept`, or `claim.accept` in a command batch):
+
+- When `version_required` is true, `expected_version` is required (in the body, or in the batch
+  envelope). Without it, or with an older one, the answer is `409 version-conflict`: show the claim
+  again. This is what stops an accept queued offline before the correction, from a client of any age.
+- `replaces_claim_id`: for a proposal with `correction_of`, that claim's id. The proposal takes its
+  place and the answer carries `superseded_claim_id`. Without it both stand and the older one is put
+  in doubt, so a client that does not know the field withdraws nothing.
+- A proposal that a new reading has replaced answers `400`; correcting one answers `409`.
+
+**`POST /v1/evidence/reread-corrected`** `{client_command_id, space_id}` → `202
+{notes, marked, doubted, more}`. For notes corrected before the server did this, and for notes whose
+new reading never arrived (extraction off, or failed). People with write access only. Safe to repeat;
+repeat while `more` is true. Each call goes on where the last one
+stopped. Notes whose reading is already queued, or that were asked for in the last ten minutes, are
+skipped.
+
+Events: `claim.source_marked`, `claim.source_doubted`, `claim.source_restored`, `claim.source_confirmed`, `claim.superseded`.
 
 ## Errors
 

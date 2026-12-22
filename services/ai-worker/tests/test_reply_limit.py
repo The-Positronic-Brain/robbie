@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Self
 
 import httpx
 import pytest
@@ -247,3 +247,55 @@ def test_the_lease_covers_every_request_a_job_may_make(monkeypatch, timeout, sec
 def test_a_worker_without_a_model_leases_as_before(monkeypatch):
     monkeypatch.setattr(main, "_extractor", None)
     assert main._lease_seconds() == 300
+
+
+@pytest.mark.parametrize("fits", [8, 2, 0])
+def test_every_part_comes_from_the_leased_job_and_ends_in_one_answer(monkeypatch, fits):
+    """The server knows which text a result was made from by the job it answers. So the parts must
+    all come from that job's payload, and there must be one answer for it, whole or none."""
+    segments = note(8)
+    leased = job(evidence_id="note-1", text_version=3, segments=segments)
+    model = Model(fits=fits)
+    model.timeout = 1.0
+    monkeypatch.setitem(main.HANDLERS, "extract_claims", main.handle_extract_claims)
+    monkeypatch.setattr(main, "_extractor", model)
+    monkeypatch.setattr(main, "_running", True)
+    monkeypatch.setattr(main.signal, "signal", lambda *_: None)
+    monkeypatch.setenv("ROBBIE_WORKER_CLIENT_ID", "worker")
+    monkeypatch.setenv("ROBBIE_WORKER_CLIENT_SECRET", "secret")
+    answers: list[tuple[str, str, Any]] = []
+
+    class Server:
+        def __init__(self, *_: Any) -> None: ...
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_: object) -> None: ...
+        def authenticate(self) -> None: ...
+        def register(self, *_: Any) -> str:
+            return "worker-1"
+
+        def lease(self, *_: Any, **__: Any) -> list[Job]:
+            main._stop()
+            return [leased]
+
+        def complete(self, job_id: str, result: Any) -> None:
+            answers.append(("complete", job_id, result))
+
+        def fail(self, job_id: str, failure: Any) -> None:
+            answers.append(("fail", job_id, failure))
+
+    monkeypatch.setattr(main, "BrainClient", Server)
+    main.run()
+
+    [(kind, job_id, body)] = answers
+    assert job_id == leased.id
+    asked = {segment for part in model.asked for segment in part}
+    assert asked == {s["segment_id"] for s in segments}
+    if fits == 0:
+        assert (kind, body.error_code, body.retryable) == ("fail", "model_reply_truncated", False)
+    else:
+        assert kind == "complete"
+        assert [c["segment_id"] for c in body.output["claims"]] == [
+            s["segment_id"] for s in segments
+        ]
