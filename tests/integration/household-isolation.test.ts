@@ -100,7 +100,7 @@ async function sharedSpace(owner: Person, ...members: Person[]) {
   const id = created.json().id as string;
   for (const member of members) {
     const added = await send(owner, 'POST', `/v1/spaces/${id}/members`, {
-      user_id: member.userId,
+      username: member.username,
       role: 'editor',
     });
     expect(added.statusCode).toBe(204);
@@ -478,7 +478,7 @@ describe('the shared space', () => {
     });
 
     await send(lucia, 'POST', `/v1/spaces/${porto}/members`, {
-      user_id: ines.userId,
+      username: ines.username,
       role: 'reader',
     });
     expect(await read(ines)).toBe(await read(lucia));

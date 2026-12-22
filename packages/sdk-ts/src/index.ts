@@ -281,7 +281,7 @@ export class RobbieClient {
     return this.#request<void>('POST', '/v1/auth/password', body);
   }
 
-  /** People one could invite to a space. */
+  /** You and the people you share a space with. Nobody else is listed. */
   async people(): Promise<PersonList> {
     return this.#request<PersonList>('GET', '/v1/people');
   }
@@ -298,6 +298,7 @@ export class RobbieClient {
     return this.#request<SpaceMemberList>('GET', `/v1/spaces/${spaceId}/members`);
   }
 
+  /** `user_id` for somebody in `people()`, `username` for anybody else. */
   async addSpaceMember(spaceId: string, body: AddSpaceMemberBody): Promise<void> {
     return this.#request<void>('POST', `/v1/spaces/${spaceId}/members`, body);
   }

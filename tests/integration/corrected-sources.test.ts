@@ -1032,7 +1032,7 @@ describe('who may do this, and where', () => {
     await read([wings('Halcion')]);
     const { mariana } = home;
     const added = await send(lucia, 'POST', `/v1/spaces/${space}/members`, {
-      user_id: mariana.userId,
+      username: mariana.username,
       role: 'reader',
     });
     expect(added.statusCode, added.body).toBe(204);

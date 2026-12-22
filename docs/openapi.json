@@ -17581,7 +17581,7 @@
     "/v1/people": {
       "get": {
         "operationId": "listPeople",
-        "summary": "People of the organization one could invite to a space. Not for guests.",
+        "summary": "You, and the people who share a space with you that is not a personal one. Nobody else, whatever your organization role. Not for guests.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -19606,7 +19606,7 @@
       },
       "post": {
         "operationId": "addSpaceMember",
-        "summary": "Add a person of the organization to a shared space. For its owners. They see everything already in it.",
+        "summary": "Add a person to a shared space. For its owners. They see everything already in it. Name them by `user_id` if you already share a space with them, and otherwise by their exact `username`; exactly one of the two. One 404 for anybody you cannot add. Attempts by username are limited.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -19617,17 +19617,23 @@
           "content": {
             "application/json": {
               "schema": {
+                "oneOf": [
+                  {
+                    "required": [
+                      "user_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "username"
+                    ]
+                  }
+                ],
                 "type": "object",
                 "required": [
-                  "user_id",
                   "role"
                 ],
                 "properties": {
-                  "user_id": {
-                    "format": "uuid",
-                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
-                    "type": "string"
-                  },
                   "role": {
                     "anyOf": [
                       {
@@ -19647,6 +19653,17 @@
                         "type": "string"
                       }
                     ]
+                  },
+                  "user_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  },
+                  "username": {
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "Matched exactly, after trimming and lower-casing.",
+                    "type": "string"
                   }
                 }
               }
@@ -19849,6 +19866,52 @@
             }
           },
           "409": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
             "description": "Problem Details (RFC 9457)",
             "content": {
               "application/problem+json": {

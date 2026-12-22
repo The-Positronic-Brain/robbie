@@ -1,7 +1,17 @@
 # People and shared spaces
 
-How to run one Robbie for a household: an account each, memory nobody else sees, and projects some
-of you share. The decision behind it is [ADR 0026](../adr/0026-local-accounts-and-private-spaces.md).
+How to run one Robbie for several people: an account each, memory nobody else sees, and
+organizations some of them share. The decisions behind it are
+[ADR 0026](../adr/0026-local-accounts-and-private-spaces.md) and
+[ADR 0030](../adr/0030-people-are-known-through-shared-spaces.md).
+
+## Words
+
+A **shared space** is what people see as an **organization**: a household, a company, a club. Their own
+space is **Personal**. The API, the database and these pages' technical parts say `space`.
+
+The installation itself has no visible name. It has one `organizations` row, which holds the accounts,
+and no screen shows its name or calls it an organization.
 
 ## What is private, and from whom
 
@@ -10,9 +20,22 @@ in them stay there: no other account finds them by searching, in the graph, in t
 by asking for one by its id. That includes the administrator.
 
 A **shared space** (`project` or `home`) belongs to the people in it. Whoever creates one owns it and
-invites the others. Everybody in it sees everything in it, including what was there before they
+adds the others. Everybody in it sees everything in it, including what was there before they
 arrived. The same company noted in your personal space and in a shared one is two separate things,
 and nothing in the shared space says that you have the other.
+
+## Who sees whom
+
+You see the people you share an organization with, and nobody else. Two organizations with no member
+in common are unknown to each other, even when one person, a member of neither or both, set up the
+accounts. Which role somebody has on the installation makes no difference.
+
+To add somebody you do not share one with yet, ask them for their **username** and type it exactly
+(capitals and spaces around it do not matter). A name that is wrong, disabled or unknown gets the same
+answer. Ten tries by username in 15 minutes is the limit. Somebody you already share one with can be
+picked from the list.
+
+Administrators are the exception: the account list under administration has everybody.
 
 An [agent](agents.md) of yours reaches only the spaces you give it. In a shared one the others see what it
 wrote and that it acts for you. When you leave, it is out too.

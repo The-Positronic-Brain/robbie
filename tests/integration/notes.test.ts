@@ -134,7 +134,7 @@ beforeAll(async () => {
   send = sender(app, home.organizationId);
   porto = await newSpace('Porto');
   await send(home.lucia, 'POST', `/v1/spaces/${porto}/members`, {
-    user_id: home.mariana.userId,
+    username: home.mariana.username,
     role: 'reader',
   });
   const created = await db.migratorPool.query<{ id: string }>(

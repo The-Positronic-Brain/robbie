@@ -39,6 +39,12 @@ An organization role says who may administer people (`/v1/admin/people`, never f
 It gives no access to a space. `GET /v1/me` lists the spaces the caller can use, each with its `kind`
 and the caller's `role` in it.
 
+`GET /v1/people` has the caller and whoever shares a space with them that is not personal, whatever the
+caller's role; guests get 403. `POST /v1/spaces/{spaceId}/members` takes `role` and exactly one of
+`user_id`, for somebody in that list, or `username`, matched after trimming and lower-casing. Anybody who
+cannot be added is one 404. After 10 attempts by username in 15 minutes it answers 429 with
+`retry-after` ([ADR 0030](../adr/0030-people-are-known-through-shared-spaces.md)).
+
 ## Agents
 
 An agent acts for the person who created it, in the spaces they named ([how to use one](agents.md)). It

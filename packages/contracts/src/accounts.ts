@@ -3,7 +3,7 @@ import { Timestamp, Uuid } from './primitives.js';
 import { Organization, OrganizationRole, SpaceRole } from './tenancy.js';
 
 /**
- * Local accounts, the people of an installation, and who shares a space (ADR 0026).
+ * Local accounts, the people of an installation, and who shares a space (ADR 0026, 0030).
  *
  * Two audiences read people here and get different shapes. `Person` is what anybody choosing
  * whom to invite needs. `ManagedPerson` is for an administrator, and says nothing about spaces:
@@ -142,8 +142,25 @@ export const SpaceMemberList = Type.Object({
 });
 export type SpaceMemberList = Static<typeof SpaceMemberList>;
 
-export const AddSpaceMemberBody = Type.Object({ user_id: Uuid, role: SpaceRole });
-export type AddSpaceMemberBody = Static<typeof AddSpaceMemberBody>;
+export const AddSpaceMemberBody = Type.Object(
+  {
+    role: SpaceRole,
+    /** Somebody you already share a space with. */
+    user_id: Type.Optional(Uuid),
+    username: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 64,
+        description: 'Matched exactly, after trimming and lower-casing.',
+      }),
+    ),
+  },
+  { oneOf: [{ required: ['user_id'] }, { required: ['username'] }] },
+);
+/** Exactly one of the two, which `Static` cannot say. */
+export type AddSpaceMemberBody = { role: SpaceRole } & (
+  { user_id: string; username?: never } | { user_id?: never; username: string }
+);
 
 export const SetSpaceMemberRoleBody = Type.Object({ role: SpaceRole });
 export type SetSpaceMemberRoleBody = Static<typeof SetSpaceMemberRoleBody>;

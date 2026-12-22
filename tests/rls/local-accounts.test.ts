@@ -160,7 +160,10 @@ describe('an organization role grants nothing on a space', () => {
   it('ends with the organization membership, whatever the space still says', async () => {
     const guest = await newPerson();
     const spaceId = await sharedSpace(home.lucia);
-    await run(home.lucia, `SELECT add_space_member($1, $2, 'editor')`, [spaceId, guest.userId]);
+    await run(home.lucia, `SELECT add_space_member_by_username($1, $2, 'editor')`, [
+      spaceId,
+      guest.username,
+    ]);
     expect(await spacesOf(guest)).toContain(spaceId);
     await db.migratorPool.query('DELETE FROM organization_memberships WHERE user_id = $1', [
       guest.userId,
@@ -237,13 +240,14 @@ describe('the credential tables', () => {
           'rename_space',
           'list_space_members',
           'add_space_member',
+          'add_space_member_by_username',
           'set_space_member_role',
           'remove_space_member',
           'leave_space',
         ],
       ],
     );
-    expect(rows).toHaveLength(21);
+    expect(rows).toHaveLength(22);
     for (const fn of rows) {
       expect(fn.config?.join(), fn.proname).toMatch(/search_path=pg_catalog, public, pg_temp$/);
       expect([fn.open, fn.app, fn.worker], fn.proname).toEqual([false, true, false]);
@@ -258,6 +262,9 @@ describe('the credential tables', () => {
       `SELECT app_audit(NULL, NULL, NULL, 'x', 'x', NULL, NULL)`,
       `SELECT app_end_space_access(NULL, NULL)`,
       `SELECT app_user_space_level(NULL, NULL)`,
+      `SELECT app_shares_space(NULL)`,
+      `SELECT app_lock_space_to_add(NULL)`,
+      `SELECT app_add_member(NULL, NULL, 'owner')`,
     ]) {
       await expect(run(home.ines, sql), sql).rejects.toMatchObject({ code: '42501' });
     }
@@ -419,8 +426,8 @@ describe('administering people', () => {
 });
 
 describe('spaces and their members', () => {
-  const add = (who: Person, space: string, target: { userId: string }, role = 'editor') =>
-    run(who, 'SELECT add_space_member($1, $2, $3)', [space, target.userId, role]);
+  const add = (who: Person, space: string, target: Person, role = 'editor') =>
+    run(who, 'SELECT add_space_member_by_username($1, $2, $3)', [space, target.username, role]);
   const remove = (who: Person, space: string, target: Person) =>
     run(who, 'SELECT remove_space_member($1, $2)', [space, target.userId]);
 
@@ -544,7 +551,9 @@ describe('spaces and their members', () => {
 
   it('refuses a member of another organization', async () => {
     const porto = await sharedSpace(home.lucia);
-    await expect(add(home.lucia, porto, OUTSIDER)).rejects.toMatchObject({ code: 'RB404' });
+    await expect(
+      run(home.lucia, `SELECT add_space_member($1, $2, 'editor')`, [porto, OUTSIDER.userId]),
+    ).rejects.toMatchObject({ code: 'RB404' });
     await expect(
       db.migratorPool.query(
         `INSERT INTO space_memberships (space_id, user_id, role) VALUES ($1, $2, 'reader')`,
@@ -608,9 +617,9 @@ describe('spaces and their members', () => {
 describe('the audit trail', () => {
   it('says who was added to a space only to people in the space', async () => {
     const porto = await sharedSpace(home.lucia, 'Porto trip');
-    await run(home.lucia, `SELECT add_space_member($1, $2, 'editor')`, [
+    await run(home.lucia, `SELECT add_space_member_by_username($1, $2, 'editor')`, [
       porto,
-      home.mariana.userId,
+      home.mariana.username,
     ]);
     const entries = async (who: Person) =>
       (
@@ -646,9 +655,9 @@ describe('the audit trail', () => {
   it('does not reveal what happened in a space once that space is deleted', async () => {
     const porto = await sharedSpace(home.lucia);
     // About a person, like an administrative act, and still nothing to do with an administrator.
-    await run(home.lucia, `SELECT add_space_member($1, $2, 'editor')`, [
+    await run(home.lucia, `SELECT add_space_member_by_username($1, $2, 'editor')`, [
       porto,
-      home.mariana.userId,
+      home.mariana.username,
     ]);
     await db.migratorPool.query('DELETE FROM spaces WHERE id = $1', [porto]);
     const { rows: left } = await db.migratorPool.query(

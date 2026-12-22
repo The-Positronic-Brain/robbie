@@ -42,6 +42,9 @@ const shape = () =>
   );
 
 it('goes up over data in use, refuses to drop a live agent, and goes down and up', async () => {
+  // This file is about 0035, so 0036 is taken off first and again after each way up.
+  const latest = await shape();
+  await migrateDown(db.migratorPool, 1);
   const after = await shape();
   await migrateDown(db.migratorPool, 1);
   const before = await shape();
@@ -69,6 +72,8 @@ it('goes up over data in use, refuses to drop a live agent, and goes down and up
   expect(worker).toMatchObject([{ writes: true }]);
 
   await migrateUp(db.migratorPool);
+  expect(await shape()).toEqual(latest);
+  await migrateDown(db.migratorPool, 1);
   expect(await shape()).toEqual(after);
   expect(await kept()).toEqual(worker);
   expect(await query('SELECT created_by_sp FROM evidence WHERE id = $1', [note!.id])).toEqual([
@@ -144,6 +149,6 @@ it('goes up over data in use, refuses to drop a live agent, and goes down and up
   ]);
 
   await migrateUp(db.migratorPool);
-  expect(await shape()).toEqual(after);
+  expect(await shape()).toEqual(latest);
   expect(await kept()).toEqual(worker);
 });

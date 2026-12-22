@@ -184,6 +184,8 @@ export async function registerAccountRoutes(
 ): Promise<void> {
   const { pool, accounts, broadcaster } = deps;
   const passwordAttempts = new RateLimiter({ limit: 10, windowSeconds: 900 });
+  /* Each answer says whether a name is taken. Never reset by a success, for the same reason. */
+  const usernameAdds = new RateLimiter({ limit: 10, windowSeconds: 900 });
 
   /** Runs one of 0032's functions as the caller. */
   const asCaller = <T>(
@@ -273,7 +275,9 @@ export async function registerAccountRoutes(
     {
       schema: {
         operationId: 'listPeople',
-        description: 'People of the organization one could invite to a space. Not for guests.',
+        description:
+          'You, and the people who share a space with you that is not a personal one. Nobody ' +
+          'else, whatever your organization role. Not for guests.',
         response: { 200: PersonList, 401: ProblemDetails, 403: ProblemDetails },
       },
     },
@@ -494,19 +498,33 @@ export async function registerAccountRoutes(
       schema: {
         operationId: 'addSpaceMember',
         description:
-          'Add a person of the organization to a shared space. For its owners. They see ' +
-          'everything already in it.',
+          'Add a person to a shared space. For its owners. They see everything already in it. ' +
+          'Name them by `user_id` if you already share a space with them, and otherwise by ' +
+          'their exact `username`; exactly one of the two. One 404 for anybody you cannot add. ' +
+          'Attempts by username are limited.',
         params: SpaceParams,
         body: AddSpaceMemberBody,
-        response: { 204: Type.Null(), ...problems },
+        response: { 204: Type.Null(), ...problems, 429: ProblemDetails },
       },
     },
     async (request, reply) => {
       const { spaceId } = request.params as { spaceId: string };
       const body = request.body as AddSpaceMemberBody;
-      await asCaller(request, (client) =>
-        client.query('SELECT add_space_member($1, $2, $3)', [spaceId, body.user_id, body.role]),
-      );
+      await asCaller(request, (client, caller) => {
+        if (body.username === undefined) {
+          return client.query('SELECT add_space_member($1, $2, $3)', [
+            spaceId,
+            body.user_id,
+            body.role,
+          ]);
+        }
+        limit(usernameAdds, caller.userId);
+        return client.query('SELECT add_space_member_by_username($1, $2, $3)', [
+          spaceId,
+          body.username.trim().toLowerCase(),
+          body.role,
+        ]);
+      });
       void reply.code(204);
       return null;
     },

@@ -109,6 +109,13 @@ beforeAll(async () => {
   await app.listen({ port: 0, host: '127.0.0.1' });
   baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   send = sender(app, home.organizationId);
+  // The two already share a space, so every test can add by id without using up username attempts.
+  const first = await send(lucia, 'POST', '/v1/spaces', { name: 'Home', kind: 'home' });
+  const introduced = await send(lucia, 'POST', `/v1/spaces/${first.json().id}/members`, {
+    username: mariana.username,
+    role: 'reader',
+  });
+  expect(introduced.statusCode, introduced.body).toBe(204);
 }, 240_000);
 
 afterAll(async () => {

@@ -12,8 +12,8 @@ import { addPerson } from '../helpers/household.js';
  */
 
 let db: TestDatabase;
-/** Migrations newer than 0032: 0033 to 0035. */
-const SINCE = 3;
+/** Migrations newer than 0032: 0033 to 0036. */
+const SINCE = 4;
 
 beforeAll(async () => {
   db = await startTestDatabase();

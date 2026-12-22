@@ -469,7 +469,11 @@ describe('the SDK', () => {
     const person = as(session.access_token);
 
     const space = await person.createSpace({ name: 'Porto', kind: 'project' });
-    await person.addSpaceMember(space.id, { user_id: home.mariana.userId, role: 'reader' });
+    await person.addSpaceMember(space.id, { username: 'mariana', role: 'reader' });
+    expect((await person.people()).items.map((p) => p.username).sort()).toEqual([
+      'mariana',
+      'sdk-person',
+    ]);
     await person.setSpaceMemberRole(space.id, home.mariana.userId, 'owner');
     expect((await person.renameSpace(space.id, 'Porto 2027')).name).toBe('Porto 2027');
     expect((await person.spaceMembers(space.id)).items.map((m) => m.role)).toEqual([
@@ -477,9 +481,13 @@ describe('the SDK', () => {
       'owner',
     ]);
     await person.leaveSpace(space.id);
-    await as(home.mariana.token).addSpaceMember(space.id, { user_id: userId, role: 'reader' });
+    // Nothing is shared with them any more, so only their username reaches them.
+    await as(home.mariana.token).addSpaceMember(space.id, {
+      username: 'sdk-person',
+      role: 'reader',
+    });
     await as(home.mariana.token).removeSpaceMember(space.id, userId);
-    expect((await person.people()).items.length).toBeGreaterThan(3);
+    expect((await person.people()).items.map((p) => p.id)).toEqual([userId]);
     await person.changePassword({
       current_password: PASSWORD,
       new_password: 'yet another passphrase',
