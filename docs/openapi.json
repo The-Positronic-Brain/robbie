@@ -8039,6 +8039,7 @@
                   "type": "object",
                   "required": [
                     "mission",
+                    "version",
                     "revision",
                     "open_loops",
                     "recent_decisions",
@@ -8225,8 +8226,12 @@
                         }
                       }
                     },
+                    "version": {
+                      "description": "Aggregate version. Send it as `expected_version` in the next command.",
+                      "type": "integer"
+                    },
                     "revision": {
-                      "description": "Aggregate version; also the context-cache key.",
+                      "description": "Journal position the mission was last touched at; the context-cache key, accepted as `known_revision`. Not an `expected_version`.",
                       "type": "integer"
                     },
                     "open_loops": {
