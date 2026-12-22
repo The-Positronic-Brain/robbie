@@ -598,6 +598,35 @@ describe('mission commands in the client-commands batch', () => {
     expect(stale.json().results[0].problem.status).toBe(409);
   });
 
+  it('gives a snapshot whose version, not its revision, moves the mission', async () => {
+    const missionId = await createMission('Opened, then started');
+    // Something linked to the mission moves the journal position and leaves the version alone.
+    await post('/v1/open-loops', {
+      client_command_id: crypto.randomUUID(),
+      space_id: SPACE,
+      mission_id: missionId,
+      question: 'Who books Porto?',
+      loop_type: 'question',
+    });
+    const opened = await app.inject({
+      method: 'GET',
+      url: `/v1/missions/${missionId}?space_ids=${SPACE}`,
+      headers: asUser(aliceToken),
+    });
+    const snapshot = opened.json() as { version: number; revision: number };
+    expect(snapshot.version).toBe(await versionOf(missionId));
+    expect(snapshot.revision).toBeGreaterThan(snapshot.version);
+
+    const moved = await batch([
+      envelope(
+        'mission.transition',
+        { mission_id: missionId, to_state: 'active' },
+        { expected_version: snapshot.version },
+      ),
+    ]);
+    expect(moved.json().results[0].status).toBe('accepted');
+  });
+
   it('returns the version of a mission created directly, too', async () => {
     const res = await post('/v1/missions', {
       client_command_id: crypto.randomUUID(),

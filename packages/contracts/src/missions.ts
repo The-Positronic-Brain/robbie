@@ -225,7 +225,14 @@ export type TimelineEntry = Static<typeof TimelineEntry>;
  */
 export const MissionSnapshot = Type.Object({
   mission: Mission,
-  revision: Type.Integer({ description: 'Aggregate version; also the context-cache key.' }),
+  version: Type.Integer({
+    description: 'Aggregate version. Send it as `expected_version` in the next command.',
+  }),
+  revision: Type.Integer({
+    description:
+      'Journal position the mission was last touched at; the context-cache key, accepted as ' +
+      '`known_revision`. Not an `expected_version`.',
+  }),
   open_loops: Type.Array(
     Type.Object({
       id: Uuid,

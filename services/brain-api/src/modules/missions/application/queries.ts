@@ -30,6 +30,19 @@ export async function getMissionSnapshot(
   missionId: string,
 ): Promise<MissionSnapshot> {
   return withTenantTransaction(pool, ctx, async (client) => {
+    /**
+     * The aggregate version a command on this mission names as `expected_version`. It is not
+     * `revision` below, which is a journal position and moves with anything linked to the mission.
+     *
+     * Read before the row: a move landing in between then costs a refused command, never a
+     * command accepted against a state the person did not see.
+     */
+    const version = await client.query<{ version: number }>(
+      `SELECT version FROM aggregate_versions
+       WHERE aggregate_type = 'mission' AND aggregate_id = $1`,
+      [missionId],
+    );
+
     const mission = await client.query<Record<string, unknown>>(
       `SELECT id, organization_id, space_id, intent_id, title, objective, definition_of_done,
               state, state_reason, priority, due_at, closed_at, created_by, created_at,
@@ -126,6 +139,7 @@ export async function getMissionSnapshot(
 
     return {
       mission: row,
+      version: version.rows[0]?.version ?? 0,
       revision: Number(revision.rows[0]?.revision ?? 0),
       open_loops: openLoops.rows,
       recent_decisions: decisions.rows,

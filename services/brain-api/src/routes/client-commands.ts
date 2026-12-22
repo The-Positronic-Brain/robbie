@@ -467,7 +467,7 @@ export async function registerClientCommandRoutes(app: FastifyInstance, deps: De
             status: 400,
             detail:
               'mission.transition in the batch requires expected_version: the mission version ' +
-              'the client last saw (the `version` of mission.create, or `revision` of the snapshot).',
+              'the client last saw (the `version` of mission.create, or of the snapshot).',
           });
           continue;
         }
