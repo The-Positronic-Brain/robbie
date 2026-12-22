@@ -12,7 +12,7 @@ import type {
 import { decodeCursor, encodeCursor } from '../../../platform/keyset-cursor.js';
 import { notFound } from '../../../platform/problem.js';
 import type { QueryContext } from './queries.js';
-import { SELECT_NOTE, loadSpaceSuggester, type NoteRow } from './suggestions.js';
+import { OPEN_STATES, SELECT_NOTE, loadSpaceSuggester, type NoteRow } from './suggestions.js';
 
 /** Reads of the link between notes and missions (ADR 0027), from both ends. */
 
@@ -37,10 +37,12 @@ export async function listLinkedNotes(
     created_at: string;
     linked_at: string;
     linked_by: string | null;
+    decision_version: number;
     count: number;
   }>(
     `SELECT e.id AS evidence_id, COALESCE(e.title, e.auto_title) AS title, e.kind, e.created_at,
-            l.decided_at AS linked_at, l.decided_by AS linked_by, count(*) OVER ()::int AS count
+            l.decided_at AS linked_at, l.decided_by AS linked_by,
+            l.version AS decision_version, count(*) OVER ()::int AS count
        FROM mission_evidence l JOIN evidence e ON e.id = l.evidence_id
       WHERE l.mission_id = $1 AND l.standing = 'confirmed' AND e.deleted_at IS NULL
       ORDER BY e.created_at DESC, e.id DESC
@@ -137,7 +139,9 @@ export async function suggestNotesFor(
   return notes
     .flatMap((note): SuggestedNote[] => {
       const match = suggested.get(note.id)?.find((s) => s.mission_id === mission.id);
-      return match ? [{ ...describe(note), reason: match.reason }] : [];
+      return match
+        ? [{ ...describe(note), reason: match.reason, decision_version: match.decision_version }]
+        : [];
     })
     .sort((a, b) => SUGGESTION_RANK[a.reason.kind] - SUGGESTION_RANK[b.reason.kind])
     .slice(0, MAX_SUGGESTED_NOTES);
@@ -165,9 +169,16 @@ export async function getNoteMissions(
     if (!note) throw notFound();
     const confirmed = await client.query<NoteMissions['confirmed'][number]>(
       `SELECT m.id AS mission_id, m.title, m.state, l.decided_at AS linked_at,
-              l.decided_by AS linked_by
+              l.decided_by AS linked_by, l.version AS decision_version
          FROM mission_evidence l JOIN missions m ON m.id = l.mission_id AND m.deleted_at IS NULL
         WHERE l.evidence_id = $1 AND l.standing = 'confirmed'
+        ORDER BY l.decided_at DESC, m.id`,
+      [evidenceId],
+    );
+    const dismissed = await client.query<NoteMissions['dismissed'][number]>(
+      `SELECT m.id AS mission_id, m.title, m.state, l.version AS decision_version
+         FROM mission_evidence l JOIN missions m ON m.id = l.mission_id AND m.deleted_at IS NULL
+        WHERE l.evidence_id = $1 AND l.standing = 'dismissed'
         ORDER BY l.decided_at DESC, m.id`,
       [evidenceId],
     );
@@ -176,6 +187,7 @@ export async function getNoteMissions(
     return {
       evidence_id: note.id,
       confirmed: confirmed.rows,
+      dismissed: dismissed.rows,
       suggested: suggested?.get(note.id) ?? [],
     };
   });
@@ -197,32 +209,42 @@ export async function listMissionSuggestions(
   const after = options.cursor === undefined ? null : decodeCursor(options.cursor);
   const spaceIds = [...new Set(ctx.spaceIds)];
   return withTenantTransaction(pool, ctx, async (client) => {
-    const spaces = new Map<string, NonNullable<Awaited<ReturnType<typeof loadSpaceSuggester>>>>();
-    for (const spaceId of spaceIds) {
-      const space = await loadSpaceSuggester(client, ctx.organizationId, spaceId, spaceIds.length);
-      if (space) spaces.set(spaceId, space);
-    }
-    if (spaces.size === 0) return { items: [], next_cursor: null };
-
+    const open = await client.query<{ space_id: string }>(
+      `SELECT DISTINCT space_id FROM missions
+        WHERE organization_id = $1 AND space_id = ANY($2::uuid[]) AND state = ANY($3::text[])
+          AND deleted_at IS NULL`,
+      [ctx.organizationId, spaceIds, OPEN_STATES],
+    );
+    // The newest of each space through its index, then the newest of those: asked for all spaces
+    // at once, every note in them would be read to be sorted.
     const { rows } = await client.query<NoteRow>(
       `${SELECT_NOTE}
-        WHERE e.organization_id = $1 AND e.space_id = ANY($2::uuid[]) AND e.deleted_at IS NULL
-          AND ($3::timestamptz IS NULL OR (e.created_at, e.id) < ($3::timestamptz, $4::uuid))
-        ORDER BY e.created_at DESC, e.id DESC
-        LIMIT $5`,
+         JOIN (SELECT n.id FROM unnest($2::uuid[]) AS s(id)
+                CROSS JOIN LATERAL (
+                  SELECT e.id, e.created_at FROM evidence e
+                   WHERE e.organization_id = $1 AND e.space_id = s.id AND e.deleted_at IS NULL
+                     AND ($3::timestamptz IS NULL
+                          OR (e.created_at, e.id) < ($3::timestamptz, $4::uuid))
+                   ORDER BY e.created_at DESC, e.id DESC LIMIT $5
+                ) n
+                ORDER BY n.created_at DESC, n.id DESC LIMIT $5) page ON page.id = e.id
+        ORDER BY e.created_at DESC, e.id DESC`,
       [
         ctx.organizationId,
-        [...spaces.keys()],
+        open.rows.map((row) => row.space_id),
         after?.createdAt ?? null,
         after?.id ?? null,
         NOTES_PER_PAGE + 1,
       ],
     );
     const notes = rows.slice(0, NOTES_PER_PAGE);
+    // Only the spaces this page has notes of, and they divide one budget between them.
+    const inPage = [...new Set(notes.map((note) => note.space_id))];
     const suggested = new Map<string, NoteMissions['suggested']>();
-    for (const [spaceId, space] of spaces) {
-      const found = await space.suggestFor(notes.filter((note) => note.space_id === spaceId));
-      for (const [id, missions] of found) suggested.set(id, missions);
+    for (const spaceId of inPage) {
+      const space = await loadSpaceSuggester(client, ctx.organizationId, spaceId, inPage.length);
+      const found = await space?.suggestFor(notes.filter((note) => note.space_id === spaceId));
+      for (const [id, missions] of found ?? []) suggested.set(id, missions);
     }
 
     const items: MissionSuggestionList['items'] = [];

@@ -34,6 +34,16 @@ export async function getMissionSnapshot(
 ): Promise<MissionSnapshot> {
   return withTenantTransaction(pool, ctx, async (client) => {
     /**
+     * The same definition the context compiler uses: the journal position this mission was
+     * last touched at. Two notions of "revision" would be worse than one imperfect one — a
+     * client passing a snapshot revision back as `known_revision` must get a correct delta.
+     *
+     * First of all: a change landing between two of these reads then makes the revision too old,
+     * which costs a refresh, never too new, which would hide it.
+     */
+    const revision = await missionRevision(client, missionId);
+
+    /**
      * The aggregate version a command on this mission names as `expected_version`. It is not
      * `revision` below, which is a journal position and moves with anything linked to the mission.
      *
@@ -56,13 +66,6 @@ export async function getMissionSnapshot(
     );
     const row = mission.rows[0];
     if (!row) throw notFound();
-
-    /**
-     * The same definition the context compiler uses: the journal position this mission was
-     * last touched at. Two notions of "revision" would be worse than one imperfect one — a
-     * client passing a snapshot revision back as `known_revision` must get a correct delta.
-     */
-    const revision = await missionRevision(client, missionId);
 
     const openLoops = await client.query<Record<string, unknown>>(
       `SELECT id, question, loop_type, blocked_on, due_at, proposed_answer, proposed_at

@@ -49,7 +49,8 @@ export interface CommandInput<P = unknown> {
 export interface HandlerOutcome<R = unknown> {
   aggregateType: string;
   aggregateId: string;
-  events: { type: string; payload: unknown }[];
+  /** `missionId` on one event overrides the outcome's, for a change that touches several. */
+  events: { type: string; payload: unknown; missionId?: string }[];
   jobs?: { type: string; payload: unknown }[];
   audit: { action: string; resourceType: string; resourceId: string | null; detail?: unknown };
   result: R;
@@ -186,6 +187,21 @@ export async function executeCommand<P, R>(
       if (!commandId) throw new Error('Failed to record command');
 
       // Step 7 — events. Spec §3.3: every relevant mutation produces one.
+      //
+      // One command of a space at a time from here to the commit. A sequence is allocated when
+      // the row is inserted, not when it is committed, so without this 101 could be visible
+      // before 100, and whoever had read up to 101 would never learn of 100: a mission's
+      // revision is the highest sequence that touched it, and everything that touches it is in
+      // its space. The lock is on the space rather than on the missions affected because which
+      // those are can itself be changing: a claim is accepted while its note is being linked.
+      //
+      // No deadlock can start here. It is the last lock a command takes, after the handler's row
+      // locks and the aggregate's, and what follows only inserts rows of its own.
+      if (aggregateHint.events.length > 0) {
+        await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('journal:' || $1, 0))`, [
+          input.spaceId,
+        ]);
+      }
       const eventIds: string[] = [];
       const published: CommandOutput<R>['published'] = [];
       for (const event of aggregateHint.events) {
@@ -205,7 +221,7 @@ export async function executeCommand<P, R>(
             commandId,
             input.actor.id,
             JSON.stringify(event.payload),
-            aggregateHint.missionId ?? null,
+            event.missionId ?? aggregateHint.missionId ?? null,
           ],
         );
         const inserted = row.rows[0];

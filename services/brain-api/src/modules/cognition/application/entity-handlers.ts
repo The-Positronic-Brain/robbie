@@ -36,7 +36,7 @@ interface EntityRow {
  * what makes concurrent opposite merges safe; taking it here as well means the lock is always
  * the first one a command holds, so no two commands can wait on each other.
  */
-async function lockSpaceEntities(client: TenantClient, spaceId: string): Promise<void> {
+export async function lockSpaceEntities(client: TenantClient, spaceId: string): Promise<void> {
   await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('entities-merge:' || $1, 0))`, [
     spaceId,
   ]);
@@ -148,6 +148,37 @@ function cleanName(raw: string): { name: string; key: string } {
   return { name, key };
 }
 
+/**
+ * One event for each mission that is about [entityId] or anything it is one with, so the missions'
+ * revisions move: what a mission is about, and what it is called, has just changed for whoever
+ * holds an older snapshot (ADR 0027). Call it while the group is whole, so after a merge and
+ * before a split. The lock above keeps a mission from being tied to the group meanwhile.
+ */
+async function tellMissions(
+  client: TenantClient,
+  entityId: string,
+): Promise<{ type: string; payload: unknown; missionId: string }[]> {
+  const { rows } = await client.query<{ mission_id: string }>(
+    `WITH RECURSIVE up(id, merged_into) AS (
+       SELECT id, merged_into FROM entities WHERE id = $1
+       UNION
+       SELECT p.id, p.merged_into FROM up JOIN entities p ON p.id = up.merged_into
+     ), member(id) AS (
+       SELECT id FROM up WHERE merged_into IS NULL
+       UNION
+       SELECT e.id FROM member m JOIN entities e ON e.merged_into = m.id
+     )
+     SELECT DISTINCT t.mission_id FROM mission_entities t JOIN member m ON m.id = t.entity_id
+      ORDER BY t.mission_id`,
+    [entityId],
+  );
+  return rows.map(({ mission_id }) => ({
+    type: 'mission.entities_changed',
+    payload: { mission_id, entity_id: entityId },
+    missionId: mission_id,
+  }));
+}
+
 // ---------------------------------------------------------------------------------------------
 
 export interface MergeEntityPayload {
@@ -183,7 +214,10 @@ export async function mergeEntityHandler(
   return {
     aggregateType: 'entity',
     aggregateId: sourceId,
-    events: [{ type: 'entity.merged', payload: { source_id: sourceId, target_id: targetId } }],
+    events: [
+      { type: 'entity.merged', payload: { source_id: sourceId, target_id: targetId } },
+      ...(await tellMissions(client, sourceId)),
+    ],
     audit: {
       action: 'entity.merge',
       resourceType: 'entity',
@@ -250,6 +284,7 @@ export async function splitEntityHandler(
   if (!row) throw notFound();
   if (row.merged_into === null) throw conflict('That entity is not another name for anything.');
   await refuseSplitThatStrandsAName(client, input.spaceId, row);
+  const missionEvents = await tellMissions(client, entityId);
   const updated = await client.query(
     `UPDATE entities SET merged_into = NULL, updated_at = now() WHERE id = $1`,
     [entityId],
@@ -260,6 +295,7 @@ export async function splitEntityHandler(
     aggregateId: entityId,
     events: [
       { type: 'entity.split', payload: { entity_id: entityId, former_root_id: row.merged_into } },
+      ...missionEvents,
     ],
     audit: {
       action: 'entity.split',
@@ -290,7 +326,13 @@ export async function addEntityNameHandler(
     aggregateType: 'entity',
     aggregateId: root.id,
     events: registered.created
-      ? [{ type: 'entity.name_added', payload: { entity_id: root.id, name_id: registered.nameId } }]
+      ? [
+          {
+            type: 'entity.name_added',
+            payload: { entity_id: root.id, name_id: registered.nameId },
+          },
+          ...(await tellMissions(client, root.id)),
+        ]
       : [],
     audit: {
       action: 'entity.add_name',
@@ -331,6 +373,7 @@ export async function renameEntityHandler(
     aggregateId: root.id,
     events: [
       { type: 'entity.renamed', payload: { entity_id: root.id, name_id: registered.nameId } },
+      ...(await tellMissions(client, root.id)),
     ],
     audit: {
       action: 'entity.rename',

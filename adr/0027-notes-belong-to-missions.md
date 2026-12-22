@@ -17,8 +17,13 @@ name differently from one note to the next, and many notes never say the name, o
 **A link between a note and a mission is a fact a person states.** `mission_evidence` holds one row
 per (mission, note) with a standing: `confirmed` or `dismissed`, who decided and when. A note can be
 in several missions. Both ends are in the same space, enforced by the database. An agent cannot
-write one (ADR 0023). Existing `evidence.mission_id` values become confirmed links, and a capture
-made for a mission creates one; the column stays as a record of the capture.
+write one (ADR 0023). A capture a person makes for a mission creates one, and the ones they made
+before become confirmed links; text an agent captured, and imports from before, do not. The column
+stays as a record of the capture.
+
+**A newer decision is not undone by an older one.** Each pair counts its decisions. A client says which
+one the person was looking at, and is refused with a 409 when there has been another; a client that
+does not say is refused when it issued the command before the decision that stands.
 
 **A person can say what a mission is about.** `mission_entities` ties a mission to entities of its
 space, also only by a person. It is the strongest signal for suggestions.
@@ -51,7 +56,9 @@ person's decision (ADR 0025).
 ## Consequences
 
 - Linking and unlinking change what an agent is given, so both write mission events and move the
-  mission's revision.
+  mission's revision. So do merges, splits and names of an entity the mission is about.
+- Commands of one space write their events one at a time, so a revision never hides an earlier one that
+  committed later.
 - A note in a personal space cannot be linked to a mission in a shared one: that would reveal it.
 - A suggestion that is wrong costs one tap. One that is missing costs a search, so the manual path is
   always present and never depends on the suggestions.

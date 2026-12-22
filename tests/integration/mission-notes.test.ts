@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { ContextPack, MissionSnapshot, NoteMissions } from '@robbie-brain/contracts';
 import { hashPayload } from '@robbie-brain/domain';
 import { compileContext } from '../../services/brain-api/src/modules/context/application/compiler.js';
@@ -213,6 +213,7 @@ describe('linking', () => {
       mission_id: id,
       evidence_id: evidence,
       linked: true,
+      decision_version: 1,
       status: 'accepted',
     });
     const { revision } = await snapshot(id);
@@ -379,6 +380,274 @@ describe('linking', () => {
   });
 });
 
+describe('a decision that arrives late', () => {
+  const version = (id: string, evidence: string) =>
+    one<{ standing: string; version: number; decided_by: string }>(
+      `SELECT standing, version, decided_by FROM mission_evidence
+        WHERE mission_id = $1 AND evidence_id = $2`,
+      [id, evidence],
+    );
+  const queued = (
+    verb: string,
+    id: string,
+    evidence: string,
+    { seen, minutesAgo = 0 }: { seen?: number; minutesAgo?: number } = {},
+  ) => ({
+    ...envelope(`mission.${verb}_note`, {
+      mission_id: id,
+      evidence_id: evidence,
+      ...(seen !== undefined ? { expected_decision_version: seen } : {}),
+    }),
+    issued_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+  });
+  const refused = { status: 'rejected', retryable: false, problem: { status: 409 } };
+
+  it('does not undo a newer one, in either direction', async () => {
+    const id = await mission();
+    const evidence = await note('Halcyon pesa 900');
+    const [suggested] = (await missionsOf(evidence)).suggested;
+    expect(suggested).toMatchObject({ mission_id: id, decision_version: 0 });
+
+    // Lucia, without a signal, links what Mariana refuses meanwhile.
+    await decide('dismiss', id, evidence, mariana);
+    expect((await batch([queued('link', id, evidence, { seen: 0 })]))[0]).toMatchObject(refused);
+    expect((await missionsOf(evidence)).dismissed).toMatchObject([
+      { mission_id: id, decision_version: 1 },
+    ]);
+    expect((await batch([queued('link', id, evidence, { seen: 1 })]))[0]).toMatchObject({
+      status: 'accepted',
+    });
+    expect((await snapshot(id)).linked_notes[0]!.decision_version).toBe(2);
+    expect((await missionsOf(evidence)).confirmed[0]!.decision_version).toBe(2);
+
+    // Out and in again by Mariana: it looks as Lucia saw it, and is not the same decision.
+    await decide('unlink', id, evidence, mariana);
+    await link(id, evidence, mariana);
+    const { revision } = await snapshot(id);
+    for (const verb of ['unlink', 'dismiss']) {
+      const [late] = await batch([queued(verb, id, evidence, { seen: 2 })]);
+      expect(late).toMatchObject(refused);
+    }
+    expect((await snapshot(id)).revision).toBe(revision);
+    expect(await version(id, evidence)).toEqual({
+      standing: 'confirmed',
+      version: 4,
+      decided_by: mariana.userId,
+    });
+    // The same on the single routes.
+    const direct = await send(lucia, 'POST', `/v1/missions/${id}/notes/${evidence}/unlink`, {
+      client_command_id: randomUUID(),
+      expected_decision_version: 2,
+    });
+    expect(direct.statusCode).toBe(409);
+  });
+
+  it('is accepted when it says what already stands', async () => {
+    const id = await mission();
+    const evidence = await note('Halcyon pesa 900');
+    await link(id, evidence, mariana);
+    const [late] = await batch([queued('link', id, evidence, { seen: 0, minutesAgo: 5 })]);
+    expect(late).toMatchObject({ status: 'accepted', result: { decisionVersion: 1 } });
+    expect((await version(id, evidence)).decided_by).toBe(mariana.userId);
+  });
+
+  it('is judged by its time when the client does not say what it saw', async () => {
+    const id = await mission();
+    const evidence = await note('Halcyon pesa 900');
+    await decide('dismiss', id, evidence, mariana);
+    expect((await batch([queued('link', id, evidence, { minutesAgo: 5 })]))[0]).toMatchObject(
+      refused,
+    );
+    expect((await batch([queued('link', id, evidence)]))[0]).toMatchObject({ status: 'accepted' });
+    expect((await batch([queued('unlink', id, evidence, { minutesAgo: 5 })]))[0]).toMatchObject(
+      refused,
+    );
+    // A queue of one's own drains in order, however late, with either way of saying it.
+    const other = await note('Halcyon pesa 800');
+    const drained = await batch([
+      queued('link', id, other, { minutesAgo: 9 }),
+      queued('unlink', id, other, { minutesAgo: 8 }),
+      queued('link', id, other, { minutesAgo: 7, seen: 2 }),
+      queued('unlink', id, other, { minutesAgo: 6, seen: 3 }),
+    ]);
+    expect(drained.map((r) => r.status)).toEqual(Array(4).fill('accepted'));
+    expect(await version(id, other)).toMatchObject({ standing: 'dismissed', version: 4 });
+    // A clock that runs ahead cannot make a decision that nobody can change.
+    await batch([queued('link', id, other, { minutesAgo: -600 })]);
+    expect((await batch([queued('unlink', id, other)]))[0]).toMatchObject({ status: 'accepted' });
+  });
+
+  it('does not cost a queued capture its words', async () => {
+    const id = await mission();
+    const evidence = await note('Halcyon pesa 900');
+    await decide('dismiss', id, evidence, mariana);
+    const again = {
+      ...envelope('capture.create', { kind: 'text', text: 'Halcyon pesa 900', mission_id: id }),
+      issued_at: new Date(Date.now() - 60_000).toISOString(),
+    };
+    expect((await batch([again]))[0]).toMatchObject({ status: 'accepted' });
+    expect(linkedIds(await snapshot(id))).toEqual([]);
+  });
+
+  it('takes one of two that are given at once', async () => {
+    const id = await mission();
+    const evidence = await note('Halcyon pesa 900');
+    const [a, b] = await Promise.all([
+      batch([queued('link', id, evidence, { seen: 0 })]),
+      batch([queued('dismiss', id, evidence, { seen: 0 })], mariana),
+    ]);
+    expect([a[0]!.status, b[0]!.status].sort()).toEqual(['accepted', 'rejected']);
+  });
+});
+
+describe('the revision', () => {
+  it('never hides a change that commits after a later one was read', async () => {
+    const id = await mission();
+    const [a, b] = [await note('Medidas del larguero'), await note('Medidas del ala')];
+    await link(id, a);
+    const proposed = await claim('El larguero mide 1200', [a], {}, false);
+
+    // Hold the acceptance open after its event has its place in the journal: it waits to record
+    // its idempotency key, which this transaction has written and not committed.
+    const commandId = randomUUID();
+    const hold = await db.migratorPool.connect();
+    onTestFinished(() => hold.release(true));
+    await hold.query('BEGIN');
+    await hold.query(
+      `INSERT INTO idempotency_keys (organization_id, client_command_id, space_id, payload_hash,
+                                     command_id, result)
+       SELECT organization_id, $2, space_id, payload_hash, command_id, result
+         FROM idempotency_keys WHERE organization_id = $1 AND space_id = $3 LIMIT 1`,
+      [home.organizationId, commandId, shared],
+    );
+    // An injected request starts when it is awaited, so `then` starts it.
+    const accepting = send(lucia, 'POST', `/v1/claims/${proposed}/accept`, {
+      client_command_id: commandId,
+    }).then((r) => r);
+    const waiting = async () =>
+      (
+        await one<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+          [],
+        )
+      ).n;
+    const until = async (n: number) => {
+      for (let i = 0; i < 200 && (await waiting()) < n; i++) {
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      expect(await waiting()).toBe(n);
+    };
+    await until(1);
+    // Another change to the mission does not get ahead of it.
+    const linking = link(id, b).then((r) => r);
+    await until(2);
+    const before = await compile(id);
+    expect(linkedClaims(before)).toEqual([]);
+    await hold.query('ROLLBACK');
+    expect((await accepting).statusCode).toBe(200);
+    expect((await linking).statusCode).toBe(200);
+    const after = await compile(id);
+    expect(after.revision).toBeGreaterThan(before.revision);
+    expect(linkedClaims(after)).toEqual([proposed]);
+    const order = await db.migratorPool.query<{ event_type: string }>(
+      `SELECT event_type FROM events WHERE space_id = $1 ORDER BY sequence DESC LIMIT 2`,
+      [shared],
+    );
+    expect(order.rows.map((r) => r.event_type)).toEqual(['mission.note_linked', 'claim.accepted']);
+  });
+
+  it('moves when a claim of the mission falls into doubt from outside it', async () => {
+    const id = await mission();
+    const evidence = await note('Medidas');
+    const premise = await claim('El tubo es de 8', [evidence]);
+    await claim('El larguero entra en el tubo', [evidence], {
+      mission_id: id,
+      depends_on: [premise],
+    });
+    const { revision } = await snapshot(id);
+    await send(lucia, 'POST', `/v1/claims/${premise}/retract`, {
+      client_command_id: randomUUID(),
+      reason: 'Era de 10',
+    });
+    expect((await snapshot(id)).revision).toBeGreaterThan(revision);
+  });
+
+  it('moves when what the mission is about is merged, split or renamed', async () => {
+    const [byName, byTarget, other] = [await mission(), await mission(), await mission()];
+    const [halcion, halcyon] = [await entity('Halcion'), await entity('Halcyon')];
+    await setEntities(byName, [halcion]);
+    await setEntities(byTarget, [halcyon]);
+    await setEntities(other, [await entity('Meridian')]);
+    const untouched = (await snapshot(other)).revision;
+    const act = (path: string, body: object = {}) =>
+      send(lucia, 'POST', `/v1/entities/${path}`, {
+        client_command_id: randomUUID(),
+        space_id: shared,
+        ...body,
+      });
+    for (const change of [
+      () => act(`${halcion}/merge`, { target_id: halcyon }),
+      () => act(`${halcyon}/rename`, { name: 'Halcyon Uno' }),
+      () => act(`${halcion}/split`),
+    ]) {
+      const before = [await snapshot(byName), await snapshot(byTarget)];
+      const done = await change();
+      expect(done.statusCode, done.body).toBe(200);
+      const after = [await snapshot(byName), await snapshot(byTarget)];
+      expect(after[1]!.revision).toBeGreaterThan(before[1]!.revision);
+      // Renaming the target is no longer about the first once they are apart; here they are one.
+      expect(after[0]!.revision).toBeGreaterThan(before[0]!.revision);
+      expect(after.map((s) => s.version)).toEqual(before.map((s) => s.version));
+    }
+    expect((await snapshot(byName)).entities.map((e) => e.name)).toEqual(['Halcion']);
+    expect((await snapshot(other)).revision).toBe(untouched);
+  });
+
+  it('is written by many kinds of command at once without one waiting on another for ever', async () => {
+    const id = await mission();
+    const notes = await Promise.all([0, 1, 2, 3].map((i) => note(`Medida ${i} de Halcyon`)));
+    const claims: string[] = [];
+    for (const n of notes) claims.push(await claim(`Dato sobre ${n}`, [n], { mission_id: id }));
+    const [x, y] = [await entity('Halcion'), await entity('Halcyon')];
+    const answers = [];
+    for (let round = 0; round < 6; round++) {
+      const { version } = await snapshot(id);
+      const to_state = round % 2 === 0 ? 'active' : 'blocked';
+      answers.push(
+        ...(await Promise.all([
+          ...notes.map((n) => (round % 2 === 0 ? link(id, n) : decide('unlink', id, n, mariana))),
+          send(lucia, 'POST', `/v1/missions/${id}/transitions`, {
+            client_command_id: randomUUID(),
+            to_state,
+            reason: 'Falta el pegante',
+            expected_version: version,
+          }),
+          setEntities(id, round % 2 === 0 ? [x] : [y]),
+          send(mariana, 'POST', `/v1/entities/${x}/${round % 2 === 0 ? 'merge' : 'split'}`, {
+            client_command_id: randomUUID(),
+            space_id: shared,
+            target_id: y,
+          }),
+          ...(claims[round]
+            ? [
+                send(lucia, 'POST', `/v1/claims/${claims[round]}/retract`, {
+                  client_command_id: randomUUID(),
+                  reason: 'No era así',
+                }),
+              ]
+            : []),
+          claim(`Otro dato ${round}`, [notes[0]!], { mission_id: id }).then(() => null),
+          capture({ text: `Al vuelo ${round}`, mission_id: id }),
+        ])),
+      );
+    }
+    for (const answer of answers) {
+      if (answer) expect(answer.statusCode, answer.body).toBeLessThan(300);
+    }
+  });
+});
+
 describe('capturing for a mission', () => {
   it('links a typed note, and one that was already there', async () => {
     const id = await mission();
@@ -392,6 +661,15 @@ describe('capturing for a mission', () => {
     const again = await capture({ text: 'El ala quedó recta', mission_id: id });
     expect(again.json().evidence_id).toBe(before);
     expect(linkedIds(await snapshot(id))).toEqual([evidence, before].sort());
+  });
+
+  it('keeps an agent’s text without letting the agent choose the mission', async () => {
+    const id = await mission();
+    // The credential is Lucia's; `model` is what the MCP server declares (ADR 0024).
+    const evidence = await note('Halcyon pesa 900', { source_type: 'model', mission_id: id });
+    const seen = await snapshot(id);
+    expect(linkedIds(seen)).toEqual([]);
+    expect(suggestedIds(seen)).toEqual([evidence]);
   });
 
   it('refuses a mission of another space and keeps nothing', async () => {
@@ -588,6 +866,13 @@ describe('suggestions', () => {
       `/v1/mission-suggestions?space_ids=${shared}&cursor=nonsense`,
     );
     expect(bad.statusCode).toBe(400);
+
+    // Bounded, whoever's the spaces are; the same one twice counts once.
+    const naming = (ids: string[]) =>
+      send(lucia, 'GET', `/v1/mission-suggestions?space_ids=${ids.join(',')}`);
+    const many = Array.from({ length: 10 }, () => randomUUID());
+    expect((await naming([...many, many[0]!])).statusCode).toBe(200);
+    expect((await naming([...many, shared])).statusCode).toBe(400);
   });
 
   it('are written nowhere', async () => {

@@ -376,12 +376,23 @@ export class RobbieClient {
   }
 
   // -- notes that belong to missions (ADR 0027) -------------------------------
+  //
+  // Pass the `decision_version` read with the note or the suggestion: a decision somebody has
+  // taken since then rejects with a 409 instead of being overwritten.
 
   /** Say that a note belongs to a mission of the same space. Repeating it changes nothing. */
-  linkNote(missionId: string, evidenceId: string, commandId?: string): Promise<MissionNoteResult> {
+  linkNote(
+    missionId: string,
+    evidenceId: string,
+    commandId?: string,
+    expectedDecisionVersion?: number,
+  ): Promise<MissionNoteResult> {
     return this.#request('POST', `/v1/missions/${missionId}/notes`, {
       client_command_id: commandId ?? uuid(),
       evidence_id: evidenceId,
+      ...(expectedDecisionVersion !== undefined
+        ? { expected_decision_version: expectedDecisionVersion }
+        : {}),
     });
   }
 
@@ -390,9 +401,13 @@ export class RobbieClient {
     missionId: string,
     evidenceId: string,
     commandId?: string,
+    expectedDecisionVersion?: number,
   ): Promise<MissionNoteResult> {
     return this.#request('POST', `/v1/missions/${missionId}/notes/${evidenceId}/unlink`, {
       client_command_id: commandId ?? uuid(),
+      ...(expectedDecisionVersion !== undefined
+        ? { expected_decision_version: expectedDecisionVersion }
+        : {}),
     });
   }
 
@@ -401,9 +416,13 @@ export class RobbieClient {
     missionId: string,
     evidenceId: string,
     commandId?: string,
+    expectedDecisionVersion?: number,
   ): Promise<MissionNoteResult> {
     return this.#request('POST', `/v1/missions/${missionId}/notes/${evidenceId}/dismiss`, {
       client_command_id: commandId ?? uuid(),
+      ...(expectedDecisionVersion !== undefined
+        ? { expected_decision_version: expectedDecisionVersion }
+        : {}),
     });
   }
 

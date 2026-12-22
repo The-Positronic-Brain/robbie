@@ -10,7 +10,11 @@ import type { TenantClient } from '@robbie-brain/db';
  * is an event of the claim, which knows nothing of the missions its note was linked to. Without
  * them a claim could be withdrawn and an agent told that nothing had changed. The same goes for
  * a contradiction flagged on one, and for a premise beneath one that falls, which puts it in
- * doubt.
+ * doubt. Both can also happen to the mission's own claims from outside it.
+ *
+ * The command bus lets one command of a space at a time write its events, so a later commit
+ * always has the higher sequence. Read the revision BEFORE what it describes: a change landing in
+ * between then shows up as a newer revision next time, instead of hiding behind this one.
  *
  * Unlinking a note takes its events out of the second source and is itself a later event of the
  * first, so the revision never goes back.
@@ -21,6 +25,8 @@ export async function missionRevision(client: TenantClient, missionId: string): 
        SELECT s.claim_id
          FROM mission_evidence l JOIN claim_support s ON s.evidence_id = l.evidence_id
         WHERE l.mission_id = $1 AND l.standing = 'confirmed'
+       UNION
+       SELECT id FROM claims WHERE mission_id = $1
        UNION
        SELECT d.depends_on_claim_id
          FROM claim_ids c JOIN claim_dependencies d ON d.dependent_claim_id = c.id

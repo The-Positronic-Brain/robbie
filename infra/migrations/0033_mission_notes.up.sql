@@ -29,9 +29,11 @@ CREATE TABLE mission_evidence (
   mission_id       uuid NOT NULL,
   evidence_id      uuid NOT NULL,
   standing         text NOT NULL CHECK (standing IN ('confirmed', 'dismissed')),
-  -- NULL only for a link copied from a capture that recorded nobody.
-  decided_by       uuid REFERENCES users(id),
+  decided_by       uuid NOT NULL REFERENCES users(id),
+  -- When the person decided, which for a phone without a signal is before it was written here.
   decided_at       timestamptz NOT NULL DEFAULT now(),
+  -- Counts the decisions about this pair, so a client can say which one it saw. No row is 0.
+  version          integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at       timestamptz NOT NULL DEFAULT now(),
   UNIQUE (mission_id, evidence_id),
   CONSTRAINT mission_evidence_mission FOREIGN KEY (mission_id, organization_id, space_id)
@@ -114,15 +116,20 @@ REVOKE INSERT, UPDATE ON mission_evidence FROM robbie_worker;
 REVOKE UPDATE ON mission_entities FROM robbie_app, robbie_worker;
 REVOKE INSERT, DELETE ON mission_entities FROM robbie_worker;
 
--- A capture made for a mission was a person saying so. The space is compared because the column
--- never was: a capture that named a mission in another space keeps its column and gets no link.
+-- A capture a person made for a mission was that person saying so. Only those: text an agent
+-- captured carries the person's id too (it uses their credential) and says `model`, and for an
+-- import nobody knows who chose the mission. Those, and rows that recorded nobody, can come back
+-- as suggestions. The space is compared because the column never was: a capture that named a
+-- mission in another space keeps its column and gets no link.
 INSERT INTO mission_evidence (organization_id, space_id, mission_id, evidence_id, standing,
                               decided_by, decided_at, created_at)
 SELECT e.organization_id, e.space_id, e.mission_id, e.id, 'confirmed', e.created_by, e.created_at,
        e.created_at
   FROM evidence e
   JOIN missions m ON m.id = e.mission_id AND m.organization_id = e.organization_id
-                 AND m.space_id = e.space_id;
+                 AND m.space_id = e.space_id
+ WHERE e.deleted_at IS NULL AND m.deleted_at IS NULL
+   AND e.created_by IS NOT NULL AND e.source_type IN ('user', 'device');
 
 -- Suggestions read the newest notes of a space, a page at a time.
 CREATE INDEX evidence_newest_in_space ON evidence (space_id, created_at DESC, id DESC)

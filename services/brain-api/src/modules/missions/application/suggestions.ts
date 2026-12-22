@@ -30,7 +30,9 @@ const MAX_TIED_CLAIMS = 200;
 const MAX_LINKED_PER_MISSION = 20;
 /** Notes that frequency is estimated from, in all and at least per space. */
 export const SAMPLE_NOTES = 500;
-const MIN_SAMPLE_NOTES = 100;
+const MIN_SAMPLE_NOTES = 50;
+/** One request reads at most this many spaces' worth of the limits above, however many it names. */
+const FULL_SPACES = 4;
 const MAX_SEGMENTS = 40;
 const MAX_NOTE_CHARS = 8000;
 
@@ -82,6 +84,8 @@ export async function loadSpaceSuggester(
   spaceId: string,
   spacesInRequest = 1,
 ): Promise<SpaceSuggester | null> {
+  const share = (limit: number) =>
+    Math.max(1, Math.floor((limit * FULL_SPACES) / Math.max(FULL_SPACES, spacesInRequest)));
   const missions = await client.query<OpenMission>(
     `SELECT id, title, objective, state FROM missions
       WHERE organization_id = $1 AND space_id = $2 AND deleted_at IS NULL
@@ -94,7 +98,12 @@ export async function loadSpaceSuggester(
   const missionById = new Map(missions.rows.map((mission) => [mission.id, mission]));
   const missionIds = [...missionById.keys()];
 
-  const { entities, rootOf } = await loadEntities(client, organizationId, spaceId);
+  const { entities, rootOf } = await loadEntities(
+    client,
+    organizationId,
+    spaceId,
+    share(MAX_ENTITIES),
+  );
 
   const tied = await client.query<{ mission_id: string; entity_id: string }>(
     'SELECT mission_id, entity_id FROM mission_entities WHERE mission_id = ANY($1::uuid[])',
@@ -112,12 +121,12 @@ export async function loadSpaceSuggester(
        (SELECT c.id FROM claims c
          WHERE c.space_id = $1 AND c.organization_id = $2 AND ${LIVE}
            AND c.review_state = 'accepted'
-         ORDER BY c.created_at DESC, c.id DESC LIMIT ${MAX_CLAIMS})
+         ORDER BY c.created_at DESC, c.id DESC LIMIT ${share(MAX_CLAIMS)})
        UNION
        (SELECT c.id FROM claim_entities ce JOIN claims c ON c.id = ce.claim_id
          WHERE ce.entity_id = ANY($3::uuid[]) AND c.space_id = $1 AND ${LIVE}
            AND c.review_state = 'accepted'
-         ORDER BY c.created_at DESC, c.id DESC LIMIT ${MAX_TIED_CLAIMS})
+         ORDER BY c.created_at DESC, c.id DESC LIMIT ${share(MAX_TIED_CLAIMS)})
      )
      SELECT c.id, c.statement, ${CLAIM_ENTITIES} FROM picked JOIN claims c ON c.id = picked.id
       ORDER BY c.created_at DESC, c.id DESC`,
@@ -134,7 +143,7 @@ export async function loadSpaceSuggester(
        CROSS JOIN LATERAL (
          ${SELECT_NOTE} JOIN mission_evidence l ON l.evidence_id = e.id
           WHERE l.mission_id = m.id AND l.standing = 'confirmed' AND e.deleted_at IS NULL
-          ORDER BY l.decided_at DESC LIMIT ${MAX_LINKED_PER_MISSION}
+          ORDER BY l.decided_at DESC LIMIT ${share(MAX_LINKED_PER_MISSION)}
        ) n`,
     [missionIds],
   );
@@ -217,7 +226,14 @@ export async function loadSpaceSuggester(
           note.id,
           found.map(({ missionId, reason }: MissionSuggestion) => {
             const mission = missionById.get(missionId)!;
-            return { mission_id: missionId, title: mission.title, state: mission.state, reason };
+            return {
+              mission_id: missionId,
+              title: mission.title,
+              state: mission.state,
+              reason,
+              // A pair somebody has decided about is never suggested.
+              decision_version: 0,
+            };
           }),
         );
       }
@@ -245,6 +261,7 @@ async function loadEntities(
   client: TenantClient,
   organizationId: string,
   spaceId: string,
+  limit: number,
 ): Promise<{ entities: SuggestionEntity[]; rootOf: Map<string, string> }> {
   const { rows } = await client.query<{
     id: string;
@@ -254,7 +271,7 @@ async function loadEntities(
   }>(
     `SELECT id, entity_type, canonical_name, merged_into FROM entities
       WHERE organization_id = $1 AND space_id = $2 AND deleted_at IS NULL
-      ORDER BY created_at DESC, id DESC LIMIT ${MAX_ENTITIES}`,
+      ORDER BY created_at DESC, id DESC LIMIT ${limit}`,
     [organizationId, spaceId],
   );
   const byId = new Map(rows.map((row) => [row.id, row]));

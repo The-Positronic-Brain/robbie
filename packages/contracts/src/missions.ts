@@ -222,17 +222,45 @@ export type TimelineEntry = Static<typeof TimelineEntry>;
 
 export const MAX_MISSION_ENTITIES = 50;
 
-export const LinkNoteBody = Type.Object({ client_command_id: Uuid, evidence_id: Uuid });
+/**
+ * What the person was looking at when they decided. Optional so older clients keep working, and
+ * worth sending: without it only the time of an offline command protects a newer decision.
+ */
+export const ExpectedDecisionVersion = Type.Integer({
+  minimum: 0,
+  description:
+    'The `decision_version` this decision was taken on: 0 for a suggestion or for a pair nobody ' +
+    'has decided about. 409 when somebody has decided otherwise since. For a second decision ' +
+    'queued behind an unsent one about the same pair, one more than that one named. Leave it ' +
+    'out when it is not known: then a queued command is refused only if it was issued before ' +
+    'the decision that stands.',
+});
+
+/** Which decision stands for one note and one mission. */
+const DecisionVersion = Type.Integer({
+  minimum: 0,
+  description: 'Send it as `expected_decision_version` in the next command about this pair.',
+});
+
+export const LinkNoteBody = Type.Object({
+  client_command_id: Uuid,
+  evidence_id: Uuid,
+  expected_decision_version: Type.Optional(ExpectedDecisionVersion),
+});
 export type LinkNoteBody = Static<typeof LinkNoteBody>;
 
 /** For unlinking a note and for refusing a suggestion; the note is in the path. */
-export const NoteDecisionBody = Type.Object({ client_command_id: Uuid });
+export const NoteDecisionBody = Type.Object({
+  client_command_id: Uuid,
+  expected_decision_version: Type.Optional(ExpectedDecisionVersion),
+});
 export type NoteDecisionBody = Static<typeof NoteDecisionBody>;
 
 export const MissionNoteResult = Type.Object({
   mission_id: Uuid,
   evidence_id: Uuid,
   linked: Type.Boolean({ description: 'Whether the note belongs to the mission now.' }),
+  decision_version: DecisionVersion,
   status: Type.String({ description: 'accepted or replayed.' }),
 });
 export type MissionNoteResult = Static<typeof MissionNoteResult>;
@@ -296,11 +324,16 @@ export const LinkedNote = Type.Object({
   ...NOTE,
   linked_at: Timestamp,
   linked_by: Type.Union([Uuid, Type.Null()]),
+  decision_version: DecisionVersion,
   claims: Type.Array(LinkedNoteClaim),
 });
 export type LinkedNote = Static<typeof LinkedNote>;
 
-export const SuggestedNote = Type.Object({ ...NOTE, reason: SuggestionReason });
+export const SuggestedNote = Type.Object({
+  ...NOTE,
+  reason: SuggestionReason,
+  decision_version: DecisionVersion,
+});
 export type SuggestedNote = Static<typeof SuggestedNote>;
 
 export const MissionEntity = Type.Object({ id: Uuid, name: Type.String(), kind: Type.String() });
@@ -311,6 +344,7 @@ export const SuggestedMission = Type.Object({
   title: Type.String(),
   state: MissionState,
   reason: SuggestionReason,
+  decision_version: DecisionVersion,
 });
 export type SuggestedMission = Static<typeof SuggestedMission>;
 
@@ -324,12 +358,25 @@ export const NoteMissions = Type.Object({
       state: MissionState,
       linked_at: Timestamp,
       linked_by: Type.Union([Uuid, Type.Null()]),
+      decision_version: DecisionVersion,
+    }),
+  ),
+  /** Missions this note was taken out of or refused for. Not suggested again; may be linked. */
+  dismissed: Type.Array(
+    Type.Object({
+      mission_id: Uuid,
+      title: Type.String(),
+      state: MissionState,
+      decision_version: DecisionVersion,
     }),
   ),
   /** Open missions only, at most three, strongest reason first. Computed now, never stored. */
   suggested: Type.Array(SuggestedMission),
 });
 export type NoteMissions = Static<typeof NoteMissions>;
+
+/** The most spaces one `GET /v1/mission-suggestions` may name. */
+export const MAX_SUGGESTION_SPACES = 10;
 
 /** Notes waiting for a yes or a no (`GET /v1/mission-suggestions`), newest first. */
 export const MissionSuggestionList = Type.Object({

@@ -8,6 +8,7 @@ import {
   ClientCommandBatch,
   ClientCommandBatchResult,
   DeclaredSourceType,
+  ExpectedDecisionVersion,
   MAX_MISSION_ENTITIES,
   MissionState,
   ProblemDetails,
@@ -130,10 +131,17 @@ const toSupport = (raw: unknown) =>
       : {}),
   }));
 
-const MissionNote = Type.Object({ mission_id: Uuid, evidence_id: Uuid });
+const MissionNote = Type.Object({
+  mission_id: Uuid,
+  evidence_id: Uuid,
+  expected_decision_version: Type.Optional(ExpectedDecisionVersion),
+});
 const toMissionNote = (p: Record<string, unknown>) => ({
   missionId: p.mission_id as string,
   evidenceId: p.evidence_id as string,
+  ...(p.expected_decision_version !== undefined
+    ? { expectedDecisionVersion: p.expected_decision_version as number }
+    : {}),
 });
 
 const REGISTRY: Record<string, Registered> = {
@@ -303,8 +311,10 @@ const REGISTRY: Record<string, Registered> = {
    * Which notes belong to a mission, and what it is about (ADR 0027).
    *
    * Each says how things should be rather than what to change, so none needs an
-   * `expected_version` and arriving late or twice does no harm. They do not touch the mission's
-   * version either: a transition queued behind them still names the right one.
+   * `expected_version` and arriving twice does no harm. Arriving after somebody decided
+   * otherwise is a 409: the payload names the decision the person saw, or else `issued_at` is
+   * compared with it. They do not touch the mission's version either: a transition queued behind
+   * them still names the right one.
    */
   'mission.link_note': command(MissionNote, toMissionNote, linkNoteHandler),
   'mission.unlink_note': command(MissionNote, toMissionNote, unlinkNoteHandler),

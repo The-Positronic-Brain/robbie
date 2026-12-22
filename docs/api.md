@@ -112,20 +112,27 @@ A person says which notes belong to a mission; the server suggests
   are in the mission's space, and anything that is not is 404, as if it did not exist. A private
   note cannot be linked to a shared mission.
 - The same four are `mission.link_note`, `mission.unlink_note`, `mission.dismiss_note` and
-  `mission.set_entities` in `POST /v1/client-commands/batch`. They state an outcome, so late or
-  repeated ones are harmless, and they need no `expected_version`: do not send one, it would be
-  compared with the link's own version. The one that can be refused for being late is `dismiss`, with
-  409, when somebody has linked the note meanwhile.
+  `mission.set_entities` in `POST /v1/client-commands/batch`. They need no `expected_version`: do not
+  send one, it would be compared with the link's own version.
+- Link, unlink and dismiss take `expected_decision_version`: the `decision_version` read with the linked
+  note, the suggestion or the note's missions, 0 when nobody has decided. If somebody has decided
+  otherwise since, the answer is 409: read again and ask the person. Saying what already stands is
+  accepted whatever was sent. For a second decision queued behind an unsent one about the same pair,
+  send one more than the first named. Without the field, a queued command is refused when its
+  `issued_at` is before the decision that stands, and a direct one is taken as decided now. `dismiss`
+  never undoes a link, with or without it.
 - They do not change the mission's `version`, so a transition queued before or after them still names
   the right one. They do move its `revision`, and so does anything that happens to a claim of a linked
-  note.
+  note, or a merge, split or new name of an entity the mission is about. A later change always has the
+  higher `revision`. Titles of notes and suggestions are not part of it.
 - A capture takes `mission_id` (`POST /v1/captures`, `POST /v1/uploads`, `capture.create` in the
   batch) and the note is linked as it is created. Capturing the same content again with a mission
-  links the note that is already there.
-- `GET /v1/evidence/{id}/missions` has a note's missions, `confirmed` and `suggested`.
+  links the note that is already there, unless somebody has decided about the pair since the queued
+  capture was issued. Text declared `model` is never linked: the agent chose the mission, not the person.
+- `GET /v1/evidence/{id}/missions` has a note's missions, `confirmed`, `dismissed` and `suggested`.
   `GET /v1/missions/{id}` gains `linked_notes` (with their claims as they stand; nothing is accepted by
   linking), `suggested_notes` and `entities`. `GET /v1/mission-suggestions` lists the notes waiting for
-  a decision across the named spaces.
+  a decision across the named spaces, 10 at most; more is 400.
 - Suggestions are computed for each request from at most 500 notes, and every one has a `reason`: its
   `kind`, the `terms` it rests on in the note's own spelling, and the entity or claim involved. Follow
   `next_cursor` until it is null; a page may be empty before that. `suggested_notes` looks at the

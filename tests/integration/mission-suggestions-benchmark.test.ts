@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { MAX_SUGGESTION_SPACES } from '@robbie-brain/contracts';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 import { createHousehold, type Household } from '../helpers/household.js';
 import { productionApp, sender } from '../helpers/production-app.js';
@@ -21,6 +22,8 @@ let db: TestDatabase;
 let app: FastifyInstance;
 let home: Household;
 let space: string;
+/** As many as one request may name, each with more in it than its share. */
+const crowd: string[] = [];
 
 beforeAll(async () => {
   if (!enabled) return;
@@ -97,6 +100,49 @@ beforeAll(async () => {
       WHERE m.organization_id = $1 AND m.space_id = $2`,
     [...ids, home.lucia.userId],
   );
+  for (let i = 0; i < MAX_SUGGESTION_SPACES; i++) {
+    const id = await addSpace(db.migratorPool, {
+      organizationId: home.organizationId,
+      ownerId: home.lucia.userId,
+      slug: `crowd-${i}`,
+    });
+    crowd.push(id);
+    const there = [home.organizationId, id];
+    await run(
+      `INSERT INTO missions (organization_id, space_id, title, objective, state)
+       SELECT $1, $2, 'Meridian' || n, 'Terminar la parte numero' || n, 'active'
+         FROM generate_series(1, 100) n`,
+      there,
+    );
+    await run(
+      `INSERT INTO entities (organization_id, space_id, entity_type, canonical_name, name_key)
+       SELECT $1, $2, 'project', 'Meridian' || n, 'meridian' || n FROM generate_series(1, 1500) n`,
+      there,
+    );
+    await run(
+      `WITH made AS (
+         INSERT INTO evidence (organization_id, space_id, kind, title, created_by, created_at)
+         SELECT $1, $2, 'text', 'Nota ' || n, $3, now() - n * interval '1 hour'
+           FROM generate_series(1, 200) n RETURNING id
+       ), said AS (
+         INSERT INTO document_segments (organization_id, space_id, evidence_id, ordinal, content)
+         SELECT $1, $2, id, 0,
+                (SELECT string_agg('palabra' || md5((1 + floor(random() * 3000))::int::text), ' ')
+                   FROM generate_series(1, 80) w WHERE made.id IS NOT NULL)
+           FROM made
+       ), claimed AS (
+         INSERT INTO claims (organization_id, space_id, statement, review_state, source_type,
+                             created_by)
+         SELECT $1, $2, 'Sobre ' || id, 'accepted', 'user', $3 FROM made
+       )
+       INSERT INTO mission_evidence (organization_id, space_id, mission_id, evidence_id, standing,
+                                     decided_by)
+       SELECT $1, $2, m.id, n.id, 'confirmed', $3
+         FROM (SELECT id, row_number() OVER () AS k FROM missions WHERE space_id = $2) m
+         JOIN (SELECT id, row_number() OVER () AS k FROM made) n ON n.k IN (m.k, m.k + 100)`,
+      [...there, home.lucia.userId],
+    );
+  }
   await run('ANALYZE', []);
 }, 600_000);
 
@@ -118,6 +164,10 @@ describe.runIf(enabled)('5,000 notes', () => {
     const post = (url: string, body: object) => send(home.lucia, 'POST', url, body);
     const measured: [string, () => ReturnType<typeof send>][] = [
       ['pending', () => send(home.lucia, 'GET', `/v1/mission-suggestions?space_ids=${space}`)],
+      [
+        `pending, ${crowd.length} spaces`,
+        () => send(home.lucia, 'GET', `/v1/mission-suggestions?space_ids=${crowd.join(',')}`),
+      ],
       ['mission', () => send(home.lucia, 'GET', `/v1/missions/${mission}?space_ids=${space}`)],
       ['note', () => send(home.lucia, 'GET', `/v1/evidence/${evidence}/missions`)],
       ['entities', () => send(home.lucia, 'GET', `/v1/entities?space_ids=${space}`)],

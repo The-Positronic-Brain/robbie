@@ -54,37 +54,47 @@ it('turns what captures were made for into links, down and up again', async () =
       )
     )[0]!.id;
   const [here, elsewhere] = [await mission(SPACE), await mission(other)];
-  const note = async (missionId: string | null, by: string | null) =>
+  const note = async (
+    missionId: string | null,
+    by: string | null,
+    source = 'user',
+    deleted = false,
+  ) =>
     (
       await query<{ id: string }>(
-        `INSERT INTO evidence (organization_id, space_id, kind, mission_id, created_by, created_at)
-         VALUES ($1, $2, 'audio', $3, $4, '2026-01-02T03:04:05Z') RETURNING id`,
-        [ORG, SPACE, missionId, by],
+        `INSERT INTO evidence (organization_id, space_id, kind, mission_id, created_by, created_at,
+                               source_type, deleted_at)
+         VALUES ($1, $2, 'audio', $3, $4, '2026-01-02T03:04:05Z', $5,
+                 CASE WHEN $6 THEN now() END) RETURNING id`,
+        [ORG, SPACE, missionId, by, source, deleted],
       )
     )[0]!.id;
   const hers = await note(here, SEED.alice.userId);
+  const phone = await note(here, SEED.alice.userId, 'device');
+  // Nobody is known to have said these belong: no author, an agent on her credential, an import.
   const nobodys = await note(here, null);
+  await note(here, SEED.alice.userId, 'model');
+  await note(here, SEED.alice.userId, 'import');
+  await note(here, SEED.alice.userId, 'user', true);
   const crossed = await note(elsewhere, SEED.alice.userId);
   await note(null, SEED.alice.userId);
 
   const links = () =>
     query<{ evidence_id: string }>(
-      `SELECT space_id, mission_id, evidence_id, standing, decided_by, decided_at
+      `SELECT space_id, mission_id, evidence_id, standing, decided_by, decided_at, version
          FROM mission_evidence ORDER BY evidence_id`,
     );
-  const expected = [
-    [hers, SEED.alice.userId],
-    [nobodys, null],
-  ]
-    .map(([evidence_id, decided_by]) => ({
+  const expected = [hers, phone]
+    .map((evidence_id) => ({
       space_id: SPACE,
       mission_id: here,
       evidence_id,
       standing: 'confirmed',
-      decided_by,
+      decided_by: SEED.alice.userId,
       decided_at: new Date('2026-01-02T03:04:05Z'),
+      version: 1,
     }))
-    .sort((a, b) => (a.evidence_id! < b.evidence_id! ? -1 : 1));
+    .sort((a, b) => (a.evidence_id < b.evidence_id ? -1 : 1));
 
   await migrateUp(db.migratorPool);
   expect(await shape()).toEqual(after);

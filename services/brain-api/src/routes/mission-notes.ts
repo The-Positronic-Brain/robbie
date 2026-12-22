@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import {
   LinkNoteBody,
+  MAX_SUGGESTION_SPACES,
   MissionNoteResult,
   MissionSuggestionList,
   NoteDecisionBody,
@@ -27,7 +28,7 @@ import {
   getNoteMissions,
   listMissionSuggestions,
 } from '../modules/missions/application/note-queries.js';
-import { forbidden } from '../platform/problem.js';
+import { badRequest, forbidden } from '../platform/problem.js';
 import {
   actor,
   readContext,
@@ -97,19 +98,26 @@ export async function registerMissionNoteRoutes(
     payload: MissionNotePayload,
     handler: CommandHandler<MissionNotePayload, NoteResult>,
   ) => {
-    const { client_command_id } = request.body as typeof NoteDecisionBody.static;
+    const { client_command_id, expected_decision_version } =
+      request.body as typeof NoteDecisionBody.static;
     const output = await run(
       request,
       payload.missionId,
       commandType,
       client_command_id,
-      payload,
+      {
+        ...payload,
+        ...(expected_decision_version !== undefined
+          ? { expectedDecisionVersion: expected_decision_version }
+          : {}),
+      },
       handler,
     );
     return {
       mission_id: output.result.missionId,
       evidence_id: output.result.evidenceId,
       linked: output.result.linked,
+      decision_version: output.result.decisionVersion,
       status: output.status,
     };
   };
@@ -122,7 +130,8 @@ export async function registerMissionNoteRoutes(
         description:
           'Say that a note belongs to a mission (ADR 0027). Both must be in one space; a note ' +
           'can belong to several missions. Needs no `expected_version`, does not change the ' +
-          "mission's version, and moves its revision. The note's accepted claims join the " +
+          "mission's version, and moves its revision. 409 when somebody has taken the note out " +
+          "since `expected_decision_version`. The note's accepted claims join the " +
           "mission's context pack, marked as coming from a linked note. People only.",
         params: Type.Object({ id: Id }),
         body: LinkNoteBody,
@@ -154,7 +163,8 @@ export async function registerMissionNoteRoutes(
         operationId: 'unlinkMissionNote',
         description:
           'Take a note out of a mission. It is not suggested for that mission again; linking it ' +
-          'by hand still works. A note that is not linked is left as it is. People only.',
+          'by hand still works. A note that is not linked is left as it is. 409 when somebody ' +
+          'has decided otherwise since `expected_decision_version`. People only.',
         params: NoteParams,
         body: NoteDecisionBody,
         response: { 200: MissionNoteResult, ...COMMAND_PROBLEMS },
@@ -217,8 +227,8 @@ export async function registerMissionNoteRoutes(
       schema: {
         operationId: 'getNoteMissions',
         description:
-          'The missions a note belongs to, and the open ones it may belong to with the reason ' +
-          'for each. Suggestions are computed for this request and never stored.',
+          'The missions a note belongs to, those it was refused for, and the open ones it may ' +
+          'belong to with the reason for each. Suggestions are computed for this request and never stored.',
         params: Type.Object({ id: Id }),
         response: { 200: NoteMissions, 403: ProblemDetails, 404: ProblemDetails },
       },
@@ -240,7 +250,7 @@ export async function registerMissionNoteRoutes(
           'Notes in the named spaces that may belong to an open mission and that nobody has ' +
           'decided about, newest first, each with at most three missions and the reason for ' +
           'each. Follow `next_cursor` until it is null: a page can be short, or empty, and ' +
-          'still have a next one.',
+          `still have a next one. At most ${MAX_SUGGESTION_SPACES} spaces; more is a 400.`,
         querystring: Type.Object({
           space_ids: Type.String({ description: 'Comma-separated space ids. Required.' }),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
@@ -251,7 +261,12 @@ export async function registerMissionNoteRoutes(
     },
     async (request) => {
       const query = request.query as { space_ids: string; limit?: number; cursor?: string };
-      return listMissionSuggestions(pool, readContext(request, spaceIdsFrom(query.space_ids)), {
+      const spaceIds = [...new Set(spaceIdsFrom(query.space_ids))];
+      // Every space costs its own missions, entities and claims before a single note is judged.
+      if (spaceIds.length > MAX_SUGGESTION_SPACES) {
+        throw badRequest(`\`space_ids\` may name at most ${MAX_SUGGESTION_SPACES} spaces here.`);
+      }
+      return listMissionSuggestions(pool, readContext(request, spaceIds), {
         ...(query.limit !== undefined ? { limit: query.limit } : {}),
         ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
       });

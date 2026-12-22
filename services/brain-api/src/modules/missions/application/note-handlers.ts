@@ -1,5 +1,10 @@
 import type { TenantClient } from '@robbie-brain/db';
-import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import type {
+  CommandHandler,
+  CommandInput,
+  HandlerOutcome,
+} from '../../journal/application/command-bus.js';
+import { lockSpaceEntities } from '../../cognition/application/entity-handlers.js';
 import { requireInSpace } from '../../journal/application/require-in-space.js';
 import { conflict, forbidden, notFound } from '../../../platform/problem.js';
 
@@ -17,6 +22,11 @@ import { conflict, forbidden, notFound } from '../../../platform/problem.js';
  *
  * Each command states an outcome rather than a change, so saying it twice, or from two phones,
  * is one decision. A repetition that changes nothing writes no event and moves no revision.
+ *
+ * But an outcome can also arrive after somebody has decided otherwise, and an old answer must not
+ * undo a newer one. The client says which decision it saw (`expected_decision_version`), and if
+ * another has been taken since, the answer is a 409. A client that does not say is held to the
+ * time it gives: a command issued before the standing decision was taken is refused.
  */
 
 const LINKS = 'mission_evidence';
@@ -24,6 +34,8 @@ const LINKS = 'mission_evidence';
 export interface MissionNotePayload {
   missionId: string;
   evidenceId: string;
+  /** The decision the person was looking at; 0 when there was none. */
+  expectedDecisionVersion?: number;
 }
 
 export interface MissionNoteResult {
@@ -31,6 +43,8 @@ export interface MissionNoteResult {
   evidenceId: string;
   /** Whether the note belongs to the mission now. */
   linked: boolean;
+  /** The decision that stands now, to name in the next command about this pair. */
+  decisionVersion: number;
 }
 
 function requirePerson(input: CommandInput<unknown>): string {
@@ -40,26 +54,78 @@ function requirePerson(input: CommandInput<unknown>): string {
   return input.actor.id;
 }
 
-/** Records that the note belongs to the mission. False when it already did. */
-async function confirmLink(
-  client: TenantClient,
-  input: Pick<CommandInput, 'organizationId' | 'spaceId'>,
-  actorId: string,
-  { missionId, evidenceId }: MissionNotePayload,
-): Promise<boolean> {
-  const { rowCount } = await client.query(
-    `INSERT INTO mission_evidence (organization_id, space_id, mission_id, evidence_id, standing,
-                                   decided_by)
-     VALUES ($1,$2,$3,$4,'confirmed',$5)
-     ON CONFLICT (mission_id, evidence_id) DO UPDATE
-       SET standing = 'confirmed', decided_by = EXCLUDED.decided_by, decided_at = now()
-       WHERE mission_evidence.standing <> 'confirmed'`,
-    [input.organizationId, input.spaceId, missionId, evidenceId, actorId],
-  );
-  return rowCount === 1;
+type Standing = 'confirmed' | 'dismissed';
+type Pair = Pick<MissionNotePayload, 'missionId' | 'evidenceId'>;
+
+interface Decision {
+  /** Null when nobody has decided about the pair. */
+  standing: Standing | null;
+  version: number;
+  decidedAt: Date | null;
 }
 
-const noteEvent = (type: string, link: MissionNotePayload) => ({
+/** What stands for this pair. Nobody else decides about it until this transaction ends. */
+async function lockDecision(client: TenantClient, pair: Pair): Promise<Decision> {
+  // A row that may not exist yet cannot be locked itself. Taken before the pair's row and the
+  // aggregate's, and one per command, so two commands cannot hold what the other waits for.
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('mission-note:' || $1, 0))`, [
+    `${pair.missionId}:${pair.evidenceId}`,
+  ]);
+  const { rows } = await client.query<{ standing: Standing; version: number; decided_at: Date }>(
+    `SELECT standing, version, decided_at FROM mission_evidence
+      WHERE mission_id = $1 AND evidence_id = $2`,
+    [pair.missionId, pair.evidenceId],
+  );
+  const row = rows[0];
+  return row
+    ? { standing: row.standing, version: row.version, decidedAt: row.decided_at }
+    : { standing: null, version: 0, decidedAt: null };
+}
+
+/**
+ * When the person decided: what an offline command says, never later than now. Stored as the time
+ * of the decision, so a queue that drains in order does not find its own first command newer than
+ * its second.
+ */
+const decidedAt = (input: Pick<CommandInput, 'issuedAt'>): Date =>
+  new Date(Math.min(input.issuedAt?.getTime() ?? Infinity, Date.now()));
+
+/** Whether an offline command was issued before the decision that stands was taken. */
+const isOlder = (input: Pick<CommandInput, 'issuedAt'>, current: Decision): boolean =>
+  input.issuedAt !== undefined &&
+  current.decidedAt !== null &&
+  decidedAt(input).getTime() < current.decidedAt.getTime();
+
+/** Writes a decision that differs from the one that stands. Returns its version. */
+async function decide(
+  client: TenantClient,
+  input: Pick<CommandInput, 'organizationId' | 'spaceId' | 'issuedAt'>,
+  actorId: string,
+  pair: Pair,
+  standing: Standing,
+): Promise<number> {
+  const { rows } = await client.query<{ version: number }>(
+    `INSERT INTO mission_evidence (organization_id, space_id, mission_id, evidence_id, standing,
+                                   decided_by, decided_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (mission_id, evidence_id) DO UPDATE
+       SET standing = EXCLUDED.standing, decided_by = EXCLUDED.decided_by,
+           decided_at = EXCLUDED.decided_at, version = mission_evidence.version + 1
+     RETURNING version`,
+    [
+      input.organizationId,
+      input.spaceId,
+      pair.missionId,
+      pair.evidenceId,
+      standing,
+      actorId,
+      decidedAt(input),
+    ],
+  );
+  return rows[0]!.version;
+}
+
+const noteEvent = (type: string, link: Pair) => ({
   type,
   payload: { mission_id: link.missionId, evidence_id: link.evidenceId },
 });
@@ -68,118 +134,133 @@ const noteEvent = (type: string, link: MissionNotePayload) => ({
  * A capture made for a mission is a person saying the note belongs to it. Returns what the
  * capture's own outcome adds, so the mission's timeline shows it. A capture for no mission, or
  * one whose note was already linked, adds nothing.
+ *
+ * Two captures keep their note and get no link. One is text an agent captured: it uses a person's
+ * credential, and the mission it names is not that person's choice (ADR 0024). The other repeats
+ * an existing note after somebody has decided about it: refusing would lose what was captured.
  */
 export async function linkCapture(
   client: TenantClient,
-  input: CommandInput<{ missionId?: string }>,
+  input: CommandInput<{ missionId?: string; sourceType?: string }>,
   evidenceId: string,
 ): Promise<{ missionId?: string; events: { type: string; payload: unknown }[] }> {
-  const { missionId } = input.payload;
+  const { missionId, sourceType } = input.payload;
   if (missionId === undefined) return { events: [] };
-  const link = { missionId, evidenceId };
-  const changed = await confirmLink(client, input, requirePerson(input), link);
-  return { missionId, events: changed ? [noteEvent('mission.note_linked', link)] : [] };
+  const actorId = requirePerson(input);
+  if (sourceType === 'model') return { missionId, events: [] };
+  const pair = { missionId, evidenceId };
+  const current = await lockDecision(client, pair);
+  if (current.standing === 'confirmed' || isOlder(input, current)) return { missionId, events: [] };
+  await decide(client, input, actorId, pair, 'confirmed');
+  return { missionId, events: [noteEvent('mission.note_linked', pair)] };
 }
 
-const outcome = (
-  link: MissionNotePayload,
-  action: string,
-  event: string,
-  changed: boolean,
-  linked: boolean,
-): HandlerOutcome<MissionNoteResult> => ({
-  aggregateType: LINKS,
-  aggregateId: link.evidenceId,
-  missionId: link.missionId,
-  events: changed ? [noteEvent(event, link)] : [],
-  audit: {
-    action,
-    resourceType: 'mission',
-    resourceId: link.missionId,
-    detail: { evidence_id: link.evidenceId, changed },
-  },
-  result: { missionId: link.missionId, evidenceId: link.evidenceId, linked },
-});
-
-/** Both ends, live and in the command's space. Anything else is one and the same 404 (§8.4). */
-async function requireBoth(
+/**
+ * One decision about one pair. `action` names the command and `event` what it writes when it
+ * changes something.
+ */
+async function decideNote(
   client: TenantClient,
   input: CommandInput<MissionNotePayload>,
-): Promise<void> {
-  await requireInSpace(client, input, 'missions', input.payload.missionId);
-  await requireInSpace(client, input, 'evidence', input.payload.evidenceId);
+  wanted: Standing,
+  names: { action: string; event: string },
+  /** What to do about the decision that stands: leave it, or refuse. Undefined goes on. */
+  settle: (current: Decision) => 'leave' | undefined,
+): Promise<HandlerOutcome<MissionNoteResult>> {
+  const actorId = requirePerson(input);
+  const { missionId, evidenceId, expectedDecisionVersion } = input.payload;
+  // Both ends, live and in the command's space. Anything else is one and the same 404 (§8.4).
+  await requireInSpace(client, input, 'missions', missionId);
+  await requireInSpace(client, input, 'evidence', evidenceId);
+
+  const pair = { missionId, evidenceId };
+  const current = await lockDecision(client, pair);
+  let { standing, version } = current;
+  let changed = false;
+  // Already as asked: nothing to overwrite, whoever said it and whatever this client had seen.
+  if (standing !== wanted && settle(current) !== 'leave') {
+    const stale =
+      expectedDecisionVersion === undefined
+        ? isOlder(input, current)
+        : expectedDecisionVersion !== current.version;
+    if (stale) {
+      throw conflict(
+        'Somebody has decided about this note and this mission since. Look again, then decide.',
+      );
+    }
+    version = await decide(client, input, actorId, pair, wanted);
+    standing = wanted;
+    changed = true;
+  }
+  return {
+    aggregateType: LINKS,
+    aggregateId: evidenceId,
+    missionId,
+    events: changed ? [noteEvent(names.event, pair)] : [],
+    audit: {
+      action: names.action,
+      resourceType: 'mission',
+      resourceId: missionId,
+      detail: { evidence_id: evidenceId, changed },
+    },
+    result: {
+      missionId,
+      evidenceId,
+      linked: standing === 'confirmed',
+      decisionVersion: version,
+    },
+  };
 }
 
 /** The note belongs to the mission. Also the way back from an earlier no. */
-export async function linkNoteHandler(
-  client: TenantClient,
-  input: CommandInput<MissionNotePayload>,
-): Promise<HandlerOutcome<MissionNoteResult>> {
-  const actorId = requirePerson(input);
-  await requireBoth(client, input);
-  const changed = await confirmLink(client, input, actorId, input.payload);
-  return outcome(input.payload, 'mission.link_note', 'mission.note_linked', changed, true);
-}
+export const linkNoteHandler: CommandHandler<MissionNotePayload, MissionNoteResult> = (
+  client,
+  input,
+) =>
+  decideNote(
+    client,
+    input,
+    'confirmed',
+    { action: 'mission.link_note', event: 'mission.note_linked' },
+    () => undefined,
+  );
 
 /**
  * The note does not belong to the mission after all. It is remembered as a no: whoever took it out
  * does not want it suggested back. For a note that was never linked there is nothing to do.
  */
-export async function unlinkNoteHandler(
-  client: TenantClient,
-  input: CommandInput<MissionNotePayload>,
-): Promise<HandlerOutcome<MissionNoteResult>> {
-  const actorId = requirePerson(input);
-  await requireBoth(client, input);
-  const { rowCount } = await client.query(
-    `UPDATE mission_evidence SET standing = 'dismissed', decided_by = $3, decided_at = now()
-      WHERE mission_id = $1 AND evidence_id = $2 AND standing = 'confirmed'`,
-    [input.payload.missionId, input.payload.evidenceId, actorId],
+export const unlinkNoteHandler: CommandHandler<MissionNotePayload, MissionNoteResult> = (
+  client,
+  input,
+) =>
+  decideNote(
+    client,
+    input,
+    'dismissed',
+    { action: 'mission.unlink_note', event: 'mission.note_unlinked' },
+    (current) => (current.standing === null ? 'leave' : undefined),
   );
-  return outcome(
-    input.payload,
-    'mission.unlink_note',
-    'mission.note_unlinked',
-    rowCount === 1,
-    false,
-  );
-}
 
 /**
  * No to a suggestion. It answers a suggestion only: if somebody has linked the note since this
  * person saw it, a refusal that waited in an outbox must not quietly undo that.
  */
-export async function dismissNoteHandler(
-  client: TenantClient,
-  input: CommandInput<MissionNotePayload>,
-): Promise<HandlerOutcome<MissionNoteResult>> {
-  const actorId = requirePerson(input);
-  await requireBoth(client, input);
-  const { missionId, evidenceId } = input.payload;
-  const inserted = await client.query(
-    `INSERT INTO mission_evidence (organization_id, space_id, mission_id, evidence_id, standing,
-                                   decided_by)
-     VALUES ($1,$2,$3,$4,'dismissed',$5)
-     ON CONFLICT (mission_id, evidence_id) DO NOTHING`,
-    [input.organizationId, input.spaceId, missionId, evidenceId, actorId],
+export const dismissNoteHandler: CommandHandler<MissionNotePayload, MissionNoteResult> = (
+  client,
+  input,
+) =>
+  decideNote(
+    client,
+    input,
+    'dismissed',
+    { action: 'mission.dismiss_note', event: 'mission.note_dismissed' },
+    (current) => {
+      if (current.standing === 'confirmed') {
+        throw conflict('That note is already linked to the mission. Unlink it instead.');
+      }
+      return undefined;
+    },
   );
-  if (inserted.rowCount !== 1) {
-    const { rows } = await client.query<{ standing: string }>(
-      'SELECT standing FROM mission_evidence WHERE mission_id = $1 AND evidence_id = $2',
-      [missionId, evidenceId],
-    );
-    if (rows[0]?.standing === 'confirmed') {
-      throw conflict('That note is already linked to the mission. Unlink it instead.');
-    }
-  }
-  return outcome(
-    input.payload,
-    'mission.dismiss_note',
-    'mission.note_dismissed',
-    inserted.rowCount === 1,
-    false,
-  );
-}
 
 // ---------------------------------------------------------------------------
 // mission.set_entities
@@ -200,6 +281,11 @@ export async function setMissionEntitiesHandler(
   await requireInSpace(client, input, 'missions', missionId);
   const wanted = [...new Set(input.payload.entityIds)];
 
+  // A merge must not land between reading the roots and tying them: it tells the missions that are
+  // tied when it happens (`tellMissions`). It also keeps two replacements from leaving the union
+  // of both.
+  await lockSpaceEntities(client, input.spaceId);
+
   // Another name for something means the thing itself. A merge made later is followed on reading.
   const { rows: roots } = await client.query<{ start_id: string; id: string }>(
     `WITH RECURSIVE chain(start_id, id, merged_into) AS (
@@ -216,11 +302,6 @@ export async function setMissionEntitiesHandler(
   if (roots.length !== wanted.length) throw notFound();
   const entityIds = [...new Set(roots.map((row) => row.id))].sort();
 
-  // One set at a time: two replacements side by side would leave the union of both.
-  await client.query(
-    `SELECT pg_advisory_xact_lock(hashtextextended('mission-entities:' || $1, 0))`,
-    [missionId],
-  );
   const removed = await client.query(
     `DELETE FROM mission_entities WHERE mission_id = $1 AND entity_id <> ALL($2::uuid[])`,
     [missionId, entityIds],
