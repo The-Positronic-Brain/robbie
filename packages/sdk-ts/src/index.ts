@@ -154,19 +154,26 @@ export interface RobbieClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-const uuid = () =>
-  typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : // Older Safari lacks randomUUID; a v4 from getRandomValues is equivalent for an
-      // idempotency key, whose only requirement is that it not collide.
-      ([1e7] as unknown as string)
-        .toString()
-        .replace(/[018]/g, (c) =>
-          (
-            Number(c) ^
-            (crypto.getRandomValues(new Uint8Array(1))[0]! & (15 >> (Number(c) / 4)))
-          ).toString(16),
-        );
+/**
+ * A version 4 UUID, for idempotency keys and for the sending device.
+ *
+ * Browsers offer `crypto.randomUUID` only in secure contexts, and a page served over plain HTTP
+ * from a home network address is not one. `getRandomValues` is available everywhere.
+ */
+const uuid = () => {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join('-');
+};
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
