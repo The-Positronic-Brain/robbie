@@ -27,7 +27,10 @@ import type {
   ManagedPersonList,
   MergeEntityResult,
   MeResponse,
+  MissionNoteResult,
   MissionSnapshot,
+  MissionSuggestionList,
+  NoteMissions,
   OpenLoopList,
   Notification,
   NotificationList,
@@ -36,6 +39,7 @@ import type {
   RenameEntityResult,
   SearchRequest,
   SearchResponse,
+  SetMissionEntitiesResult,
   SetupBody,
   SetupCode,
   Space,
@@ -369,6 +373,69 @@ export class RobbieClient {
     );
   }
 
+  // -- notes that belong to missions (ADR 0027) -------------------------------
+
+  /** Say that a note belongs to a mission of the same space. Repeating it changes nothing. */
+  linkNote(missionId: string, evidenceId: string, commandId?: string): Promise<MissionNoteResult> {
+    return this.#request('POST', `/v1/missions/${missionId}/notes`, {
+      client_command_id: commandId ?? uuid(),
+      evidence_id: evidenceId,
+    });
+  }
+
+  /** Take a note out of a mission. It will not be suggested for it again. */
+  unlinkNote(
+    missionId: string,
+    evidenceId: string,
+    commandId?: string,
+  ): Promise<MissionNoteResult> {
+    return this.#request('POST', `/v1/missions/${missionId}/notes/${evidenceId}/unlink`, {
+      client_command_id: commandId ?? uuid(),
+    });
+  }
+
+  /** Refuse a suggestion. Rejects with a 409 when the note has been linked in the meantime. */
+  dismissNote(
+    missionId: string,
+    evidenceId: string,
+    commandId?: string,
+  ): Promise<MissionNoteResult> {
+    return this.#request('POST', `/v1/missions/${missionId}/notes/${evidenceId}/dismiss`, {
+      client_command_id: commandId ?? uuid(),
+    });
+  }
+
+  /** Say what a mission is about. The entities given replace the ones before. */
+  setMissionEntities(
+    missionId: string,
+    entityIds: readonly string[],
+    commandId?: string,
+  ): Promise<SetMissionEntitiesResult> {
+    return this.#request('POST', `/v1/missions/${missionId}/entities`, {
+      client_command_id: commandId ?? uuid(),
+      entity_ids: entityIds,
+    });
+  }
+
+  /** The missions a note belongs to, and the ones it may belong to, each with its reason. */
+  noteMissions(evidenceId: string): Promise<NoteMissions> {
+    return this.#request('GET', `/v1/evidence/${evidenceId}/missions`);
+  }
+
+  /**
+   * Notes that wait for a yes or a no about a mission, newest first. A page can be empty and
+   * still have a `next_cursor`: only null means there are no more.
+   */
+  missionSuggestions(
+    spaceIds: readonly string[],
+    options: { limit?: number; cursor?: string } = {},
+  ): Promise<MissionSuggestionList> {
+    const query = new URLSearchParams({ space_ids: spaceIds.join(',') });
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.cursor) query.set('cursor', options.cursor);
+    return this.#request('GET', `/v1/mission-suggestions?${query}`);
+  }
+
   // -- claims ---------------------------------------------------------------
 
   reviewQueue(spaceIds: readonly string[], missionId?: string) {
@@ -580,6 +647,8 @@ export class RobbieClient {
      */
     metadata?: Record<string, unknown>;
     occurred_at?: string;
+    /** Link the note to this mission, which must be in the same space. */
+    mission_id?: string;
   }) {
     return this.#request<{ evidence_id: string; status: string }>('POST', '/v1/captures', {
       client_command_id: uuid(),
@@ -873,7 +942,11 @@ export type {
   Device,
   DeviceList,
   Enrollment,
+  MissionNoteResult,
   MissionSnapshot,
+  MissionSuggestionList,
+  NoteMissions,
+  SetMissionEntitiesResult,
   OpenLoopList,
   SearchResponse,
   TimelineEntry,

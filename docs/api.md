@@ -75,6 +75,41 @@ client never has to show "Untitled note", and reports it in the same field:
   also queue the model jobs). It needs `ROBBIE_MIGRATOR_DATABASE_URL` (to list spaces) and the
   worker database URL; it is idempotent and never touches a person's title.
 
+## Notes and missions
+
+A person says which notes belong to a mission; the server suggests
+([ADR 0027](../adr/0027-notes-belong-to-missions.md)).
+
+- `POST /v1/missions/{id}/notes` links a note, `…/notes/{evidence_id}/unlink` takes it out and
+  `…/notes/{evidence_id}/dismiss` refuses a suggestion. `POST /v1/missions/{id}/entities` replaces
+  what the mission is about. People only: an agent gets 403 before anything is looked up. Both ends
+  are in the mission's space, and anything that is not is 404, as if it did not exist. A private
+  note cannot be linked to a shared mission.
+- The same four are `mission.link_note`, `mission.unlink_note`, `mission.dismiss_note` and
+  `mission.set_entities` in `POST /v1/client-commands/batch`. They state an outcome, so late or
+  repeated ones are harmless, and they need no `expected_version`: do not send one, it would be
+  compared with the link's own version. The one that can be refused for being late is `dismiss`, with
+  409, when somebody has linked the note meanwhile.
+- They do not change the mission's `version`, so a transition queued before or after them still names
+  the right one. They do move its `revision`, and so does anything that happens to a claim of a linked
+  note.
+- A capture takes `mission_id` (`POST /v1/captures`, `POST /v1/uploads`, `capture.create` in the
+  batch) and the note is linked as it is created. Capturing the same content again with a mission
+  links the note that is already there.
+- `GET /v1/evidence/{id}/missions` has a note's missions, `confirmed` and `suggested`.
+  `GET /v1/missions/{id}` gains `linked_notes` (with their claims as they stand; nothing is accepted by
+  linking), `suggested_notes` and `entities`. `GET /v1/mission-suggestions` lists the notes waiting for
+  a decision across the named spaces.
+- Suggestions are computed for each request from at most 500 notes, and every one has a `reason`: its
+  `kind`, the `terms` it rests on in the note's own spelling, and the entity or claim involved. Follow
+  `next_cursor` until it is null; a page may be empty before that. `suggested_notes` looks at the
+  newest notes and at older ones whose claims name what the mission is about.
+- In a context pack the accepted claims of linked notes are a section of their own,
+  `linked_note_claims`, each with `from_linked_notes`. It gets the room the budget has left, so linking
+  a note never costs the mission a section; when some did not fit, `truncated_sections` names it.
+- `GET /v1/entities` points out `similar` names in the same space ("Halcyon", "Halcion"). Merging them is
+  still `POST /v1/entities/{id}/merge`.
+
 ## Errors
 
 RFC 9457 Problem Details, `application/problem+json`, with a `request_id` that also appears in

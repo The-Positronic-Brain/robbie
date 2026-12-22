@@ -120,3 +120,19 @@ export {
   isSessionToken,
   verifyPassword,
 } from './accounts.js';
+export {
+  FEW_NOTES,
+  MAX_SUGGESTIONS_PER_NOTE,
+  nearlyIdenticalNames,
+  suggester,
+  SUGGESTION_RANK,
+  type Suggest,
+  type MissionSuggestion,
+  type SuggestionClaim,
+  type SuggestionEntity,
+  type SuggestionMission,
+  type SuggestionNote,
+  type SuggestionReason,
+  type SuggestionReasonKind,
+  type SuggestionSpace,
+} from './mission-suggestions.js';

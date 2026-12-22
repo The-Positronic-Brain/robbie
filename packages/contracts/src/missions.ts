@@ -216,6 +216,139 @@ export const TimelineEntry = Type.Object({
 });
 export type TimelineEntry = Static<typeof TimelineEntry>;
 
+// ---------------------------------------------------------------------------
+// Notes that belong to a mission (ADR 0027)
+// ---------------------------------------------------------------------------
+
+export const MAX_MISSION_ENTITIES = 50;
+
+export const LinkNoteBody = Type.Object({ client_command_id: Uuid, evidence_id: Uuid });
+export type LinkNoteBody = Static<typeof LinkNoteBody>;
+
+/** For unlinking a note and for refusing a suggestion; the note is in the path. */
+export const NoteDecisionBody = Type.Object({ client_command_id: Uuid });
+export type NoteDecisionBody = Static<typeof NoteDecisionBody>;
+
+export const MissionNoteResult = Type.Object({
+  mission_id: Uuid,
+  evidence_id: Uuid,
+  linked: Type.Boolean({ description: 'Whether the note belongs to the mission now.' }),
+  status: Type.String({ description: 'accepted or replayed.' }),
+});
+export type MissionNoteResult = Static<typeof MissionNoteResult>;
+
+export const SetMissionEntitiesBody = Type.Object({
+  client_command_id: Uuid,
+  /** The whole set; it replaces the one before. Empty clears it. */
+  entity_ids: Type.Array(Uuid, { maxItems: MAX_MISSION_ENTITIES }),
+});
+export type SetMissionEntitiesBody = Static<typeof SetMissionEntitiesBody>;
+
+export const SetMissionEntitiesResult = Type.Object({
+  mission_id: Uuid,
+  entity_ids: Type.Array(Uuid, {
+    description: 'As stored: another name for an entity is stored as that entity.',
+  }),
+  status: Type.String({ description: 'accepted or replayed.' }),
+});
+export type SetMissionEntitiesResult = Static<typeof SetMissionEntitiesResult>;
+
+/** Why a note may belong to a mission, in terms a person can check. Strongest first. */
+export const SuggestionReason = Type.Object({
+  kind: Type.Union(
+    [Type.Literal('entity'), Type.Literal('name'), Type.Literal('topic'), Type.Literal('wording')],
+    {
+      description:
+        'entity: a claim of the note names an entity tied to the mission. name: the note says ' +
+        "the mission's name, or a small misspelling of it. topic: an accepted claim about the " +
+        "mission's entity names what the note talks about. wording: the note shares distinctive " +
+        'words with the mission or its linked notes.',
+    },
+  ),
+  terms: Type.Array(Type.String(), {
+    description: 'The words it rests on, as the note writes them. For entity, the entity.',
+  }),
+  entity: Type.Union([Type.Object({ id: Uuid, name: Type.String() }), Type.Null()]),
+  claim: Type.Union([Type.Object({ id: Uuid, statement: Type.String() }), Type.Null()], {
+    description: "entity: the note's claim. topic: the accepted claim. Otherwise null.",
+  }),
+});
+export type SuggestionReason = Static<typeof SuggestionReason>;
+
+const NOTE = {
+  evidence_id: Uuid,
+  title: Type.Union([Type.String(), Type.Null()]),
+  kind: Type.String({ description: 'text, file, audio or image.' }),
+  created_at: Timestamp,
+};
+
+/** A claim one linked note supports, with its own standing: linking a note accepts nothing. */
+export const LinkedNoteClaim = Type.Object({
+  id: Uuid,
+  statement: Type.String(),
+  claim_type: Type.String(),
+  review_state: Type.String({ description: 'accepted, proposed or tentative.' }),
+  needs_review_reason: Type.Union([Type.String(), Type.Null()]),
+});
+export type LinkedNoteClaim = Static<typeof LinkedNoteClaim>;
+
+export const LinkedNote = Type.Object({
+  ...NOTE,
+  linked_at: Timestamp,
+  linked_by: Type.Union([Uuid, Type.Null()]),
+  claims: Type.Array(LinkedNoteClaim),
+});
+export type LinkedNote = Static<typeof LinkedNote>;
+
+export const SuggestedNote = Type.Object({ ...NOTE, reason: SuggestionReason });
+export type SuggestedNote = Static<typeof SuggestedNote>;
+
+export const MissionEntity = Type.Object({ id: Uuid, name: Type.String(), kind: Type.String() });
+export type MissionEntity = Static<typeof MissionEntity>;
+
+export const SuggestedMission = Type.Object({
+  mission_id: Uuid,
+  title: Type.String(),
+  state: MissionState,
+  reason: SuggestionReason,
+});
+export type SuggestedMission = Static<typeof SuggestedMission>;
+
+/** The missions of one note (`GET /v1/evidence/{id}/missions`). */
+export const NoteMissions = Type.Object({
+  evidence_id: Uuid,
+  confirmed: Type.Array(
+    Type.Object({
+      mission_id: Uuid,
+      title: Type.String(),
+      state: MissionState,
+      linked_at: Timestamp,
+      linked_by: Type.Union([Uuid, Type.Null()]),
+    }),
+  ),
+  /** Open missions only, at most three, strongest reason first. Computed now, never stored. */
+  suggested: Type.Array(SuggestedMission),
+});
+export type NoteMissions = Static<typeof NoteMissions>;
+
+/** Notes waiting for a yes or a no (`GET /v1/mission-suggestions`), newest first. */
+export const MissionSuggestionList = Type.Object({
+  items: Type.Array(
+    Type.Object({
+      ...NOTE,
+      space_id: Uuid,
+      excerpt: Type.String({ description: 'How the note begins.' }),
+      missions: Type.Array(SuggestedMission, { minItems: 1 }),
+    }),
+  ),
+  next_cursor: Type.Union([Type.String(), Type.Null()], {
+    description:
+      'Each request looks at a bounded number of notes, so a page can be short or empty and ' +
+      'still have a next one. Only null means there is no more.',
+  }),
+});
+export type MissionSuggestionList = Static<typeof MissionSuggestionList>;
+
 /**
  * Everything needed to resume a mission, in one response.
  *
@@ -281,5 +414,12 @@ export const MissionSnapshot = Type.Object({
       uri: Type.Union([Type.String(), Type.Null()]),
     }),
   ),
+  /** Notes a person linked, newest first; at most 100, with `linked_note_count` in all. */
+  linked_notes: Type.Array(LinkedNote),
+  linked_note_count: Type.Integer(),
+  /** Notes that may belong here too, strongest reason first. Empty once the mission is closed. */
+  suggested_notes: Type.Array(SuggestedNote),
+  /** What a person said the mission is about. */
+  entities: Type.Array(MissionEntity),
 });
 export type MissionSnapshot = Static<typeof MissionSnapshot>;

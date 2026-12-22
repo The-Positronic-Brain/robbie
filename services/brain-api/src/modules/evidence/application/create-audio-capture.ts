@@ -1,6 +1,7 @@
 import type { TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
 import { requireInSpace } from '../../journal/application/require-in-space.js';
+import { linkCapture } from '../../missions/application/note-handlers.js';
 import { badRequest } from '../../../platform/problem.js';
 
 /**
@@ -80,7 +81,9 @@ export async function createAudioCaptureHandler(
 
   const duplicate = existing.rows[0];
   if (duplicate) {
+    const link = await linkCapture(client, input, duplicate.id);
     return {
+      ...link,
       aggregateType: 'evidence',
       aggregateId: duplicate.id,
       events: [
@@ -88,6 +91,7 @@ export async function createAudioCaptureHandler(
           type: 'capture.deduplicated',
           payload: { evidence_id: duplicate.id, content_hash: payload.contentHash, kind: 'audio' },
         },
+        ...link.events,
       ],
       audit: {
         action: 'capture.audio',
@@ -152,10 +156,11 @@ export async function createAudioCaptureHandler(
     [evidence.id, payload.contentHash, payload.byteSize, input.actor.id],
   );
 
+  const link = await linkCapture(client, input, evidence.id);
   return {
+    ...link,
     aggregateType: 'evidence',
     aggregateId: evidence.id,
-    ...(payload.missionId ? { missionId: payload.missionId } : {}),
     events: [
       {
         type: 'capture.created',
@@ -168,6 +173,7 @@ export async function createAudioCaptureHandler(
           sensitivity,
         },
       },
+      ...link.events,
     ],
     /**
      * Step 9 of §10.2. brain-worker turns this into an `ai_jobs` row, rather than this handler

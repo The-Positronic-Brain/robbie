@@ -1,7 +1,10 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
 import type { MissionSnapshot, TimelineEntry } from '@robbie-brain/contracts';
-import { badRequest, notFound } from '../../../platform/problem.js';
+import { decodeCursor, encodeCursor } from '../../../platform/keyset-cursor.js';
+import { notFound } from '../../../platform/problem.js';
+import { listLinkedNotes, listMissionEntities, suggestNotesFor } from './note-queries.js';
+import { missionRevision } from './revision.js';
 
 /**
  * Mission reads (spec §9.5 F08, §17.2).
@@ -59,10 +62,7 @@ export async function getMissionSnapshot(
      * last touched at. Two notions of "revision" would be worse than one imperfect one — a
      * client passing a snapshot revision back as `known_revision` must get a correct delta.
      */
-    const revision = await client.query<{ revision: string | null }>(
-      'SELECT max(sequence)::text AS revision FROM events WHERE mission_id = $1',
-      [missionId],
-    );
+    const revision = await missionRevision(client, missionId);
 
     const openLoops = await client.query<Record<string, unknown>>(
       `SELECT id, question, loop_type, blocked_on, due_at, proposed_answer, proposed_at
@@ -137,16 +137,26 @@ export async function getMissionSnapshot(
       [missionId],
     );
 
+    const linked = await listLinkedNotes(client, missionId);
+
     return {
       mission: row,
       version: version.rows[0]?.version ?? 0,
-      revision: Number(revision.rows[0]?.revision ?? 0),
+      revision: revision,
       open_loops: openLoops.rows,
       recent_decisions: decisions.rows,
       verified_claims: verified.rows,
       claims_needing_review: needsReview.rows,
       open_contradictions: contradictions.rows,
       artifacts: artifacts.rows,
+      linked_notes: linked.notes,
+      linked_note_count: linked.count,
+      suggested_notes: await suggestNotesFor(client, {
+        id: missionId,
+        organizationId: String(row.organization_id),
+        spaceId: String(row.space_id),
+      }),
+      entities: await listMissionEntities(client, missionId),
     } as unknown as MissionSnapshot;
   });
 }
@@ -272,28 +282,7 @@ export async function listOpenLoops(
 ): Promise<{ items: Record<string, unknown>[]; next_cursor: string | null }> {
   const limit = Math.min(options.limit ?? 50, 200);
 
-  let cursorTs: string | null = null;
-  let cursorId: string | null = null;
-  if (options.cursor !== undefined) {
-    const decoded = Buffer.from(options.cursor, 'base64url').toString('utf8');
-    const match = /^v1:(.+)\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
-      decoded,
-    );
-    // Both halves are cast in SQL, so a malformed one must be refused here as a 400 rather than
-    // reach the cast and come back as a 500. The timestamp is the `created_at::text` form
-    // (`2026-12-21 17:04:23.123456+00`), so it is checked by shape and by being a real date.
-    const stamp =
-      match?.[1] !== undefined
-        ? /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/.exec(
-            match[1],
-          )
-        : null;
-    if (!match || !stamp || Number.isNaN(Date.parse(match[1] as string))) {
-      throw badRequest('`cursor` is not a valid cursor.');
-    }
-    cursorTs = match[1] ?? null;
-    cursorId = match[2] ?? null;
-  }
+  const after = options.cursor === undefined ? null : decodeCursor(options.cursor);
 
   return withTenantTransaction(pool, ctx, async (client) => {
     const { rows } = await client.query<Record<string, unknown>>(
@@ -329,8 +318,8 @@ export async function listOpenLoops(
         ctx.spaceIds,
         options.status ?? 'open',
         options.missionId ?? null,
-        cursorTs,
-        cursorId,
+        after?.createdAt ?? null,
+        after?.id ?? null,
         limit + 1,
       ],
     );
@@ -339,9 +328,7 @@ export async function listOpenLoops(
     const last = page.at(-1);
     const next_cursor =
       rows.length > limit && last
-        ? Buffer.from(`v1:${String(last.cursor_ts)}|${String(last.id)}`, 'utf8').toString(
-            'base64url',
-          )
+        ? encodeCursor({ createdAt: String(last.cursor_ts), id: String(last.id) })
         : null;
     const items = page.map(({ cursor_ts: _cursor, ...item }) => item);
     return { items, next_cursor };

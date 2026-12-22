@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
 import type { UploadSession } from '@robbie-brain/contracts';
 import { executeCommand } from '../../journal/application/command-bus.js';
+import { requireInSpace } from '../../journal/application/require-in-space.js';
 import { badRequest, conflict, notFound } from '../../../platform/problem.js';
 import type { ObjectStore } from '../../../platform/object-store.js';
 import {
@@ -86,6 +87,14 @@ export async function createUpload(
   }
 
   return withTenantTransaction(pool, ctx, async (client) => {
+    // Checked again when the last byte lands. Asked here as well so that a mission which is not
+    // there is an answer now, not after a long recording has been sent for nothing.
+    await requireInSpace(
+      client,
+      { organizationId: ctx.organizationId, spaceId: input.spaceId },
+      'missions',
+      input.missionId,
+    );
     const { rows } = await client.query<SessionRow>(
       `INSERT INTO upload_sessions (organization_id, space_id, kind, media_type, title,
                                     declared_bytes, declared_hash, storage_key, intent,

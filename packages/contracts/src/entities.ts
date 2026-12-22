@@ -25,6 +25,11 @@ export const EntitySummary = Type.Object({
   other_names: Type.Array(Type.Object({ id: Uuid, name: Type.String() }), {
     description: 'Every name that resolves to this entity, merged entities included.',
   }),
+  similar: Type.Array(Type.Object({ id: Uuid, name: Type.String() }), {
+    description:
+      'Other entities of the same space in this list whose name is nearly identical, as when a ' +
+      'transcription spells one name two ways. Only pointed out: merging them is a decision.',
+  }),
 });
 export type EntitySummary = Static<typeof EntitySummary>;
 

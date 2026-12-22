@@ -82,25 +82,34 @@ export function renderMarkdown(
   const settled = ir.verified_claims.filter((c) => !c.needs_review_reason);
   const contested = ir.verified_claims.filter((c) => c.needs_review_reason);
   // The person's own words need no label; anything else says where it came from (ADR 0024).
-  const evidence = (claim: ContextIR['verified_claims'][number]) => {
+  const evidence = (
+    claim: ContextIR['verified_claims'][number],
+    linkedNotes: readonly string[] = [],
+  ) => {
     if (claim.citations.length === 0) return;
-    const cite = (c: (typeof claim.citations)[number]) =>
-      c.source_type && !['user', 'device'].includes(c.source_type)
-        ? `${c.evidence_id} (${c.source_type})`
-        : c.evidence_id;
+    const cite = (c: (typeof claim.citations)[number]) => {
+      const labels = [
+        ...(linkedNotes.includes(c.evidence_id) ? ['linked note'] : []),
+        ...(c.source_type && !['user', 'device'].includes(c.source_type) ? [c.source_type] : []),
+      ];
+      return labels.length > 0 ? `${c.evidence_id} (${labels.join(', ')})` : c.evidence_id;
+    };
     out.push(`  _evidence: ${claim.citations.map(cite).join(', ')}_`);
   };
-  const renderClaim = (claim: ContextIR['verified_claims'][number]) => {
+  const renderClaim = (
+    claim: ContextIR['verified_claims'][number],
+    linkedNotes: readonly string[] = [],
+  ) => {
     const confidence =
       claim.confidence === null ? '' : ` _(confidence ${claim.confidence.toFixed(2)})_`;
     out.push(bullet(`${claim.statement}${confidence}`));
     if (claim.needs_review_reason) out.push(`  > ⚠ Needs review — ${claim.needs_review_reason}`);
-    evidence(claim);
+    evidence(claim, linkedNotes);
   };
 
   if (settled.length > 0) {
     out.push('## What is believed', '');
-    settled.forEach(renderClaim);
+    settled.forEach((claim) => renderClaim(claim));
     out.push('');
   } else if (truncated.has('verified_claims')) {
     const n = omittedContested.verified_claims ?? 0;
@@ -119,7 +128,7 @@ export function renderMarkdown(
         'retracted. Re-verify before acting on these; do not treat them as settled._',
       '',
     );
-    contested.forEach(renderClaim);
+    contested.forEach((claim) => renderClaim(claim));
     out.push('');
   }
 
@@ -153,6 +162,34 @@ export function renderMarkdown(
       evidence(claim);
     }
     out.push('');
+  }
+
+  // After everything the mission itself holds. These were accepted as true, not as part of this
+  // mission: what ties them to it is that a person linked the note they come from.
+  const linked = ir.linked_note_claims ?? [];
+  if (linked.length > 0 || truncated.has('linked_note_claims')) {
+    out.push('## From notes linked to this mission', '');
+    if (linked.length > 0) {
+      out.push(
+        '_Accepted claims of notes a person linked here. They were not stated for this mission._',
+        '',
+      );
+      for (const doubtful of [false, true]) {
+        const group = linked.filter((c) => Boolean(c.needs_review_reason) === doubtful);
+        if (group.length === 0) continue;
+        if (doubtful) out.push('### Contested — a premise changed', '', doubtNote, '');
+        group.forEach((claim) => renderClaim(claim, claim.from_linked_notes));
+        out.push('');
+      }
+    }
+    if (truncated.has('linked_note_claims')) {
+      out.push(
+        linked.length > 0
+          ? '_There are more: they did not fit the token budget._'
+          : '_Not included: token budget exceeded._',
+        '',
+      );
+    }
   }
 
   if (ir.decisions.length > 0) {
@@ -245,7 +282,9 @@ export function renderMobile(ir: ContextIR): string {
   if (ir.contradictions.length > 0) {
     out.push('', `⚠ ${ir.contradictions.length} unresolved contradiction(s)`);
   }
-  const needsReview = ir.verified_claims.filter((c) => c.needs_review_reason).length;
+  const needsReview = [...ir.verified_claims, ...(ir.linked_note_claims ?? [])].filter(
+    (c) => c.needs_review_reason,
+  ).length;
   if (needsReview > 0) out.push(`⚠ ${needsReview} claim(s) need review`);
 
   return out.join('\n');

@@ -79,7 +79,7 @@ import { badRequest, forbidden, notFound } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
 import type { Principal } from '../modules/identity/domain/principal.js';
 
-interface RouteDeps {
+export interface RouteDeps {
   pool: Pool;
   broadcaster: Broadcaster;
 }
@@ -98,7 +98,7 @@ interface Requestish {
  * §26 requires two different agents to advance one mission, so a service principal must be
  * able to propose claims and record decisions — it simply cannot ACCEPT them (§3.4).
  */
-function actor(request: Requestish) {
+export function actor(request: Requestish) {
   const principal = request.ctx.principal;
   const organizationId = request.ctx.organizationId;
   if (!principal) throw forbidden('This endpoint requires an authenticated principal.');
@@ -114,7 +114,7 @@ function actor(request: Requestish) {
 }
 
 /** Reads still require a human: agent-facing reads arrive through MCP in Fase 4. */
-function readContext(request: Requestish, spaceIds: readonly string[]) {
+export function readContext(request: Requestish, spaceIds: readonly string[]) {
   const principal = request.ctx.principal;
   const organizationId = request.ctx.organizationId;
   if (!principal || !isUser(principal)) throw forbidden('This endpoint requires a user session.');
@@ -122,7 +122,7 @@ function readContext(request: Requestish, spaceIds: readonly string[]) {
   return { userId: principal.userId, organizationId, spaceIds };
 }
 
-const spaceIdsFrom = (raw: string | undefined): string[] => {
+export const spaceIdsFrom = (raw: string | undefined): string[] => {
   const ids = (raw ?? '').split(',').filter(Boolean);
   if (ids.length === 0) {
     // §3.6 — refuse, never narrow.
@@ -304,7 +304,8 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         operationId: 'getMissionSnapshot',
         description:
           'Everything needed to resume a mission: state, beliefs, doubts, open loops, ' +
-          'decisions and artifacts (spec §26 — resumption time).',
+          'decisions, artifacts, linked notes with their claims, and notes that may belong too ' +
+          '(spec §26 — resumption time; ADR 0027).',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         querystring: Type.Object({ space_ids: Type.String() }),
         response: { 200: MissionSnapshot, 400: ProblemDetails, 404: ProblemDetails },
@@ -958,7 +959,9 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           '`review_state`, `needs_review` (with its reason) and `contested` (an open ' +
           'contradiction joins it to another claim in the graph). `include=proposed` also ' +
           'returns claims still awaiting review (`proposed`, `tentative`), within the same ' +
-          'spaces; off by default.',
+          'spaces; off by default. A note linked to a mission has an `in_mission` edge to it ' +
+          '(`detail: linked_note`), and with `entities=true` a mission has a `mentions` edge to ' +
+          'each entity a person tied it to (`detail: mission_subject`), when both are in the graph.',
         querystring: Type.Object({
           space_ids: Type.String(),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
@@ -1056,7 +1059,8 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           'The people, organisations, projects and places in these spaces (ADR 0025): roots ' +
           'only, each with the other names that resolve to it and how many distinct live ' +
           'claims name it or any of them. Busiest first, then by name. Past `limit` the rest ' +
-          'are cut and `truncated` is true.',
+          'are cut and `truncated` is true. `similar` points out names that look like one name ' +
+          'spelled twice; only a person merges them.',
         querystring: Type.Object({
           space_ids: Type.String(),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
@@ -1470,10 +1474,10 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
  * constrained to spaces the caller can already reach. An object in another tenant produces no
  * row, which the caller sees as the same 404 as an id that never existed (§8.4).
  */
-async function resolveObjectSpace(
+export async function resolveObjectSpace(
   pool: Pool,
   organizationId: string,
-  objectType: 'mission' | 'claim' | 'open_loop' | 'contradiction' | 'decision',
+  objectType: 'mission' | 'claim' | 'open_loop' | 'contradiction' | 'decision' | 'evidence',
   id: string,
   request: Requestish,
 ): Promise<string> {

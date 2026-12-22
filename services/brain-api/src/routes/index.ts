@@ -186,6 +186,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
             ...(body.source_type !== undefined ? { sourceType: body.source_type } : {}),
             ...(body.sensitivity !== undefined ? { sensitivity: body.sensitivity } : {}),
             ...(body.occurred_at !== undefined ? { occurredAt: body.occurred_at } : {}),
+            ...(body.mission_id !== undefined ? { missionId: body.mission_id } : {}),
             ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
           },
           requestId: request.ctx.requestId,

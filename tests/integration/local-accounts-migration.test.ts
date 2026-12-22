@@ -12,6 +12,8 @@ import { addPerson } from '../helpers/household.js';
  */
 
 let db: TestDatabase;
+/** Migrations newer than 0032: 0033. */
+const SINCE = 1;
 
 beforeAll(async () => {
   db = await startTestDatabase();
@@ -68,6 +70,9 @@ const membersOf = async (space: string) =>
   );
 
 it('goes up on existing data, down, and up again', async () => {
+  // This file is about 0032, so what came later is taken off first and again after each way up.
+  const latest = await schema();
+  await migrateDown(db.migratorPool, SINCE);
   const after = await schema();
   await migrateDown(db.migratorPool, 1);
   const before = await schema();
@@ -156,6 +161,8 @@ it('goes up on existing data, down, and up again', async () => {
 
   // --- Up ---
   await migrateUp(db.migratorPool);
+  expect(await schema()).toEqual(latest);
+  await migrateDown(db.migratorPool, SINCE);
   expect(await schema()).toEqual(after);
 
   // Whoever administered a space nobody owned still does, now with a row that says so.
@@ -229,7 +236,7 @@ it('goes up on existing data, down, and up again', async () => {
   ]);
 
   await migrateUp(db.migratorPool);
-  expect(await schema()).toEqual(after);
+  expect(await schema()).toEqual(latest);
   expect(await reach(mariana)).toEqual(
     [ownerless, owned, crowded, reader, leftProject, inherited].sort(),
   );
@@ -279,7 +286,7 @@ it('needs a role that row security does not bind, and says so', async () => {
     expect(redeemed.rows).toEqual([{ user_id: made.userId }]);
     const session = await app.query(`SELECT user_id FROM resolve_local_session('token')`);
     expect(session.rows).toHaveLength(1);
-    await migrateDown(plain, 1);
+    await migrateDown(plain, SINCE + 1);
   } finally {
     await Promise.allSettled([admin.end(), plain.end(), app.end()]);
   }

@@ -127,6 +127,9 @@ Verified properties include:
   tenants — a stolen vector leaks meaning even when no text column was selected;
 - a tenant cannot insert or alter a model endpoint, which would let it point inference at a
   host it controls;
+- a note cannot be linked to a mission of another space, not even by somebody who writes in both:
+  the foreign keys carry the space. Only a person's session can link one, so an agent cannot choose
+  what the next agent is told (ADR 0027);
 - a context pack never contains a space the caller did not name, and every compilation
   records exactly which objects it delivered;
 - an organization owner gets nothing from a space they are not a member of, in any table;

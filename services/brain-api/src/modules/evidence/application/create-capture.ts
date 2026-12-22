@@ -1,6 +1,8 @@
 import { hashContent, isMarkdownPath, markdownTitle } from '@robbie-brain/domain';
 import type { TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import { requireInSpace } from '../../journal/application/require-in-space.js';
+import { linkCapture } from '../../missions/application/note-handlers.js';
 import { badRequest } from '../../../platform/problem.js';
 
 /**
@@ -25,6 +27,8 @@ export interface CreateCapturePayload {
   sourceType?: 'import' | 'model';
   sensitivity?: 'public' | 'internal' | 'confidential' | 'secret';
   occurredAt?: string;
+  /** The mission the person was in when they wrote it. The note is linked to it (ADR 0027). */
+  missionId?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -62,6 +66,8 @@ export async function createCaptureHandler(
   }
   const sourceType = payload.sourceType ?? (input.actor.deviceId ? 'device' : 'user');
 
+  await requireInSpace(client, input, 'missions', payload.missionId);
+
   const contentHash = hashContent(text);
 
   // Issue #2. Declared, or inferred from the file name a client already sends as provenance,
@@ -85,7 +91,10 @@ export async function createCaptureHandler(
 
   const duplicate = existing.rows[0];
   if (duplicate) {
+    // The same words again, but this time for a mission: that part is new.
+    const link = await linkCapture(client, input, duplicate.id);
     return {
+      ...link,
       aggregateType: 'evidence',
       aggregateId: duplicate.id,
       // Still an event: the fact that this content was captured again, by whom and when, is
@@ -95,6 +104,7 @@ export async function createCaptureHandler(
           type: 'capture.deduplicated',
           payload: { evidence_id: duplicate.id, content_hash: contentHash },
         },
+        ...link.events,
       ],
       audit: {
         action: 'capture.create',
@@ -115,8 +125,8 @@ export async function createCaptureHandler(
   const inserted = await client.query<{ id: string; created_at: string }>(
     `INSERT INTO evidence (organization_id, space_id, kind, title, media_type, ingest_state,
                            created_by, source_type, source_id, sensitivity, content_hash,
-                           valid_from, metadata)
-     VALUES ($1,$2,'text',$3,$11,'stored',$4,$5,$6,$7,$8,$9,$10)
+                           valid_from, metadata, mission_id)
+     VALUES ($1,$2,'text',$3,$11,'stored',$4,$5,$6,$7,$8,$9,$10,$12)
      RETURNING id, created_at`,
     [
       input.organizationId,
@@ -130,6 +140,7 @@ export async function createCaptureHandler(
       payload.occurredAt ?? null,
       JSON.stringify(payload.metadata ?? {}),
       mediaType,
+      payload.missionId ?? null,
     ],
   );
   const evidence = inserted.rows[0];
@@ -143,7 +154,9 @@ export async function createCaptureHandler(
     [evidence.id, text, Buffer.byteLength(text, 'utf8'), input.actor.id],
   );
 
+  const link = await linkCapture(client, input, evidence.id);
   return {
+    ...link,
     aggregateType: 'evidence',
     aggregateId: evidence.id,
     events: [
@@ -158,6 +171,7 @@ export async function createCaptureHandler(
           source_type: sourceType,
         },
       },
+      ...link.events,
     ],
     // Step 9 of §10.2. This is what carries the capture on to `segmented` and `indexed`.
     jobs: [{ type: 'capture.index', payload: { evidence_id: evidence.id } }],

@@ -67,6 +67,8 @@ export const CreateCaptureBody = Type.Object({
   source_type: Type.Optional(DeclaredSourceType),
   sensitivity: Type.Optional(Sensitivity),
   occurred_at: Type.Optional(Timestamp),
+  /** Link the note to this mission, which must be in the same space (ADR 0027). */
+  mission_id: Type.Optional(Uuid),
   metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 export type CreateCaptureBody = Static<typeof CreateCaptureBody>;

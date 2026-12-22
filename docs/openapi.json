@@ -2832,6 +2832,11 @@
                     "description": "ISO-8601 instant in UTC.",
                     "type": "string"
                   },
+                  "mission_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  },
                   "metadata": {
                     "type": "object",
                     "patternProperties": {
@@ -4482,7 +4487,7 @@
     "/v1/client-commands/batch": {
       "post": {
         "operationId": "submitClientCommands",
-        "summary": "Drain a client offline outbox (spec §17.2, §17.3). Commands are applied in order and reported individually — one refusal does not hold up the rest. Each payload is the body of the matching single-command endpoint without its envelope fields. Allowed command_type values: capture.create, claim.accept, claim.correct, claim.propose, claim.retract, mission.create, mission.transition, open_loop.answer, open_loop.dismiss_answer, transcript.correct.",
+        "summary": "Drain a client offline outbox (spec §17.2, §17.3). Commands are applied in order and reported individually — one refusal does not hold up the rest. Each payload is the body of the matching single-command endpoint without its envelope fields. Allowed command_type values: capture.create, claim.accept, claim.correct, claim.propose, claim.retract, mission.create, mission.dismiss_note, mission.link_note, mission.set_entities, mission.transition, mission.unlink_note, open_loop.answer, open_loop.dismiss_answer, transcript.correct.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -5319,6 +5324,120 @@
                                     "type": "null"
                                   }
                                 ]
+                              }
+                            }
+                          }
+                        },
+                        "linked_note_claims": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "statement",
+                              "claim_type",
+                              "confidence",
+                              "needs_review_reason",
+                              "citations",
+                              "from_linked_notes"
+                            ],
+                            "properties": {
+                              "id": {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              "statement": {
+                                "type": "string"
+                              },
+                              "claim_type": {
+                                "type": "string"
+                              },
+                              "confidence": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "needs_review_reason": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "citations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "required": [
+                                    "evidence_id",
+                                    "segment_id"
+                                  ],
+                                  "properties": {
+                                    "evidence_id": {
+                                      "format": "uuid",
+                                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                      "type": "string"
+                                    },
+                                    "segment_id": {
+                                      "anyOf": [
+                                        {
+                                          "format": "uuid",
+                                          "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "source_type": {
+                                      "anyOf": [
+                                        {
+                                          "const": "user",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "device",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "connector",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "model",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "system",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "import",
+                                          "type": "string"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              "from_linked_notes": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "format": "uuid",
+                                  "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                  "type": "string"
+                                }
                               }
                             }
                           }
@@ -7187,7 +7306,7 @@
     "/v1/entities": {
       "get": {
         "operationId": "listEntities",
-        "summary": "The people, organisations, projects and places in these spaces (ADR 0025): roots only, each with the other names that resolve to it and how many distinct live claims name it or any of them. Busiest first, then by name. Past `limit` the rest are cut and `truncated` is true.",
+        "summary": "The people, organisations, projects and places in these spaces (ADR 0025): roots only, each with the other names that resolve to it and how many distinct live claims name it or any of them. Busiest first, then by name. Past `limit` the rest are cut and `truncated` is true. `similar` points out names that look like one name spelled twice; only a person merges them.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -7233,7 +7352,8 @@
                           "name",
                           "kind",
                           "claim_count",
-                          "other_names"
+                          "other_names",
+                          "similar"
                         ],
                         "properties": {
                           "id": {
@@ -7259,6 +7379,27 @@
                           },
                           "other_names": {
                             "description": "Every name that resolves to this entity, merged entities included.",
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "id",
+                                "name"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "format": "uuid",
+                                  "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "similar": {
+                            "description": "Other entities of the same space in this list whose name is nearly identical, as when a transcription spells one name two ways. Only pointed out: merging them is a decision.",
                             "type": "array",
                             "items": {
                               "type": "object",
@@ -9353,6 +9494,339 @@
         }
       }
     },
+    "/v1/evidence/{id}/missions": {
+      "get": {
+        "operationId": "getNoteMissions",
+        "summary": "The missions a note belongs to, and the open ones it may belong to with the reason for each. Suggestions are computed for this request and never stored.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "evidence_id",
+                    "confirmed",
+                    "suggested"
+                  ],
+                  "properties": {
+                    "evidence_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "confirmed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "mission_id",
+                          "title",
+                          "state",
+                          "linked_at",
+                          "linked_by"
+                        ],
+                        "properties": {
+                          "mission_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "anyOf": [
+                              {
+                                "const": "draft",
+                                "type": "string"
+                              },
+                              {
+                                "const": "active",
+                                "type": "string"
+                              },
+                              {
+                                "const": "blocked",
+                                "type": "string"
+                              },
+                              {
+                                "const": "review",
+                                "type": "string"
+                              },
+                              {
+                                "const": "done",
+                                "type": "string"
+                              },
+                              {
+                                "const": "abandoned",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "linked_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "linked_by": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "suggested": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "mission_id",
+                          "title",
+                          "state",
+                          "reason"
+                        ],
+                        "properties": {
+                          "mission_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "anyOf": [
+                              {
+                                "const": "draft",
+                                "type": "string"
+                              },
+                              {
+                                "const": "active",
+                                "type": "string"
+                              },
+                              {
+                                "const": "blocked",
+                                "type": "string"
+                              },
+                              {
+                                "const": "review",
+                                "type": "string"
+                              },
+                              {
+                                "const": "done",
+                                "type": "string"
+                              },
+                              {
+                                "const": "abandoned",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "reason": {
+                            "type": "object",
+                            "required": [
+                              "kind",
+                              "terms",
+                              "entity",
+                              "claim"
+                            ],
+                            "properties": {
+                              "kind": {
+                                "description": "entity: a claim of the note names an entity tied to the mission. name: the note says the mission's name, or a small misspelling of it. topic: an accepted claim about the mission's entity names what the note talks about. wording: the note shares distinctive words with the mission or its linked notes.",
+                                "anyOf": [
+                                  {
+                                    "const": "entity",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "name",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "topic",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "wording",
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "terms": {
+                                "description": "The words it rests on, as the note writes them. For entity, the entity.",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "entity": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "format": "uuid",
+                                        "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "claim": {
+                                "description": "entity: the note's claim. topic: the accepted claim. Otherwise null.",
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "statement"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "format": "uuid",
+                                        "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                        "type": "string"
+                                      },
+                                      "statement": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/evidence/{id}/transcript": {
       "patch": {
         "operationId": "correctTranscript",
@@ -9609,7 +10083,7 @@
     "/v1/graph": {
       "get": {
         "operationId": "getBeliefGraph",
-        "summary": "What is believed now, as a graph: accepted claims, the evidence supporting them, their missions, and dependency and contradiction edges between them. Past `limit` claims the newest are kept and `truncated` is true. Edges join only nodes returned. With `entities=true`, also the people, organisations, projects and places the claims name (`entity` nodes, `mentions` edges); off by default, so a client that predates them never receives a kind it does not know. Claim nodes carry their `review_state`, `needs_review` (with its reason) and `contested` (an open contradiction joins it to another claim in the graph). `include=proposed` also returns claims still awaiting review (`proposed`, `tentative`), within the same spaces; off by default.",
+        "summary": "What is believed now, as a graph: accepted claims, the evidence supporting them, their missions, and dependency and contradiction edges between them. Past `limit` claims the newest are kept and `truncated` is true. Edges join only nodes returned. With `entities=true`, also the people, organisations, projects and places the claims name (`entity` nodes, `mentions` edges); off by default, so a client that predates them never receives a kind it does not know. Claim nodes carry their `review_state`, `needs_review` (with its reason) and `contested` (an open contradiction joins it to another claim in the graph). `include=proposed` also returns claims still awaiting review (`proposed`, `tentative`), within the same spaces; off by default. A note linked to a mission has an `in_mission` edge to it (`detail: linked_note`), and with `entities=true` a mission has a `mentions` edge to each entity a person tied it to (`detail: mission_subject`), when both are in the graph.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -9986,6 +10460,355 @@
         }
       }
     },
+    "/v1/mission-suggestions": {
+      "get": {
+        "operationId": "listMissionSuggestions",
+        "summary": "Notes in the named spaces that may belong to an open mission and that nobody has decided about, newest first, each with at most three missions and the reason for each. Follow `next_cursor` until it is null: a page can be short, or empty, and still have a next one.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          },
+          {
+            "name": "space_ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "description": "Comma-separated space ids. Required.",
+              "type": "string"
+            },
+            "description": "Comma-separated space ids. Required."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "evidence_id",
+                          "title",
+                          "kind",
+                          "created_at",
+                          "space_id",
+                          "excerpt",
+                          "missions"
+                        ],
+                        "properties": {
+                          "evidence_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "kind": {
+                            "description": "text, file, audio or image.",
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "space_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "excerpt": {
+                            "description": "How the note begins.",
+                            "type": "string"
+                          },
+                          "missions": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "mission_id",
+                                "title",
+                                "state",
+                                "reason"
+                              ],
+                              "properties": {
+                                "mission_id": {
+                                  "format": "uuid",
+                                  "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "anyOf": [
+                                    {
+                                      "const": "draft",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "active",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "blocked",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "review",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "done",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "abandoned",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "reason": {
+                                  "type": "object",
+                                  "required": [
+                                    "kind",
+                                    "terms",
+                                    "entity",
+                                    "claim"
+                                  ],
+                                  "properties": {
+                                    "kind": {
+                                      "description": "entity: a claim of the note names an entity tied to the mission. name: the note says the mission's name, or a small misspelling of it. topic: an accepted claim about the mission's entity names what the note talks about. wording: the note shares distinctive words with the mission or its linked notes.",
+                                      "anyOf": [
+                                        {
+                                          "const": "entity",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "name",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "topic",
+                                          "type": "string"
+                                        },
+                                        {
+                                          "const": "wording",
+                                          "type": "string"
+                                        }
+                                      ]
+                                    },
+                                    "terms": {
+                                      "description": "The words it rests on, as the note writes them. For entity, the entity.",
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "entity": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "required": [
+                                            "id",
+                                            "name"
+                                          ],
+                                          "properties": {
+                                            "id": {
+                                              "format": "uuid",
+                                              "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                              "type": "string"
+                                            },
+                                            "name": {
+                                              "type": "string"
+                                            }
+                                          }
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "claim": {
+                                      "description": "entity: the note's claim. topic: the accepted claim. Otherwise null.",
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "required": [
+                                            "id",
+                                            "statement"
+                                          ],
+                                          "properties": {
+                                            "id": {
+                                              "format": "uuid",
+                                              "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                              "type": "string"
+                                            },
+                                            "statement": {
+                                              "type": "string"
+                                            }
+                                          }
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next_cursor": {
+                      "description": "Each request looks at a bounded number of notes, so a page can be short or empty and still have a next one. Only null means there is no more.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/missions": {
       "post": {
         "operationId": "createMission",
@@ -10225,7 +11048,7 @@
     "/v1/missions/{id}": {
       "get": {
         "operationId": "getMissionSnapshot",
-        "summary": "Everything needed to resume a mission: state, beliefs, doubts, open loops, decisions and artifacts (spec §26 — resumption time).",
+        "summary": "Everything needed to resume a mission: state, beliefs, doubts, open loops, decisions, artifacts, linked notes with their claims, and notes that may belong too (spec §26 — resumption time; ADR 0027).",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -10255,7 +11078,11 @@
                     "verified_claims",
                     "claims_needing_review",
                     "open_contradictions",
-                    "artifacts"
+                    "artifacts",
+                    "linked_notes",
+                    "linked_note_count",
+                    "suggested_notes",
+                    "entities"
                   ],
                   "properties": {
                     "mission": {
@@ -10685,6 +11512,258 @@
                           }
                         }
                       }
+                    },
+                    "linked_notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "evidence_id",
+                          "title",
+                          "kind",
+                          "created_at",
+                          "linked_at",
+                          "linked_by",
+                          "claims"
+                        ],
+                        "properties": {
+                          "evidence_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "kind": {
+                            "description": "text, file, audio or image.",
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "linked_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "linked_by": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "claims": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "id",
+                                "statement",
+                                "claim_type",
+                                "review_state",
+                                "needs_review_reason"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "format": "uuid",
+                                  "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                  "type": "string"
+                                },
+                                "statement": {
+                                  "type": "string"
+                                },
+                                "claim_type": {
+                                  "type": "string"
+                                },
+                                "review_state": {
+                                  "description": "accepted, proposed or tentative.",
+                                  "type": "string"
+                                },
+                                "needs_review_reason": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "linked_note_count": {
+                      "type": "integer"
+                    },
+                    "suggested_notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "evidence_id",
+                          "title",
+                          "kind",
+                          "created_at",
+                          "reason"
+                        ],
+                        "properties": {
+                          "evidence_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "kind": {
+                            "description": "text, file, audio or image.",
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "object",
+                            "required": [
+                              "kind",
+                              "terms",
+                              "entity",
+                              "claim"
+                            ],
+                            "properties": {
+                              "kind": {
+                                "description": "entity: a claim of the note names an entity tied to the mission. name: the note says the mission's name, or a small misspelling of it. topic: an accepted claim about the mission's entity names what the note talks about. wording: the note shares distinctive words with the mission or its linked notes.",
+                                "anyOf": [
+                                  {
+                                    "const": "entity",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "name",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "topic",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "wording",
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "terms": {
+                                "description": "The words it rests on, as the note writes them. For entity, the entity.",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "entity": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "format": "uuid",
+                                        "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "claim": {
+                                "description": "entity: the note's claim. topic: the accepted claim. Otherwise null.",
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "statement"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "format": "uuid",
+                                        "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                        "type": "string"
+                                      },
+                                      "statement": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "entities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "kind"
+                        ],
+                        "properties": {
+                          "id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -10738,6 +11817,1033 @@
             }
           },
           "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/missions/{id}/entities": {
+      "post": {
+        "operationId": "setMissionEntities",
+        "summary": "Say what a mission is about: the entities of its space given here, replacing the ones before. The strongest signal there is for suggesting notes. People only.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client_command_id",
+                  "entity_ids"
+                ],
+                "properties": {
+                  "client_command_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  },
+                  "entity_ids": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "mission_id",
+                    "entity_ids",
+                    "status"
+                  ],
+                  "properties": {
+                    "mission_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "entity_ids": {
+                      "description": "As stored: another name for an entity is stored as that entity.",
+                      "type": "array",
+                      "items": {
+                        "format": "uuid",
+                        "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                        "type": "string"
+                      }
+                    },
+                    "status": {
+                      "description": "accepted or replayed.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/missions/{id}/notes": {
+      "post": {
+        "operationId": "linkMissionNote",
+        "summary": "Say that a note belongs to a mission (ADR 0027). Both must be in one space; a note can belong to several missions. Needs no `expected_version`, does not change the mission's version, and moves its revision. The note's accepted claims join the mission's context pack, marked as coming from a linked note. People only.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client_command_id",
+                  "evidence_id"
+                ],
+                "properties": {
+                  "client_command_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  },
+                  "evidence_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "mission_id",
+                    "evidence_id",
+                    "linked",
+                    "status"
+                  ],
+                  "properties": {
+                    "mission_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "evidence_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "linked": {
+                      "description": "Whether the note belongs to the mission now.",
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "description": "accepted or replayed.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/missions/{id}/notes/{evidenceId}/dismiss": {
+      "post": {
+        "operationId": "dismissMissionNote",
+        "summary": "Refuse a suggestion: this note is not suggested for this mission again. 409 when the note has been linked meanwhile, which only unlinking undoes. People only.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client_command_id"
+                ],
+                "properties": {
+                  "client_command_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "mission_id",
+                    "evidence_id",
+                    "linked",
+                    "status"
+                  ],
+                  "properties": {
+                    "mission_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "evidence_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "linked": {
+                      "description": "Whether the note belongs to the mission now.",
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "description": "accepted or replayed.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/missions/{id}/notes/{evidenceId}/unlink": {
+      "post": {
+        "operationId": "unlinkMissionNote",
+        "summary": "Take a note out of a mission. It is not suggested for that mission again; linking it by hand still works. A note that is not linked is left as it is. People only.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client_command_id"
+                ],
+                "properties": {
+                  "client_command_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "mission_id",
+                    "evidence_id",
+                    "linked",
+                    "status"
+                  ],
+                  "properties": {
+                    "mission_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "evidence_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "linked": {
+                      "description": "Whether the note belongs to the mission now.",
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "description": "accepted or replayed.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Problem Details (RFC 9457)",
             "content": {
               "application/problem+json": {

@@ -12,7 +12,7 @@ import type { CommandInput } from './command-bus.js';
 export async function requireInSpace(
   client: TenantClient,
   input: Pick<CommandInput, 'organizationId' | 'spaceId'>,
-  table: 'missions' | 'intents' | 'decisions' | 'claims',
+  table: 'missions' | 'intents' | 'decisions' | 'claims' | 'evidence',
   id: string | null | undefined,
 ): Promise<void> {
   if (id === null || id === undefined) return;

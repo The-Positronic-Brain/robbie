@@ -16,6 +16,7 @@ import { RealtimeTickets } from './modules/journal/application/realtime-tickets.
 import { registerRoutes } from './routes/index.js';
 import { buildQueryEmbedder } from './modules/retrieval/infrastructure/query-embedder.js';
 import { buildCrossEncoder } from './modules/retrieval/infrastructure/cross-encoder.js';
+import { registerMissionNoteRoutes } from './routes/mission-notes.js';
 import { registerMissionRoutes } from './routes/missions.js';
 import { registerWorkerRoutes } from './routes/workers.js';
 import { registerVoiceRoutes } from './routes/voice.js';
@@ -229,6 +230,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
           : {}),
       });
       await registerMissionRoutes(scoped, { pool, broadcaster });
+      await registerMissionNoteRoutes(scoped, { pool, broadcaster });
       await registerRealtimeTickets(scoped, { pool, realtimeTickets });
       await registerVoiceRoutes(scoped, { pool, store, broadcaster });
       await registerClientCommandRoutes(scoped, { pool, broadcaster });

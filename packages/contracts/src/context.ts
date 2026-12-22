@@ -107,6 +107,13 @@ export const ContextClaim = Type.Object({
 });
 export type ContextClaim = Static<typeof ContextClaim>;
 
+/** A claim that reached the pack through a note linked to the mission (ADR 0027). */
+export const LinkedNoteContextClaim = Type.Composite([
+  ContextClaim,
+  Type.Object({ from_linked_notes: Type.Array(Uuid, { minItems: 1 }) }),
+]);
+export type LinkedNoteContextClaim = Static<typeof LinkedNoteContextClaim>;
+
 /**
  * A constraint or procedure that is still accepted but carries a review flag (ADR 0012): a
  * premise beneath it was corrected or retracted and nobody has re-examined it. Kept apart from
@@ -153,6 +160,14 @@ export const ContextIR = Type.Object({
   /** Proposed or tentative — present, but never presented as settled (§3.4). */
   uncertain_claims: Type.Array(ContextClaim),
   contradictions: Type.Array(ContextContradiction),
+  /**
+   * Accepted claims that belong to no part of the mission itself but to notes a person linked to
+   * it (ADR 0027), each with the notes it comes from. The mission's own claims are never repeated
+   * here. It is filled with what the budget has left after everything else, so linking notes
+   * cannot push anything out of a pack; when some did not fit, `truncated_sections` names it.
+   * A flagged claim carries `needs_review_reason`, like any other. Optional: older packs lack it.
+   */
+  linked_note_claims: Type.Optional(Type.Array(LinkedNoteContextClaim)),
   decisions: Type.Array(
     Type.Object({
       id: Uuid,
@@ -265,5 +280,6 @@ export const CONTEXT_SECTIONS = [
   'questions',
   'artifacts',
   'relevant_procedures',
+  'linked_note_claims',
 ] as const;
 export type ContextSection = (typeof CONTEXT_SECTIONS)[number];

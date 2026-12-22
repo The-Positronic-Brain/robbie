@@ -59,7 +59,10 @@ export async function listAudioEvidence(
     const { rows } = await client.query<EvidenceRow>(
       `${SELECT_AUDIO}
          AND e.space_id = ANY($1::uuid[])
-         AND ($2::uuid IS NULL OR e.mission_id = $2::uuid)
+         AND ($2::uuid IS NULL OR EXISTS (
+               SELECT 1 FROM mission_evidence l
+                WHERE l.evidence_id = e.id AND l.mission_id = $2::uuid
+                  AND l.standing = 'confirmed'))
        ORDER BY e.created_at DESC
        LIMIT $3`,
       [options.spaceIds, options.missionId ?? null, limit],

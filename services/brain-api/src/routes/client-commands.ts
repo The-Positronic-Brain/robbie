@@ -8,6 +8,7 @@ import {
   ClientCommandBatch,
   ClientCommandBatchResult,
   DeclaredSourceType,
+  MAX_MISSION_ENTITIES,
   MissionState,
   ProblemDetails,
   ProblemType,
@@ -38,6 +39,12 @@ import {
   dismissProposedAnswerHandler,
   transitionMissionHandler,
 } from '../modules/missions/application/handlers.js';
+import {
+  dismissNoteHandler,
+  linkNoteHandler,
+  setMissionEntitiesHandler,
+  unlinkNoteHandler,
+} from '../modules/missions/application/note-handlers.js';
 
 /**
  * `POST /v1/client-commands/batch` — draining a client's offline outbox (spec §17.2, §17.3).
@@ -123,6 +130,12 @@ const toSupport = (raw: unknown) =>
       : {}),
   }));
 
+const MissionNote = Type.Object({ mission_id: Uuid, evidence_id: Uuid });
+const toMissionNote = (p: Record<string, unknown>) => ({
+  missionId: p.mission_id as string,
+  evidenceId: p.evidence_id as string,
+});
+
 const REGISTRY: Record<string, Registered> = {
   /** §17.3 — "capturar texto". The one every client needs and none had. */
   'capture.create': command(
@@ -136,6 +149,7 @@ const REGISTRY: Record<string, Registered> = {
       source_type: Type.Optional(DeclaredSourceType),
       sensitivity: Type.Optional(Sensitivity),
       occurred_at: Type.Optional(Timestamp),
+      mission_id: Type.Optional(Uuid),
       metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     }),
     (p) => ({
@@ -150,6 +164,7 @@ const REGISTRY: Record<string, Registered> = {
         ? { sensitivity: p.sensitivity as 'public' | 'internal' | 'confidential' | 'secret' }
         : {}),
       ...(p.occurred_at !== undefined ? { occurredAt: p.occurred_at as string } : {}),
+      ...(p.mission_id !== undefined ? { missionId: p.mission_id as string } : {}),
       ...(p.metadata !== undefined ? { metadata: p.metadata as Record<string, unknown> } : {}),
     }),
     createCaptureHandler,
@@ -282,6 +297,25 @@ const REGISTRY: Record<string, Registered> = {
       ...(p.reason !== undefined ? { reason: p.reason as string } : {}),
     }),
     transitionMissionHandler,
+  ),
+
+  /**
+   * Which notes belong to a mission, and what it is about (ADR 0027).
+   *
+   * Each says how things should be rather than what to change, so none needs an
+   * `expected_version` and arriving late or twice does no harm. They do not touch the mission's
+   * version either: a transition queued behind them still names the right one.
+   */
+  'mission.link_note': command(MissionNote, toMissionNote, linkNoteHandler),
+  'mission.unlink_note': command(MissionNote, toMissionNote, unlinkNoteHandler),
+  'mission.dismiss_note': command(MissionNote, toMissionNote, dismissNoteHandler),
+  'mission.set_entities': command(
+    Type.Object({
+      mission_id: Uuid,
+      entity_ids: Type.Array(Uuid, { maxItems: MAX_MISSION_ENTITIES }),
+    }),
+    (p) => ({ missionId: p.mission_id as string, entityIds: p.entity_ids as string[] }),
+    setMissionEntitiesHandler,
   ),
 
   /**

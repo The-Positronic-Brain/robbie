@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
+import { nearlyIdenticalNames } from '@robbie-brain/domain';
 import type { ClaimProvenance } from '@robbie-brain/contracts';
 import { notFound } from '../../../platform/problem.js';
 import type { QueryContext } from '../../missions/application/queries.js';
@@ -376,7 +377,21 @@ export async function getBeliefGraph(
         WHERE claim_a_id = ANY($1::uuid[]) AND claim_b_id = ANY($1::uuid[])`,
       [claimIds],
     );
-    const missionIds = [...new Set(claims.flatMap((c) => (c.mission_id ? [c.mission_id] : [])))];
+    // A note a person linked to a mission, for the notes in this graph (ADR 0027). It brings its
+    // mission along: a mission may have no claim of its own.
+    const linkedNotes = await client.query<{ mission_id: string; evidence_id: string }>(
+      `SELECT mission_id, evidence_id FROM mission_evidence
+        WHERE evidence_id = ANY($1::uuid[]) AND standing = 'confirmed'
+          AND space_id = ANY($2::uuid[])
+        ORDER BY mission_id, evidence_id`,
+      [[...new Set(support.rows.map((r) => r.evidence_id))], ctx.spaceIds],
+    );
+    const missionIds = [
+      ...new Set([
+        ...claims.flatMap((c) => (c.mission_id ? [c.mission_id] : [])),
+        ...linkedNotes.rows.map((l) => l.mission_id),
+      ]),
+    ];
     const missions = await client.query<{
       id: string;
       space_id: string;
@@ -465,6 +480,14 @@ export async function getBeliefGraph(
           kind: 'in_mission' as const,
           detail: null,
         })),
+      ...linkedNotes.rows
+        .filter((l) => missionSeen.has(l.mission_id))
+        .map((l) => ({
+          source: l.evidence_id,
+          target: l.mission_id,
+          kind: 'in_mission' as const,
+          detail: 'linked_note',
+        })),
     ];
     if (options.entities) {
       // Only entities a returned claim names, so every entity node has at least one line.
@@ -512,6 +535,30 @@ export async function getBeliefGraph(
         }
         edges.push({ source: m.claim_id, target: m.entity_id, kind: 'mentions', detail: null });
       }
+      // What a person said a mission is about. The kind is one clients already draw, told apart by
+      // its source and `detail`: a kind they have never seen would leave them with no way to.
+      const subjects = await client.query<{ mission_id: string; entity_id: string }>(
+        `WITH RECURSIVE chain(mission_id, id, merged_into) AS (
+           SELECT t.mission_id, e.id, e.merged_into
+             FROM mission_entities t JOIN entities e ON e.id = t.entity_id
+            WHERE t.mission_id = ANY($1::uuid[]) AND e.deleted_at IS NULL
+           UNION
+           SELECT c.mission_id, p.id, p.merged_into
+             FROM chain c JOIN entities p ON p.id = c.merged_into AND p.deleted_at IS NULL
+         )
+         SELECT mission_id, id AS entity_id FROM chain
+          WHERE merged_into IS NULL AND id = ANY($2::uuid[])
+          ORDER BY mission_id, id`,
+        [[...missionSeen], [...entitySeen]],
+      );
+      for (const s of subjects.rows) {
+        edges.push({
+          source: s.mission_id,
+          target: s.entity_id,
+          kind: 'mentions',
+          detail: 'mission_subject',
+        });
+      }
     }
     return { nodes, edges, truncated };
   });
@@ -525,6 +572,8 @@ export interface EntitySummary {
   /** Distinct live claims that name this entity or any of its other names. */
   claim_count: number;
   other_names: { id: string; name: string }[];
+  /** Other roots of the space in this list whose name is nearly identical (ADR 0027). */
+  similar: { id: string; name: string }[];
 }
 
 /**
@@ -533,6 +582,8 @@ export interface EntitySummary {
  * belief set of the graph (accepted, not withdrawn, not superseded, valid now), so a count here
  * and the lines in the graph agree. Busiest first, then by name, then id, so the order is
  * stable; past `limit` the rest are cut and `truncated` says so.
+ *
+ * `similar` points out names that look like one name spelled twice. Nothing is merged for it.
  */
 export async function listEntities(
   pool: Pool,
@@ -542,7 +593,7 @@ export async function listEntities(
   const limit = Math.min(options.limit ?? 200, 500);
   return withTenantTransaction(pool, ctx, async (client) => {
     const now = (await client.query<{ now: string }>('SELECT now()::text AS now')).rows[0]!.now;
-    const { rows } = await client.query<EntitySummary>(
+    const { rows } = await client.query<Omit<EntitySummary, 'similar'>>(
       `WITH RECURSIVE ${BELIEF_TIMED_CTE},
        live AS (SELECT id FROM timed WHERE ${BELIEF_PREDICATE}),
        chain(start_id, id, merged_into) AS (
@@ -575,6 +626,16 @@ export async function listEntities(
         LIMIT $6`,
       [ctx.organizationId, ctx.spaceIds, null, now, now, limit + 1],
     );
-    return { items: rows.slice(0, limit), truncated: rows.length > limit };
+    const items = rows.slice(0, limit).map((row): EntitySummary => ({ ...row, similar: [] }));
+    for (const spaceId of new Set(items.map((item) => item.space_id))) {
+      const inSpace = items
+        .filter((item) => item.space_id === spaceId)
+        .map((item) => ({ item, names: [item.name, ...item.other_names.map((o) => o.name)] }));
+      for (const [{ item: a }, { item: b }] of nearlyIdenticalNames(inSpace)) {
+        a.similar.push({ id: b.id, name: b.name });
+        b.similar.push({ id: a.id, name: a.name });
+      }
+    }
+    return { items, truncated: rows.length > limit };
   });
 }

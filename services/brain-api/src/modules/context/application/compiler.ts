@@ -7,6 +7,7 @@ import {
   estimateJsonTokens,
   estimateTokens,
   manifestHash,
+  normaliseStatement,
   planBudget,
   type BudgetSection,
   type ManifestEntry,
@@ -16,9 +17,11 @@ import {
   type ContextIR,
   type ContextPack,
   type ContextRequest,
+  type LinkedNoteContextClaim,
   type SourceType,
 } from '@robbie-brain/contracts';
 import { badRequest, notFound, scopeRequired } from '../../../platform/problem.js';
+import { missionRevision } from '../../missions/application/revision.js';
 import { renderMarkdown, renderMobile } from '../domain/render.js';
 
 /**
@@ -112,7 +115,16 @@ interface LoadedContext {
   manifest: ManifestEntry[];
   /** Per-object rows for `context_items`, so provenance survives the compilation. */
   items: { section: string; objectType: string; objectId: string; contentHash: string | null }[];
+  /**
+   * Claims that come from linked notes (ADR 0027), best first. Kept out of `ir`, `manifest` and
+   * `items` until the budget has said how many of them there is room for.
+   */
+  linked: { claim: LinkedNoteContextClaim; contentHash: string | null }[];
 }
+
+/** The section filled from what the budget has left, never at another one's expense. */
+const LINKED = 'linked_note_claims';
+const MAX_LINKED_CLAIMS = 500;
 
 async function loadMissionContext(
   client: TenantClient,
@@ -199,7 +211,41 @@ async function loadMissionContext(
     [missionId, allowedSensitivity],
   );
 
-  const claimIds = [...verified.rows, ...uncertain.rows].map((c) => c.id);
+  /**
+   * Accepted claims of the notes a person linked to this mission (ADR 0027).
+   *
+   * The same conditions the mission's own believed claims meet, and the note must be one this
+   * consumer may see as well: a claim is not a way around the ceiling on its source. Proposals of
+   * a linked note are not here at all. Linking a note accepts nothing, and an agent handed them
+   * would be reading what no person has looked at.
+   */
+  const linked = await client.query<
+    (typeof verified.rows)[number] & { from_linked_notes: string[] }
+  >(
+    `SELECT c.id, c.statement, c.claim_type, c.confidence, c.needs_review_reason, c.content_hash,
+            array_agg(DISTINCT e.id ORDER BY e.id) AS from_linked_notes
+     FROM mission_evidence l
+     JOIN evidence e ON e.id = l.evidence_id AND e.deleted_at IS NULL
+       AND e.sensitivity = ANY($2::text[])
+     JOIN claim_support s ON s.evidence_id = e.id AND s.deleted_at IS NULL
+       AND s.support_type = 'supports'
+     JOIN claims c ON c.id = s.claim_id
+     WHERE l.mission_id = $1 AND l.standing = 'confirmed'
+       AND c.mission_id IS DISTINCT FROM $1
+       AND c.deleted_at IS NULL
+       AND c.retracted_at IS NULL
+       AND c.superseded_by IS NULL
+       AND c.review_state = 'accepted'
+       AND c.sensitivity = ANY($2::text[])
+       AND (c.valid_from IS NULL OR c.valid_from <= now())
+       AND (c.valid_to IS NULL OR c.valid_to > now())
+     GROUP BY c.id
+     ORDER BY c.confidence DESC NULLS LAST, c.created_at, c.id
+     LIMIT ${MAX_LINKED_CLAIMS}`,
+    [missionId, allowedSensitivity],
+  );
+
+  const claimIds = [...verified.rows, ...uncertain.rows, ...linked.rows].map((c) => c.id);
   const support = await client.query<{
     claim_id: string;
     evidence_id: string | null;
@@ -229,18 +275,30 @@ async function loadMissionContext(
     citationsByClaim.set(s.claim_id, list);
   }
 
+  const asContextClaim = (c: (typeof verified.rows)[number]) => ({
+    id: c.id,
+    statement: c.statement,
+    claim_type: c.claim_type,
+    confidence: c.confidence,
+    needs_review_reason: c.needs_review_reason,
+    citations: citationsByClaim.get(c.id) ?? [],
+  });
   const toContextClaim = (c: (typeof verified.rows)[number], section: string) => {
     manifest.push({ objectType: 'claim', objectId: c.id, contentHash: c.content_hash });
     items.push({ section, objectType: 'claim', objectId: c.id, contentHash: c.content_hash });
-    return {
-      id: c.id,
-      statement: c.statement,
-      claim_type: c.claim_type,
-      confidence: c.confidence,
-      needs_review_reason: c.needs_review_reason,
-      citations: citationsByClaim.get(c.id) ?? [],
-    };
+    return asContextClaim(c);
   };
+
+  // The same sentence accepted twice, once for the mission and once from a note, is said once. A
+  // copy that is in doubt is kept: dropping it would hide the doubt.
+  const said = new Set(verified.rows.map((c) => normaliseStatement(c.statement)));
+  const fromLinkedNotes = linked.rows.filter((c) => {
+    if (c.needs_review_reason) return true;
+    const statement = normaliseStatement(c.statement);
+    if (said.has(statement)) return false;
+    said.add(statement);
+    return true;
+  });
 
   const contradictions = await client.query<{
     id: string;
@@ -267,11 +325,12 @@ async function loadMissionContext(
      FROM claim_contradictions c
      JOIN claims a ON a.id = c.claim_a_id
      JOIN claims b ON b.id = c.claim_b_id
-     WHERE c.status = 'open' AND (a.mission_id = $1 OR b.mission_id = $1)
+     WHERE c.status = 'open'
+       AND (a.mission_id = $1 OR b.mission_id = $1 OR a.id = ANY($3::uuid[]) OR b.id = ANY($3::uuid[]))
        AND a.deleted_at IS NULL AND b.deleted_at IS NULL
        AND (a.sensitivity = ANY($2::text[]) OR b.sensitivity = ANY($2::text[]))
      ORDER BY c.created_at`,
-    [missionId, allowedSensitivity],
+    [missionId, allowedSensitivity, linked.rows.map((c) => c.id)],
   );
 
   const decisions = await client.query<{
@@ -436,6 +495,7 @@ async function loadMissionContext(
     })),
     procedures_in_doubt: inDoubt(procedures.rows),
     artifacts: artifacts.rows,
+    linked_note_claims: [],
     allowed_actions: actions.allowed,
     forbidden_actions: actions.forbidden,
     // Open questions are surfaced as questions, so the agent knows what is unresolved rather
@@ -448,7 +508,15 @@ async function loadMissionContext(
     revision: 0,
   };
 
-  return { ir, manifest, items };
+  return {
+    ir,
+    manifest,
+    items,
+    linked: fromLinkedNotes.map((c) => ({
+      claim: { ...asContextClaim(c), from_linked_notes: c.from_linked_notes },
+      contentHash: c.content_hash,
+    })),
+  };
 }
 
 export async function compileContext(
@@ -493,7 +561,7 @@ export async function compileContext(
 
       /**
        * The mission's revision is the journal position it was last touched at — the highest
-       * event sequence carrying this mission_id.
+       * event sequence carrying this mission_id, or touching a claim of a linked note.
        *
        * NOT `aggregate_versions.version`, which counts commands against the mission row
        * itself. Recording a decision, proposing a claim or answering an open loop bumps
@@ -505,11 +573,7 @@ export async function compileContext(
        * `mission_id` (migration 0010), so there is no counter to keep in sync and no way for
        * the revision to drift from the history it describes.
        */
-      const versionRow = await client.query<{ revision: string | null }>(
-        `SELECT max(sequence)::text AS revision FROM events WHERE mission_id = $1`,
-        [request.mission_id],
-      );
-      const revision = Number(versionRow.rows[0]?.revision ?? 0);
+      const revision = await missionRevision(client, request.mission_id!);
 
       /**
        * The policy revision component of the cache key (§13.5).
@@ -550,29 +614,34 @@ export async function compileContext(
       loaded.ir.revision = revision;
 
       // Budget by section, dropping strictly by priority (§13.3).
-      const sections: BudgetSection[] = CONTEXT_SECTIONS.map((name) => ({
-        name,
-        priority: SECTION_PRIORITY[name] ?? 99,
-        tokens: estimateJsonTokens([
-          (loaded.ir as unknown as Record<string, unknown>)[name],
-          COMPANIONS[name]
-            ? (loaded.ir as unknown as Record<string, unknown>)[COMPANIONS[name]]
-            : null,
-        ]),
-        required: REQUIRED_SECTIONS.has(name),
-      }));
+      const sections: BudgetSection[] = CONTEXT_SECTIONS.filter((name) => name !== LINKED).map(
+        (name) => ({
+          name,
+          priority: SECTION_PRIORITY[name] ?? 99,
+          tokens: estimateJsonTokens([
+            (loaded.ir as unknown as Record<string, unknown>)[name],
+            COMPANIONS[name]
+              ? (loaded.ir as unknown as Record<string, unknown>)[COMPANIONS[name]]
+              : null,
+          ]),
+          required: REQUIRED_SECTIONS.has(name),
+        }),
+      );
       /**
        * Budget against what is actually returned. Sections are sized as JSON, but a Markdown or
        * mobile pack is rendered text of a different length, so a pack that fit as JSON could
        * overflow once rendered. Plan, render, measure, and tighten the planning budget by the
        * overshoot until it fits or nothing droppable is left (required sections never drop).
        */
+      let linkedKept = loaded.linked.length;
       const omittedFor = (dropped: readonly string[]): Record<string, number> => {
         const out: Record<string, number> = {};
         for (const name of dropped) {
           const n = contestedCount(loaded.ir, name);
           if (n > 0) out[name] = n;
         }
+        const n = loaded.linked.slice(linkedKept).filter((l) => l.claim.needs_review_reason).length;
+        if (n > 0) out[LINKED] = n;
         return out;
       };
       const render = (candidate: ContextIR, dropped: readonly string[]): string | null =>
@@ -608,10 +677,49 @@ export async function compileContext(
         planningBudget = tighter;
         built = next;
       }
-      const { plan, ir, rendered } = built;
-      const included = new Set(plan.included);
-      const omitted = omittedFor(plan.dropped);
-      const overBudget = built.measured > maxTokens;
+
+      /**
+       * Then the claims of linked notes, into the room that is left (ADR 0027): as many as fit,
+       * best first. A pack that already had to leave out something of the mission's own takes
+       * none, so linking a note never costs the mission a section.
+       */
+      const withLinked = (count: number) => {
+        linkedKept = count;
+        const kept = loaded.linked.slice(0, count);
+        const dropped =
+          count < loaded.linked.length ? [...built.plan.dropped, LINKED] : built.plan.dropped;
+        const candidate: ContextIR = {
+          ...built.ir,
+          linked_note_claims: kept.map((l) => l.claim),
+          source_manifest: [
+            ...built.ir.source_manifest,
+            ...kept.map((l) => ({ object_type: 'claim', object_id: l.claim.id })),
+          ],
+        };
+        const text = render(candidate, dropped);
+        const measured = text === null ? estimateJsonTokens(candidate) : estimateTokens(text);
+        return { ir: candidate, rendered: text, measured, dropped };
+      };
+      let fitted = withLinked(built.plan.dropped.length > 0 ? 0 : loaded.linked.length);
+      if (fitted.measured > maxTokens && linkedKept > 0) {
+        // Every claim adds to the size, so the largest count that fits is found by halving.
+        let fits = 0;
+        let tooMany = linkedKept;
+        while (tooMany - fits > 1) {
+          const middle = Math.floor((fits + tooMany) / 2);
+          if (withLinked(middle).measured <= maxTokens) fits = middle;
+          else tooMany = middle;
+        }
+        fitted = withLinked(fits);
+        // Not even room to say in the text that there are some. `truncated_sections` still does.
+        if (fitted.measured > maxTokens && built.measured <= maxTokens) {
+          fitted = { ...built, dropped: fitted.dropped };
+        }
+      }
+      const { ir, rendered, dropped } = fitted;
+      const included = new Set(built.plan.included);
+      const omitted = omittedFor(dropped);
+      const overBudget = fitted.measured > maxTokens;
 
       /**
        * Delta (§13.3). Recompiling the previous revision would be expensive and, worse,
@@ -635,14 +743,22 @@ export async function compileContext(
           isDelta = true;
           baseRevision = base.revision;
           changedSections = diffSections(
-            base.content,
+            // Packs from before linked notes had none.
+            { [LINKED]: [], ...base.content },
             ir as unknown as Record<string, unknown>,
           ).filter((name) => (CONTEXT_SECTIONS as readonly string[]).includes(name));
         }
       }
 
-      const digest = manifestHash(loaded.manifest);
-      const tokenEstimate = built.measured;
+      const digest = manifestHash([
+        ...loaded.manifest,
+        ...loaded.linked.map((l) => ({
+          objectType: 'claim',
+          objectId: l.claim.id,
+          contentHash: l.contentHash,
+        })),
+      ]);
+      const tokenEstimate = fitted.measured;
 
       // Record the request and the compilation. §13.3: "registra exactamente qué recibió el
       // consumidor" — reconstructing this later from current state is impossible once a
@@ -694,7 +810,7 @@ export async function compileContext(
           format,
           canonicalize(ir),
           tokenEstimate,
-          plan.dropped,
+          dropped,
           compileMs,
           isDelta,
           baseRevision,
@@ -702,7 +818,17 @@ export async function compileContext(
       );
       const compilationId = compilation.rows[0]!.id;
 
-      for (const [index, item] of loaded.items.entries()) {
+      const recorded = [
+        ...loaded.items.map((item) => ({ ...item, included: included.has(item.section) })),
+        ...loaded.linked.map((l, i) => ({
+          section: LINKED,
+          objectType: 'claim',
+          objectId: l.claim.id,
+          contentHash: l.contentHash,
+          included: i < linkedKept,
+        })),
+      ];
+      for (const [index, item] of recorded.entries()) {
         await client.query(
           `INSERT INTO context_items (compilation_id, organization_id, space_id, section,
                                       object_type, object_id, content_hash, ordinal, included,
@@ -717,8 +843,8 @@ export async function compileContext(
             item.objectId,
             item.contentHash,
             index,
-            included.has(item.section),
-            included.has(item.section) ? null : 'token_budget',
+            item.included,
+            item.included ? null : 'token_budget',
           ],
         );
       }
@@ -731,7 +857,7 @@ export async function compileContext(
         format,
         ...(rendered === null ? { context: ir } : { rendered }),
         token_estimate: tokenEstimate,
-        truncated_sections: plan.dropped,
+        truncated_sections: dropped,
         ...(Object.keys(omitted).length > 0 ? { omitted_contested: omitted } : {}),
         over_budget: overBudget,
         is_delta: isDelta,

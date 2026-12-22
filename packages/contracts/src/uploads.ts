@@ -38,7 +38,7 @@ export const CreateUploadBody = Type.Object({
    */
   duration_ms: Type.Optional(Type.Integer({ minimum: 0 })),
   sensitivity: Type.Optional(Sensitivity),
-  /** Attach the finished evidence to a mission (§9.5). */
+  /** Link the finished note to this mission, which must be in the same space (ADR 0027). */
   mission_id: Type.Optional(Uuid),
   /** ISO 639-1 hint for transcription. Omit to let the model detect it. */
   language: Type.Optional(Type.String({ maxLength: 8 })),
