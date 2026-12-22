@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import httpx
@@ -118,7 +119,8 @@ class ReplyTruncatedError(ValueError):
     """The model was still writing when it reached the token limit.
 
     A ``ValueError`` like any other unusable reply, so nothing that handles those changes. At
-    temperature 0 the same input runs away again, so callers must not retry it.
+    temperature 0 the same input is cut off again, so callers must not retry it as it is. Less
+    input may do: see ``extract_claims``.
     """
 
 
@@ -138,14 +140,14 @@ class OpenAICompatibleChat:
         self._url = endpoint.rstrip("/") + "/v1/chat/completions"
         self._model = model
         self._headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
-        self._timeout = timeout
+        self.timeout = timeout
         self._max_tokens = max_tokens
 
     def complete(self, system: str, user: str) -> str:
         response = httpx.post(
             self._url,
             headers=self._headers,
-            timeout=self._timeout,
+            timeout=self.timeout,
             json={
                 "model": self._model,
                 "temperature": 0,
@@ -290,13 +292,23 @@ def extract_entities(chat: ChatClient, statements: list[str]) -> list[dict[str, 
     return parse_entities(chat.complete(ENTITY_PROMPT, build_statements_message(statements)))
 
 
-def extract(chat: ChatClient, segments: list[dict[str, str]]) -> dict[str, Any]:
+def extract(
+    chat: ChatClient,
+    segments: list[dict[str, str]],
+    may_call: Callable[[], bool] = lambda: True,
+) -> dict[str, Any]:
     """``{"claims": [...], "entities": [...]}``, both still proposals.
 
     Entities are best effort: a failed entity call leaves the claims as they were, since the
     claims are the point and the entities only connect them.
+
+    ``may_call`` says whether there is still time for one more request. It is asked before every
+    one but the first.
     """
-    claims = extract_claims(chat, segments)
+    claims = extract_claims(chat, segments, may_call)
+    if claims and not may_call():
+        logger.warning("no time left for entities, claims kept without them")
+        return {"claims": claims, "entities": []}
     try:
         entities = extract_entities(chat, [claim["statement"] for claim in claims])
     except Exception as error:  # noqa: BLE001 - any failure here must not cost the claims
@@ -307,11 +319,95 @@ def extract(chat: ChatClient, segments: list[dict[str, str]]) -> dict[str, Any]:
     return {"claims": claims, "entities": entities}
 
 
-def extract_claims(chat: ChatClient, segments: list[dict[str, str]]) -> list[dict[str, Any]]:
+#: Requests one job may make for its claims, the first included. Enough for every part of a note
+#: four times as long as fits, and a bound on what a model that never stops can cost.
+MAX_CLAIM_REQUESTS = 8
+
+#: How many claims of one job the server reads (``MAX_CLAIMS_PER_JOB`` in apply-extraction.ts), in
+#: the order they come, and how many a result may carry.
+CLAIMS_READ = 25
+CLAIMS_SENT = 50
+
+
+def extract_claims(
+    chat: ChatClient,
+    segments: list[dict[str, str]],
+    may_call: Callable[[], bool] = lambda: True,
+) -> list[dict[str, Any]]:
+    """The claims of a note, asked for all at once, or in parts when that reply is cut off.
+
+    A long note can be perfectly good and still have more to say than one reply holds. Only then
+    is it halved, and a half that is cut off is halved again. The parts are in the order of the
+    note and share no segment, so every claim still cites a segment the model was shown with it.
+    What is lost is what one part could have told the model about another, such as who "he" is.
+
+    A note that fits makes exactly the request it always did.
+    """
     if not segments:
         raise ValueError("extract_claims job carried no segments")
-    reply = chat.complete(SYSTEM_PROMPT, build_user_message(segments))
-    return parse_claims(reply, {segment["segment_id"] for segment in segments})
+    waiting = [segments]
+    found: list[list[dict[str, Any]]] = []
+    requests = 0
+    while waiting:
+        part = waiting.pop(0)
+        if requests and not may_call():
+            raise ReplyTruncatedError(
+                f"the reply was cut off, and the job ran out of time after {requests} requests "
+                "for parts of the note"
+            )
+        requests += 1
+        try:
+            reply = chat.complete(SYSTEM_PROMPT, build_user_message(part))
+        except ReplyTruncatedError as error:
+            halves = _halve(part)
+            # Every part still waiting needs a request of its own.
+            if halves is None or requests + len(waiting) + 2 > MAX_CLAIM_REQUESTS:
+                raise ReplyTruncatedError(
+                    f"{error}; still cut off with {len(part)} of {len(segments)} segments, "
+                    f"after {requests} request(s)"
+                ) from error
+            logger.warning("reply cut off with %d segments; asking in two parts", len(part))
+            waiting[:0] = halves
+            continue
+        found.append(parse_claims(reply, {segment["segment_id"] for segment in part}))
+    return found[0] if len(found) == 1 else _combine(found)
+
+
+def _halve(part: list[dict[str, str]]) -> list[list[dict[str, str]]] | None:
+    """Two runs of whole segments with about as much text each; None for a single segment."""
+    if len(part) < 2:
+        return None
+    half = sum(len(segment["text"]) for segment in part) / 2
+    size, cut = 0, 0
+    # The cut nearest to the middle, with something on both sides.
+    while cut < len(part) - 1 and (cut == 0 or size + len(part[cut]["text"]) / 2 <= half):
+        size += len(part[cut]["text"])
+        cut += 1
+    return [part[:cut], part[cut:]]
+
+
+def _combine(found: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The claims of all parts, in the order of the note.
+
+    The server reads only the first ``CLAIMS_READ``. When there are more, the parts take turns, or
+    the end of a long note would never be heard. A statement two parts make takes a turn once; the
+    repetition goes last rather than away, because the server decides whether it is a duplicate
+    (the same words from a more sensitive source are not).
+    """
+    seen: set[str] = set()
+    fresh: list[list[tuple[int, int]]] = []
+    repeated: list[tuple[int, int]] = []
+    for p, claims in enumerate(found):
+        fresh.append([])
+        for c, claim in enumerate(claims):
+            key = _normalise(claim["statement"]).rstrip(".")
+            (repeated if key in seen else fresh[p]).append((p, c))
+            seen.add(key)
+    turns = [
+        part[turn] for turn in range(max(map(len, fresh))) for part in fresh if turn < len(part)
+    ]
+    order = sorted(turns[:CLAIMS_READ]) + sorted(turns[CLAIMS_READ:]) + repeated
+    return [found[p][c] for p, c in order[:CLAIMS_SENT]]
 
 
 # --- Context citations (experimental, not wired into the worker yet) --------------------------

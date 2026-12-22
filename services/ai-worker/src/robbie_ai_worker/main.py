@@ -19,6 +19,7 @@ Run:  ROBBIE_API_URL=... ROBBIE_WORKER_CLIENT_ID=... ROBBIE_WORKER_CLIENT_SECRET
 from __future__ import annotations
 
 import logging
+import math
 import os
 import signal
 import tempfile
@@ -31,6 +32,7 @@ from .embeddings import build_provider
 from .extraction import (
     DEFAULT_MAX_TOKENS,
     ENTITY_PROMPT_VERSION,
+    MAX_CLAIM_REQUESTS,
     PROMPT_VERSION,
     OpenAICompatibleChat,
     ReplyTruncatedError,
@@ -49,6 +51,12 @@ from .transcription import (
 )
 
 logger = logging.getLogger("robbie.ai_worker")
+
+#: What the protocol leases for by default, and the most it allows.
+DEFAULT_LEASE_SECONDS = 300
+MAX_LEASE_SECONDS = 3600
+#: Left over for leasing the job and handing in its result.
+LEASE_MARGIN_SECONDS = 30
 
 #: Handlers receive the client because some jobs carry bytes rather than a payload: an
 #: ``input_urls`` entry is a pre-signed, expiring URL, and fetching it is the only reaching
@@ -285,13 +293,33 @@ def _unusable_reply(error: ValueError) -> PermanentJobError:
 _extractor = _build_extractor()
 
 
+def _lease_seconds() -> int:
+    """How long to lease a job for, so that the lease outlives the work.
+
+    A lease cannot be extended, and a result that arrives after it is refused and the job run
+    again. The longest job is a note asked for in parts: as many requests as that allows and one
+    for the entities, each as long as a request may take. The server allows an hour at most;
+    with a slower model than that the work stops at the lease instead (``_time_for_requests``).
+    """
+    if _extractor is None:
+        return DEFAULT_LEASE_SECONDS
+    longest = (MAX_CLAIM_REQUESTS + 1) * _extractor.timeout + LEASE_MARGIN_SECONDS
+    return min(MAX_LEASE_SECONDS, max(DEFAULT_LEASE_SECONDS, math.ceil(longest)))
+
+
+def _time_for_requests(timeout: float) -> Callable[[], bool]:
+    """Whether another request would still end within the lease, if it took all it may."""
+    ends = time.monotonic() + _lease_seconds() - LEASE_MARGIN_SECONDS
+    return lambda: time.monotonic() + timeout <= ends
+
+
 def handle_extract_claims(job: Job, _client: BrainClient) -> JobResult:
     """Propose claims from the segments in this job. Proposals only (spec §3.4)."""
     if _extractor is None:  # pragma: no cover - handler is not registered in that case
         raise PermanentJobError("extraction_unavailable", "this worker cannot extract claims")
     segments = job.payload.get("segments", [])
     try:
-        result = extract(_extractor, segments)
+        result = extract(_extractor, segments, _time_for_requests(_extractor.timeout))
     except ValueError as error:
         raise _unusable_reply(error) from error
     return JobResult(
@@ -399,7 +427,13 @@ def run() -> None:
 
         while _running:
             try:
-                jobs = client.lease(JobLeaseRequest(worker_id=worker_id, capabilities=capabilities))
+                jobs = client.lease(
+                    JobLeaseRequest(
+                        worker_id=worker_id,
+                        capabilities=capabilities,
+                        lease_seconds=_lease_seconds(),
+                    )
+                )
             except Exception:
                 logger.exception("lease failed; retrying")
                 time.sleep(poll_seconds)
