@@ -31,6 +31,7 @@ import logging
 import math
 import os
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -224,8 +225,14 @@ class Diarizer(ABC):
 
     @abstractmethod
     def diarize(
-        self, audio: Path, *, min_speakers: int | None = None, max_speakers: int | None = None
-    ) -> list[SpeakerTurn]: ...
+        self,
+        audio: Path,
+        *,
+        min_speakers: int | None = None,
+        max_speakers: int | None = None,
+        may_use_cpu: Callable[[], bool] = lambda: True,
+    ) -> list[SpeakerTurn]:
+        """``may_use_cpu`` is asked before a CPU run nobody planned for, which is far slower."""
 
 
 class StubTranscriptionProvider(TranscriptionProvider):
@@ -423,6 +430,8 @@ class PyannoteDiarizer(Diarizer):
         self._pipeline = pipeline
 
         resolved = _resolve_device(device)
+        #: Where it is meant to run; ``device`` is where it is now.
+        self.wanted = resolved
         if resolved == "cuda":
             try:
                 self._pipeline.to(torch.device("cuda"))
@@ -443,7 +452,12 @@ class PyannoteDiarizer(Diarizer):
         self.model_id = model_name
 
     def diarize(
-        self, audio: Path, *, min_speakers: int | None = None, max_speakers: int | None = None
+        self,
+        audio: Path,
+        *,
+        min_speakers: int | None = None,
+        max_speakers: int | None = None,
+        may_use_cpu: Callable[[], bool] = lambda: True,
     ) -> list[SpeakerTurn]:
         kwargs: dict[str, int] = {}
         if min_speakers is not None:
@@ -451,42 +465,55 @@ class PyannoteDiarizer(Diarizer):
         if max_speakers is not None:
             kwargs["max_speakers"] = max_speakers
 
-        annotation = self._run(str(audio), kwargs)
-        return [
-            SpeakerTurn(start=float(turn.start), end=float(turn.end), speaker=str(label))
-            for turn, _, label in annotation.itertracks(yield_label=True)
-        ]
+        try:
+            annotation = self._run(str(audio), kwargs, may_use_cpu)
+            return [
+                SpeakerTurn(start=float(turn.start), end=float(turn.end), speaker=str(label))
+                for turn, _, label in annotation.itertracks(yield_label=True)
+            ]
+        except DiarizationFailed:
+            raise
+        except Exception as error:
+            raise DiarizationFailed(f"diarization failed: {error!r}") from error
 
-    def _run(self, audio: str, kwargs: dict[str, int]):
-        """Run the pipeline, on the CPU for this one job if the GPU runs out of memory.
+    def _run(self, audio: str, kwargs: dict[str, int], may_use_cpu: Callable[[], bool]):
+        """Run the pipeline, on the CPU for this one job if the GPU cannot take it.
 
         Something else on the GPU may be holding it for a while, so running out is not a fault
-        of the recording and the next job goes back to the GPU.
+        of the recording and a later job goes back to the GPU.
         """
-        if self.device != "cuda":
+        if self.wanted != "cuda":
             return self._pipeline(audio, **kwargs)
 
         import torch
 
-        try:
-            # Where an earlier job left it, if moving back failed then.
-            self._pipeline.to(torch.device("cuda"))
-            return self._pipeline(audio, **kwargs)
-        except torch.OutOfMemoryError as error:
-            logger.warning("diarization ran out of GPU memory (%s); running it on CPU", error)
+        if self.device != "cuda":
+            self._back_to_gpu(torch)
+        if self.device == "cuda":
+            try:
+                return self._pipeline(audio, **kwargs)
+            except torch.OutOfMemoryError as error:
+                logger.warning("diarization ran out of GPU memory: %s", error)
 
         # Outside the handler: its traceback would keep the tensors alive.
+        if not may_use_cpu():
+            raise DiarizationFailed("the GPU is not available, and a CPU run would outlast the job")
+        logger.warning("diarizing this job on CPU")
         try:
             torch.cuda.empty_cache()
+            self.device = "cpu"
             self._pipeline.to(torch.device("cpu"))
             return self._pipeline(audio, **kwargs)
-        except Exception as error:
-            raise DiarizationFailed(f"diarization failed on CPU too: {error!r}") from error
         finally:
-            try:
-                self._pipeline.to(torch.device("cuda"))
-            except Exception as error:  # noqa: BLE001 - the job's result is not lost for this
-                logger.warning("could not move diarization back to the GPU: %s", error)
+            self._back_to_gpu(torch)
+
+    def _back_to_gpu(self, torch) -> None:
+        try:
+            self._pipeline.to(torch.device("cuda"))
+            self.device = "cuda"
+        except Exception as error:  # noqa: BLE001 - tried again by a later job
+            self.device = "cpu"
+            logger.warning("could not move diarization to the GPU: %s", error)
 
 
 # ---------------------------------------------------------------------------

@@ -124,6 +124,84 @@ class ReplyTruncatedError(ValueError):
     """
 
 
+#: The variable that adds to every request, such as a hosted provider's data retention terms.
+EXTRA_BODY_VARIABLE = "ROBBIE_EXTRACTION_EXTRA_BODY"
+
+#: What the request itself decides. ``models`` is some providers' other way to choose one.
+_OWN_FIELDS = frozenset({"model", "models", "messages", "response_format", "max_tokens"})
+
+#: The status codes that are about this input: asking again with it gets the same answer.
+#: Any other status that is not a success (rate limit, credit, key, model name, the provider's
+#: own trouble) passes, or somebody fixes it, and nothing is billed meanwhile.
+_ABOUT_THE_INPUT = frozenset({400, 403, 413, 422})
+
+
+class TemporaryModelError(RuntimeError):
+    """The model could not be asked for now. The job is not at fault and must not be lost.
+
+    The message holds nothing of the request, the reply or the key, and is safe to log.
+    """
+
+    def __init__(self, message: str, retry_after: float = 0) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class ModelFailedError(RuntimeError):
+    """An attempt that counts: the input is refused, or the model may have worked and been paid
+    for. The server gives a job only so many. Safe to log, like the above."""
+
+
+#: The request had left, so the model may be answering, and billing.
+_AFTER_SENDING = (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
+
+
+def parse_extra_body(raw: str | None) -> dict[str, Any]:
+    """``ROBBIE_EXTRACTION_EXTRA_BODY``. Raises rather than drop any of it: it is where privacy
+    terms are set, and a request without them must never be sent."""
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        extra = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{EXTRA_BODY_VARIABLE} is not valid JSON") from error
+    if not isinstance(extra, dict):
+        raise ValueError(f"{EXTRA_BODY_VARIABLE} must be a JSON object")  # noqa: TRY004
+    reserved = sorted(_OWN_FIELDS & extra.keys())
+    if reserved:
+        raise ValueError(f"{EXTRA_BODY_VARIABLE} may not set {', '.join(reserved)}")
+    return extra
+
+
+def _refusal(status: int | None, retry_after: str | None = None) -> RuntimeError:
+    message = f"the model endpoint answered {status if status else 'with an error'}"
+    if status in _ABOUT_THE_INPUT:
+        return ModelFailedError(message)
+    seconds = float(retry_after) if retry_after and retry_after.isdigit() else 0
+    return TemporaryModelError(message, seconds)
+
+
+def _first_choice(response: httpx.Response) -> dict[str, Any]:
+    """The reply's choice. Some providers answer 200 with an ``error`` object instead; what it
+    says may repeat the request, so only its code is kept. A 200 may be billed either way."""
+    try:
+        body = response.json()
+    except ValueError:
+        raise ModelFailedError("the model endpoint answered with no JSON") from None
+    if not isinstance(body, dict):
+        raise ModelFailedError("the model endpoint answered with no JSON object")
+    error = body.get("error")
+    choices = body.get("choices")
+    if not error and isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        choice = choices[0]
+        error = choice.get("error")
+        if not error and choice.get("finish_reason") != "error":
+            return choice
+    code = error.get("code") if isinstance(error, dict) else None
+    detail = f" (error {code})" if isinstance(code, int) else ""
+    raise ModelFailedError(f"the model endpoint answered without a reply{detail}")
+
+
 class OpenAICompatibleChat:
     """Minimal chat-completions client. Temperature 0: extraction should be repeatable."""
 
@@ -134,33 +212,49 @@ class OpenAICompatibleChat:
         api_key: str | None,
         timeout: float,
         max_tokens: int = DEFAULT_MAX_TOKENS,
+        extra_body: dict[str, Any] | None = None,
     ) -> None:
         if max_tokens < 1:
             raise ValueError("max_tokens must be a positive number")
         self._url = endpoint.rstrip("/") + "/v1/chat/completions"
         self._model = model
-        self._headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
+        # A trailing line break makes an illegal header, and the error for that quotes the key.
+        key = (api_key or "").strip()
+        self._headers = {"authorization": f"Bearer {key}"} if key else {}
+        self._extra_body = extra_body or {}
         self.timeout = timeout
         self._max_tokens = max_tokens
 
     def complete(self, system: str, user: str) -> str:
-        response = httpx.post(
-            self._url,
-            headers=self._headers,
-            timeout=self.timeout,
-            json={
-                "model": self._model,
-                "temperature": 0,
-                "max_tokens": self._max_tokens,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-            },
-        )
-        response.raise_for_status()
-        choice = response.json()["choices"][0]
+        try:
+            response = httpx.post(
+                self._url,
+                headers=self._headers,
+                timeout=self.timeout,
+                json=self._extra_body
+                | {
+                    "model": self._model,
+                    "temperature": self._extra_body.get("temperature", 0),
+                    "max_tokens": self._max_tokens,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                },
+            )
+        except _AFTER_SENDING as error:
+            raise ModelFailedError(
+                f"the model endpoint did not finish answering ({type(error).__name__})"
+            ) from None
+        except httpx.HTTPError as error:
+            # The kind only: the message can quote a header, and so the key.
+            raise TemporaryModelError(
+                f"the model endpoint could not be reached ({type(error).__name__})"
+            ) from None
+        if not response.is_success:
+            raise _refusal(response.status_code, response.headers.get("retry-after"))
+        choice = _first_choice(response)
         # Checked before the text is: half a JSON object would read as "the model cannot write
         # JSON", which sends whoever is looking in the wrong direction.
         if choice.get("finish_reason") == "length":
@@ -192,6 +286,12 @@ def _unfence(raw: str) -> str:
     text = raw.strip()
     fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, flags=re.DOTALL)
     return fenced.group(1) if fenced else text
+
+
+#: As in the server's ``apply-extraction.ts``, and the prompt above.
+CLAIM_TYPES = frozenset(
+    {"fact", "assumption", "constraint", "preference", "definition", "procedure"}
+)
 
 
 def parse_claims(raw: str, known_segment_ids: set[str]) -> list[dict[str, Any]]:
@@ -230,8 +330,10 @@ def parse_claims(raw: str, known_segment_ids: set[str]) -> list[dict[str, Any]]:
             "segment_id": segment_id,
             "quote": quote.strip()[:600],
         }
-        if isinstance(item.get("claim_type"), str):
-            claim["claim_type"] = item["claim_type"][:40]
+        kind = item.get("claim_type")
+        # One the server does not know is left out, so that its default applies.
+        if isinstance(kind, str) and kind.strip().lower() in CLAIM_TYPES:
+            claim["claim_type"] = kind.strip().lower()
         confidence = item.get("confidence")
         if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
             claim["confidence"] = min(1.0, max(0.0, float(confidence)))

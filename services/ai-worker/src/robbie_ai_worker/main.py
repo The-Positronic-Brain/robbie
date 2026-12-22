@@ -25,6 +25,7 @@ import signal
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .client import BrainClient
@@ -36,13 +37,14 @@ from .extraction import (
     PROMPT_VERSION,
     OpenAICompatibleChat,
     ReplyTruncatedError,
+    TemporaryModelError,
     extract,
     extract_entities,
+    parse_extra_body,
 )
 from .protocol import Job, JobFailure, JobLeaseRequest, JobResult, WorkerRegistration
 from .titles import TITLE_PROMPT_VERSION, title_note
 from .transcription import (
-    DiarizationFailed,
     Transcript,
     assign_speakers,
     build_diarizer,
@@ -58,6 +60,11 @@ DEFAULT_LEASE_SECONDS = 300
 MAX_LEASE_SECONDS = 3600
 #: Left over for leasing the job and handing in its result.
 LEASE_MARGIN_SECONDS = 30
+
+#: How long a CPU run of diarization is taken to need: a generous multiple of the recording,
+#: and the time to move the model. Used only when the GPU was meant to do it.
+CPU_DIARIZATION_PER_AUDIO_SECOND = 4
+CPU_DIARIZATION_SETUP_SECONDS = 60
 
 #: Handlers receive the client because some jobs carry bytes rather than a payload: an
 #: ``input_urls`` entry is a pre-signed, expiring URL, and fetching it is the only reaching
@@ -147,6 +154,15 @@ def handle_embed(job: Job, _client: BrainClient) -> JobResult:
     )
 
 
+def _fits_on_cpu(job: Job, audio_seconds: float | None) -> bool:
+    """Whether a CPU run would end, with margin, inside what is left of the job's lease."""
+    if audio_seconds is None:
+        return False
+    needed = CPU_DIARIZATION_SETUP_SECONDS + audio_seconds * CPU_DIARIZATION_PER_AUDIO_SECOND
+    left = (job.lease_until - datetime.now(UTC)).total_seconds() - LEASE_MARGIN_SECONDS
+    return needed <= left
+
+
 def handle_transcribe(job: Job, client: BrainClient) -> JobResult:
     """Audio to a tentative transcript (spec §18, §11.2).
 
@@ -215,8 +231,10 @@ def handle_transcribe(job: Job, client: BrainClient) -> JobResult:
                     audio,
                     min_speakers=payload.get("min_speakers"),
                     max_speakers=payload.get("max_speakers"),
+                    may_use_cpu=lambda: _fits_on_cpu(job, transcript.duration_seconds),
                 )
-            except DiarizationFailed:
+            # Whatever went wrong, the words are already there.
+            except Exception:
                 logger.exception("job %s: returning the transcript without speakers", job.id)
                 diarization_unavailable = True
         if turns is not None:
@@ -268,6 +286,14 @@ def _overall_confidence(transcript: Transcript) -> float | None:
     return sum(duration * confidence for duration, confidence in weighted) / total
 
 
+#: The job types that ask the language model. Each is also the capability that leases it.
+MODEL_JOBS = frozenset({"extract_claims", "extract_entities", "title_note"})
+
+#: How long no model job is taken after one could not ask, doubling while it goes on.
+MODEL_PAUSE_SECONDS = 60
+MAX_MODEL_PAUSE_SECONDS = 900
+
+
 def _build_extractor() -> OpenAICompatibleChat | None:
     """Claim extraction is announced only when a model endpoint is configured (ADR 0022).
 
@@ -278,12 +304,18 @@ def _build_extractor() -> OpenAICompatibleChat | None:
     model = os.environ.get("ROBBIE_EXTRACTION_MODEL")
     if not endpoint or not model:
         return None
+    try:
+        extra_body = parse_extra_body(os.environ.get("ROBBIE_EXTRACTION_EXTRA_BODY"))
+    except ValueError as error:
+        logger.error("extraction is off, and nothing is sent to the model: %s", error)
+        return None
     return OpenAICompatibleChat(
         endpoint,
         model,
         os.environ.get("ROBBIE_EXTRACTION_API_KEY") or None,
         float(os.environ.get("ROBBIE_EXTRACTION_TIMEOUT_SECONDS", "120")),
         int(os.environ.get("ROBBIE_EXTRACTION_MAX_TOKENS") or DEFAULT_MAX_TOKENS),
+        extra_body,
     )
 
 
@@ -432,13 +464,24 @@ def run() -> None:
         )
         logger.info("registered worker_id=%s capabilities=%s", worker_id, capabilities)
 
+        unreachable = 0  # model jobs in a row that could not ask
+        model_resumes = 0.0
+
         while _running:
+            waiting = time.monotonic() < model_resumes
+            asking = [c for c in capabilities if not (waiting and c in MODEL_JOBS)]
+            if not asking:
+                client.heartbeat(worker_id)
+                time.sleep(poll_seconds)
+                continue
+            lease_seconds = _lease_seconds()
+            asked_at = time.monotonic()
             try:
                 jobs = client.lease(
                     JobLeaseRequest(
                         worker_id=worker_id,
-                        capabilities=capabilities,
-                        lease_seconds=_lease_seconds(),
+                        capabilities=asking,
+                        lease_seconds=lease_seconds,
                     )
                 )
             except Exception:
@@ -466,11 +509,28 @@ def run() -> None:
                     continue
 
                 started = time.monotonic()
+                # The lease's end by this machine's clock too, in case it and the server's differ.
+                counted = timedelta(seconds=lease_seconds - (started - asked_at))
+                job.lease_until = min(job.lease_until, datetime.now(UTC) + counted)
                 try:
                     result = handler(job, client)
                     result.duration_ms = int((time.monotonic() - started) * 1000)
                     client.complete(job.id, result)
+                    if job.job_type in MODEL_JOBS:
+                        unreachable = 0
                     logger.info("job_id=%s job_type=%s completed", job.id, job.job_type)
+                except TemporaryModelError as error:
+                    # Not reported: a failure spends one of the job's three attempts, seconds
+                    # apart. A lease that runs out is handed out again, however often.
+                    unreachable += 1
+                    pause = max(
+                        error.retry_after,
+                        min(MAX_MODEL_PAUSE_SECONDS, MODEL_PAUSE_SECONDS * 2 ** (unreachable - 1)),
+                    )
+                    model_resumes = time.monotonic() + pause
+                    logger.warning(
+                        "job_id=%s kept for later, model jobs wait %.0fs: %s", job.id, pause, error
+                    )
                 except PermanentJobError as error:
                     logger.warning("job_id=%s permanently failed: %s", job.id, error)
                     client.fail(

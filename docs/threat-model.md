@@ -100,6 +100,14 @@ Stated plainly, because an unstated gap reads as an oversight.
 - **Activity volume.** Event sequence numbers are shared by the whole installation, so a gap between
   two of one's own tells that something was written elsewhere. Not what, where, or by whom.
 
+## A hosted language model
+
+With `ROBBIE_EXTRACTION_ENDPOINT` set to a service somebody else runs, the text of notes leaves
+the machine: what was written, and the transcripts of what was said, with detected secrets
+replaced but names and everything else as they are. Audio does not. Sensitivity ceilings still
+apply. `ROBBIE_EXTRACTION_EXTRA_BODY` can demand that the provider retain nothing; the server
+cannot verify that it complies.
+
 ## Erasure
 
 `app_erase_note` (ADR 0031) is the one place that bypasses the append-only journal and audit. It is

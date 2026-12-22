@@ -31,6 +31,7 @@ from robbie_ai_worker.extraction import (
     CONTEXT_PROMPT,
     CONTEXT_PROMPT_VERSION,
     OpenAICompatibleChat,
+    parse_extra_body,
     request_context,
 )
 
@@ -206,6 +207,7 @@ def run(cases_path: str, claims_path: str, out_path: str, prompt_path: str | Non
         model=os.environ["ROBBIE_EXTRACTION_MODEL"],
         api_key=os.environ.get("ROBBIE_EXTRACTION_API_KEY") or None,
         timeout=float(os.environ.get("ROBBIE_EXTRACTION_TIMEOUT_SECONDS", "180")),
+        extra_body=parse_extra_body(os.environ.get("ROBBIE_EXTRACTION_EXTRA_BODY")),
     )
     prompt = Path(prompt_path).read_text() if prompt_path else None
     print(f"prompt {CONTEXT_PROMPT_VERSION} file={prompt_path}", file=sys.stderr)

@@ -303,9 +303,11 @@ nothing enqueues a `transcribe` job or applies its result. That work is listed i
 [ADR 0017](./0017-mobile-and-watch-clients.md) as what has to exist before any mobile client
 is useful, and it is the same list.
 
-## Addendum: running out of GPU memory in mid-job
+## Addendum: a GPU that cannot take diarization
 
 When the GPU runs out of memory while diarizing, that job frees the cache and diarizes on the
-CPU, and the pipeline goes back to the GPU afterwards. If the CPU fails too, the transcript is
-returned without speakers, marked `diarization_unavailable`. A job's lease cannot be extended,
-so on a long recording the CPU run can outlast it, and the result is then refused.
+CPU, and the pipeline goes back to the GPU afterwards; if that move fails, a later job tries
+again. A lease cannot be extended, so such a CPU run is only started when a generous estimate
+(a minute, plus four seconds for each second of audio) fits in what is left of it. Otherwise,
+and for any failure of the diarizer, the transcript is returned at once without speakers, marked
+`diarization_unavailable`. A worker configured for the CPU is not bounded this way.

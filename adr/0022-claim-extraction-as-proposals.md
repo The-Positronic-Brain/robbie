@@ -92,3 +92,25 @@ a worker without them does not announce the capability. The service principal mu
   to…" is attributed to that voice, never to the note-taker. The figures above are for `extract-v2` on English
   sessions and have not been rerun with v3 or v4. A person correcting a transcript did not re-run extraction, and claims
   already proposed from the misheard words stayed in review; ADR 0028 changes that.
+
+## Addendum: a hosted endpoint
+
+`ROBBIE_EXTRACTION_EXTRA_BODY` is added to every request (claims, entities, titles, context), so
+a hosted provider can be told to retain nothing. A value that cannot be used turns the model jobs
+off rather than send without it.
+
+Failures are of two kinds. Errors carry a status code or an exception's name, never a body or a
+header.
+
+- **Nothing billed** (connection errors and timeouts, 401, 402, 404, 429, 5xx and other statuses
+  about the service): not reported to the server, whose three attempts are seconds apart. The
+  worker leaves the lease to run out, after which the job is handed out again, and takes no model
+  job for one to fifteen minutes. The queue puts no limit on handing out an expired lease, but
+  each time does count in the job's `attempts`: a job held twice or more has no retry left for
+  the first failure that is reported.
+- **A counted attempt** (a read timeout or a connection lost after sending, a 200 without a reply,
+  including one carrying an `error`, and 400, 403, 413, 422): reported as before, so a note that
+  always times out is paid for at most three times.
+
+A `claim_type` outside the six is left out by the worker, and the server's default, `fact`,
+applies.

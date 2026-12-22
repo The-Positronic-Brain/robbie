@@ -45,7 +45,12 @@ class FakeDiarizer:
         self.calls: list[tuple[int | None, int | None]] = []
 
     def diarize(
-        self, audio: Path, *, min_speakers: int | None = None, max_speakers: int | None = None
+        self,
+        audio: Path,
+        *,
+        min_speakers: int | None = None,
+        max_speakers: int | None = None,
+        may_use_cpu: object = None,
     ) -> list[SpeakerTurn]:
         self.calls.append((min_speakers, max_speakers))
         return self._turns

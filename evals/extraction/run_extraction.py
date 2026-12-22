@@ -18,6 +18,7 @@ from robbie_ai_worker.extraction import (
     PROMPT_VERSION,
     OpenAICompatibleChat,
     extract,
+    parse_extra_body,
 )
 
 RETRIES = 2
@@ -31,6 +32,7 @@ def main() -> None:
         model=os.environ["ROBBIE_EXTRACTION_MODEL"],
         api_key=os.environ.get("ROBBIE_EXTRACTION_API_KEY") or None,
         timeout=float(os.environ.get("ROBBIE_EXTRACTION_TIMEOUT_SECONDS", "120")),
+        extra_body=parse_extra_body(os.environ.get("ROBBIE_EXTRACTION_EXTRA_BODY")),
     )
     # Printed first, because which prompt ran is not otherwise visible: `python -I` ignores
     # PYTHONPATH, so an attempt to run an older prompt's source silently runs the installed one.
