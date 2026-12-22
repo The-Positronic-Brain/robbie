@@ -15,6 +15,38 @@ export type AutoTitleSource = 'transcript' | 'text' | 'model';
 export const TITLE_SOURCE_CHARS = 2000;
 
 /**
+ * A digest of the text a title of note `evidence.id` is made from. A model's title is stored with
+ * it, in `metadata.model_title_of`, so one written from words since corrected can be told apart.
+ */
+const titleTextDigest = (evidence: string) =>
+  `(SELECT md5(left(string_agg(COALESCE(s.egress_text, s.content), E'\\n' ORDER BY s.ordinal),
+                    ${TITLE_SOURCE_CHARS}))
+      FROM document_segments s
+     WHERE s.evidence_id = ${evidence}.id AND s.deleted_at IS NULL)`;
+
+/** True of a model title whose words have changed since. A title from before the digest was kept
+ *  counts as such only if a person has corrected a line. */
+const staleModelTitle = (e: string) =>
+  `(${e}.auto_title_source = 'model' AND CASE
+      WHEN ${e}.metadata ? 'model_title_of'
+        THEN ${e}.metadata ->> 'model_title_of' IS DISTINCT FROM ${titleTextDigest(e)}
+      ELSE EXISTS (SELECT 1 FROM document_segments c
+                    WHERE c.evidence_id = ${e}.id AND c.deleted_at IS NULL
+                      AND c.edited_at IS NOT NULL)
+    END)`;
+
+export async function modelTitleIsStale(
+  client: TenantClient,
+  evidenceId: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ stale: boolean | null }>(
+    `SELECT ${staleModelTitle('e')} AS stale FROM evidence e WHERE e.id = $1`,
+    [evidenceId],
+  );
+  return rows[0]?.stale === true;
+}
+
+/**
  * Set `auto_title` on a note that has no title of its own. Returns whether a row changed.
  *
  * A deterministic title ('transcript', 'text') may replace an earlier deterministic one — a
@@ -29,7 +61,10 @@ export async function setAutoTitle(
 ): Promise<boolean> {
   const result = await client.query(
     `UPDATE evidence
-        SET auto_title = $2, auto_title_source = $3, updated_at = now()
+        SET auto_title = $2, auto_title_source = $3, updated_at = now(),
+            metadata = CASE WHEN $3 = 'model'
+              THEN metadata || jsonb_build_object('model_title_of', ${titleTextDigest('evidence')})
+              ELSE metadata END
       WHERE id = $1 AND deleted_at IS NULL AND title IS NULL
         AND (auto_title IS NULL
              OR auto_title_source IS DISTINCT FROM 'model'
@@ -125,7 +160,7 @@ export async function enqueueTitleJob(
             e.sensitivity, 'title_note', $4
        FROM evidence e
       WHERE e.id = $3 AND e.deleted_at IS NULL AND e.title IS NULL
-        AND e.auto_title_source IS DISTINCT FROM 'model'
+        AND (e.auto_title_source IS DISTINCT FROM 'model' OR ${staleModelTitle('e')})
         AND EXISTS (SELECT 1 FROM document_segments s
                      WHERE s.evidence_id = e.id AND s.deleted_at IS NULL)
         -- A job still waiting for the same text makes this one redundant. A job made from

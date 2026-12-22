@@ -91,6 +91,8 @@ export async function registerNotificationRoutes(
         readOnly: true,
       },
       async (client) => {
+        // Given names only: an automatic one is the note's own words, and phones show this on a
+        // locked screen.
         const { rows } = await client.query<{ id: string; title: string | null }>(
           'SELECT id, title FROM evidence WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
           [about.map((n) => n.subject_id)],

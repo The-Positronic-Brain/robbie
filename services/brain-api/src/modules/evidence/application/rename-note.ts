@@ -1,4 +1,9 @@
-import { applyDerivedTitle, type TenantClient } from '@robbie-brain/db';
+import {
+  applyDerivedTitle,
+  modelTitleIsStale,
+  refreshDerivedTitle,
+  type TenantClient,
+} from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
 import { forbidden, notFound } from '../../../platform/problem.js';
 
@@ -41,7 +46,11 @@ export async function renameNoteHandler(
       title,
     ]);
     if (title === null) {
-      await applyDerivedTitle(client, evidenceId, note.kind === 'audio' ? 'transcript' : 'text');
+      // A model title of words corrected while the note had a name gives way to the current ones.
+      const retitle = (await modelTitleIsStale(client, evidenceId))
+        ? refreshDerivedTitle
+        : applyDerivedTitle;
+      await retitle(client, evidenceId, note.kind === 'audio' ? 'transcript' : 'text');
     }
   }
 

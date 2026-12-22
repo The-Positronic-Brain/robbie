@@ -28,6 +28,7 @@ export {
   applyDerivedTitle,
   refreshDerivedTitle,
   enqueueTitleJob,
+  modelTitleIsStale,
   setAutoTitle,
   titleSourceText,
   type AutoTitleSource,

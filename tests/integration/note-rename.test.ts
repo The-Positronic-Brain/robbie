@@ -5,6 +5,7 @@ import { evidenceRetitleHandler } from '../../services/brain-worker/src/handlers
 import { audioTranscribeHandler } from '../../services/brain-worker/src/handlers/audio-transcribe.js';
 import { captureIndexHandler } from '../../services/brain-worker/src/handlers/capture-index.js';
 import { transcriptReembedHandler } from '../../services/brain-worker/src/handlers/transcript-reembed.js';
+import { transcriptExtractHandler } from '../../services/brain-worker/src/handlers/transcript-extract.js';
 import { leaseJobs, runJob, type JobHandler } from '../../services/brain-worker/src/queue.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
 import { createHousehold, OUTSIDER, type Household, type Person } from '../helpers/household.js';
@@ -16,6 +17,7 @@ const HANDLERS: Record<string, JobHandler> = {
   'capture.index': captureIndexHandler,
   'audio.transcribe': audioTranscribeHandler,
   'transcript.reembed': transcriptReembedHandler,
+  'transcript.extract': transcriptExtractHandler,
   'evidence.retitle': evidenceRetitleHandler,
 };
 
@@ -82,6 +84,39 @@ async function write(text: string, extra: object = {}) {
   await brainWorker();
   return id;
 }
+
+/** A recording that has been transcribed as one line. */
+async function heard(text: string, title?: string) {
+  const bytes = Buffer.from(`audio ${randomUUID()}`);
+  const upload = await ok(
+    send(lucia, 'POST', '/v1/uploads', {
+      space_id: space,
+      kind: 'audio',
+      media_type: 'audio/webm',
+      byte_size: bytes.length,
+      content_hash: createHash('sha256').update(bytes).digest('hex'),
+      ...(title ? { title } : {}),
+    }),
+    201,
+  );
+  const done = await ok(send(lucia, 'PATCH', `/v1/uploads/${upload.upload_id}?offset=0`, bytes));
+  await brainWorker();
+  const [job] = await lease('transcribe');
+  await complete(job!.id, {
+    language: 'en',
+    language_confidence: 0.9,
+    duration_seconds: 1,
+    speaker_count: 0,
+    text,
+    segments: [{ start: 0, end: 1, text }],
+  });
+  await brainWorker();
+  return { id: done.evidence_id as string };
+}
+const banners = async (id: string) =>
+  (await ok(send(lucia, 'GET', '/v1/notifications?status=all'))).items
+    .filter((n: { subject_id: string }) => n.subject_id === id)
+    .map((n: { title: string }) => n.title);
 
 const rename = (who: Person | { token: string } | null, id: string, title: string | null) =>
   send(who, 'PATCH', `/v1/evidence/${id}`, { title });
@@ -250,35 +285,50 @@ describe('the name', () => {
   });
 
   it('is the one an earlier notification shows', async () => {
-    const bytes = Buffer.from(`audio ${randomUUID()}`);
-    const upload = await ok(
-      send(lucia, 'POST', '/v1/uploads', {
-        space_id: space,
-        kind: 'audio',
-        media_type: 'audio/webm',
-        byte_size: bytes.length,
-        content_hash: createHash('sha256').update(bytes).digest('hex'),
-        title: 'First name',
-      }),
-      201,
-    );
-    const done = await ok(send(lucia, 'PATCH', `/v1/uploads/${upload.upload_id}?offset=0`, bytes));
+    const { id } = await heard('Hello.', 'First name');
+    expect(await banners(id)).toEqual(['First name is ready to read']);
+    await ok(rename(lucia, id, 'Second name'));
+    expect(await banners(id)).toEqual(['Second name is ready to read']);
+  });
+
+  it('forgets a model title written before the words were corrected, and asks again', async () => {
+    const { id } = await heard('The buoy is green.');
+    const [first] = await lease('title_note');
+    await complete(first!.id, { title: 'Green buoy' });
+    expect(await shown(id)).toEqual({ title: 'Green buoy', title_is_auto: true });
+
+    // Unchanged words: taking a name away brings the model's title back, and asks nothing.
+    await ok(rename(lucia, id, 'Given'));
+    await ok(rename(lucia, id, null));
     await brainWorker();
-    const [job] = await lease('transcribe');
-    await complete(job!.id, {
-      language: 'en',
-      language_confidence: 0.9,
-      duration_seconds: 1,
-      speaker_count: 0,
-      text: 'Hello.',
-      segments: [{ start: 0, end: 1, text: 'Hello.' }],
+    expect(await shown(id)).toEqual({ title: 'Green buoy', title_is_auto: true });
+    expect(await lease('title_note')).toHaveLength(0);
+
+    await ok(rename(lucia, id, 'Given'));
+    const [line] = await sql<{ id: string }>(
+      'SELECT id FROM document_segments WHERE evidence_id = $1',
+      [id],
+    );
+    await ok(
+      send(lucia, 'PATCH', `/v1/evidence/${id}/transcript`, {
+        client_command_id: randomUUID(),
+        segments: [{ id: line!.id, content: 'The buoy is orange.' }],
+      }),
+    );
+    await brainWorker();
+    expect(await ok(rename(lucia, id, null))).toEqual({
+      title: 'The buoy is orange',
+      title_is_auto: true,
     });
-    const titles = async () =>
-      (await ok(send(lucia, 'GET', '/v1/notifications?status=all'))).items
-        .filter((n: { subject_id: string }) => n.subject_id === done.evidence_id)
-        .map((n: { title: string }) => n.title);
-    expect(await titles()).toEqual(['First name is ready to read']);
-    await ok(rename(lucia, done.evidence_id, 'Second name'));
-    expect(await titles()).toEqual(['Second name is ready to read']);
+    await brainWorker();
+    const [again] = await lease('title_note');
+    await complete(again!.id, { title: 'Orange buoy' });
+    expect(await shown(id)).toEqual({ title: 'Orange buoy', title_is_auto: true });
+  });
+
+  it('is never the automatic one in a notification: that is the words of the note', async () => {
+    const { id } = await heard('The lamp is out.', 'Lamp');
+    await ok(rename(lucia, id, null));
+    expect(await banners(id)).toEqual(['Your voice note is ready to read']);
   });
 });
