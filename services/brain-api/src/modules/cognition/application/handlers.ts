@@ -37,18 +37,63 @@ interface SupportInput {
   supportType?: 'supports' | 'refutes';
 }
 
+/** How often a set of claims is locked again because it grew before all of it was held. */
+const LOCK_ATTEMPTS = 20;
+
 /**
- * One writer at a time among the operations that change several claims of a space.
+ * Lock these claims and every claim whose doubt can follow from them, in id order.
  *
- * A retraction locks one claim and then flags whatever rests on it; a corrected source and a new
- * reading touch every claim of a note. Two of those at once can each hold a claim the other
- * needs. Taken before the first claim row lock and after any evidence and segment locks, so the
- * order everywhere is evidence, segments, this, claims (ADR 0028).
+ * Retracting, correcting, replacing and re-reading all write to a set of claims, and two of them
+ * that overlap must take the shared ones in one order or each can hold what the other needs. The
+ * set is what rests on the claims, directly or not, plus what was put in doubt because of them.
+ * It is read before it is locked, so it can grow meanwhile; then the locks are given back (a
+ * savepoint) and the larger set is taken from the start, never out of order. A proposal that
+ * rests on a claim locks that claim too (`proposeClaimHandler`), so once the set is held nothing
+ * can be added to it. Claims outside it stay free, so unrelated work in the space never waits.
+ *
+ * After any evidence and segment locks, before any other claim lock and before entities:
+ * evidence, segments, claims, entities is the order everywhere (ADR 0028).
  */
-export async function lockClaimsOfSpace(client: TenantClient, spaceId: string): Promise<void> {
-  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('claims:' || $1, 0))`, [
-    spaceId,
-  ]);
+export async function lockClaims(client: TenantClient, seeds: readonly string[]): Promise<void> {
+  if (seeds.length === 0) return;
+  const affected = async (): Promise<string[]> =>
+    (
+      await client.query<{ id: string }>(
+        `WITH RECURSIVE reach AS (
+           SELECT unnest($1::uuid[]) AS id
+           UNION
+           SELECT next.id FROM reach r CROSS JOIN LATERAL (
+             SELECT d.dependent_claim_id AS id FROM claim_dependencies d
+              WHERE d.depends_on_claim_id = r.id
+             UNION ALL
+             SELECT c.id FROM claims c WHERE c.needs_review_origin = r.id
+           ) next
+         )
+         SELECT id FROM reach`,
+        [seeds],
+      )
+    ).rows.map((row) => row.id);
+
+  let wanted = await affected();
+  for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
+    await client.query('SAVEPOINT claim_locks');
+    // NO KEY UPDATE conflicts with deciding a claim and with resting a new one on it, and not
+    // with a row that merely references it.
+    await client.query(
+      'SELECT id FROM claims WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE',
+      [wanted],
+    );
+    const held = new Set(wanted);
+    const current = await affected();
+    if (current.every((id) => held.has(id))) {
+      await client.query('RELEASE SAVEPOINT claim_locks');
+      return;
+    }
+    await client.query('ROLLBACK TO SAVEPOINT claim_locks');
+    await client.query('RELEASE SAVEPOINT claim_locks');
+    wanted = [...new Set([...wanted, ...current])];
+  }
+  throw conflict('These claims are being changed by somebody else. Try again.');
 }
 
 export async function insertSupport(
@@ -121,34 +166,11 @@ export async function linkEntities(
   claimId: string,
   entities: readonly { name: string; kind: string }[],
 ): Promise<number> {
-  const seen = new Set<string>();
+  const wanted = linkable(entities);
+  const known = await ensureEntities(client, input, wanted);
   let linked = 0;
-  if (entities.length === 0) return 0;
-  // A new reading links the names of many claims in one transaction. Two such transactions
-  // creating the same new names in a different order would wait on each other.
-  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('entity-links:' || $1, 0))`, [
-    input.spaceId,
-  ]);
-  for (const entity of entities) {
-    if (seen.size >= MAX_ENTITIES_PER_CLAIM) break;
-    const name = cleanEntityName(entity.name);
-    const key = entityKey(name);
-    if (!key || !isEntityKind(entity.kind) || seen.has(key)) continue;
-    seen.add(key);
-    // No conflict target: either unique index (the key, or 0008's type+name) means "it is
-    // already there", and the lookup below finds the live one or nothing.
-    await client.query(
-      `INSERT INTO entities (organization_id, space_id, entity_type, canonical_name, name_key,
-                             created_by)
-       VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT DO NOTHING`,
-      [input.organizationId, input.spaceId, entity.kind, name, key, input.actorId],
-    );
-    const { rows } = await client.query<{ id: string }>(
-      `SELECT id FROM entities WHERE space_id = $1 AND name_key = $2 AND deleted_at IS NULL`,
-      [input.spaceId, key],
-    );
-    const entityId = rows[0]?.id;
+  for (const { key } of wanted) {
+    const entityId = known.get(key);
     if (!entityId) continue;
     const inserted = await client.query(
       `INSERT INTO claim_entities (organization_id, space_id, claim_id, entity_id)
@@ -159,6 +181,53 @@ export async function linkEntities(
     linked += inserted.rowCount ?? 0;
   }
   return linked;
+}
+
+/** The entities of one claim that can be stored, once each. */
+export function linkable(
+  entities: readonly { name: string; kind: string }[],
+): { name: string; kind: string; key: string }[] {
+  const byKey = new Map<string, { name: string; kind: string; key: string }>();
+  for (const entity of entities) {
+    if (byKey.size >= MAX_ENTITIES_PER_CLAIM) break;
+    const name = cleanEntityName(entity.name);
+    const key = entityKey(name);
+    if (!key || !isEntityKind(entity.kind) || byKey.has(key)) continue;
+    byKey.set(key, { name, kind: entity.kind, key });
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * Create the entities that are missing and return the ids of all of them by key.
+ *
+ * In key order: two transactions that name the same new people then wait for each other at the
+ * first one they share, and not each for what the other holds. A transaction that links several claims calls this once
+ * first with the names of all of them.
+ */
+export async function ensureEntities(
+  client: TenantClient,
+  input: { organizationId: string; spaceId: string; actorId: string | null },
+  entities: readonly { name: string; kind: string; key: string }[],
+): Promise<Map<string, string>> {
+  if (entities.length === 0) return new Map();
+  for (const { name, kind, key } of [...entities].sort((a, b) => (a.key < b.key ? -1 : 1))) {
+    // No conflict target: either unique index (the key, or 0008's type+name) means "it is
+    // already there", and the lookup below finds the live one or nothing.
+    await client.query(
+      `INSERT INTO entities (organization_id, space_id, entity_type, canonical_name, name_key,
+                             created_by)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT DO NOTHING`,
+      [input.organizationId, input.spaceId, kind, name, key, input.actorId],
+    );
+  }
+  const { rows } = await client.query<{ id: string; name_key: string }>(
+    `SELECT id, name_key FROM entities
+      WHERE space_id = $1 AND name_key = ANY($2::text[]) AND deleted_at IS NULL`,
+    [input.spaceId, entities.map((entity) => entity.key)],
+  );
+  return new Map(rows.map((row) => [row.name_key, row.id]));
 }
 
 export async function proposeClaimHandler(
@@ -211,6 +280,15 @@ export async function proposeClaimHandler(
     claim.id,
     support,
   );
+
+  // What this claim rests on is held while the edges are written: a retraction or a corrected
+  // source either sees this claim among the dependents, or finishes first (`lockClaims`). One it
+  // may read but not write is not locked, and is checked below like any other.
+  if (payload.dependsOn && payload.dependsOn.length > 0) {
+    await client.query('SELECT id FROM claims WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [
+      payload.dependsOn,
+    ]);
+  }
 
   await linkEntities(
     client,
@@ -286,7 +364,7 @@ export async function proposeClaimHandler(
  * by a person (no `created_by_sp`) is never an agent's to alter. An agent may still flag a
  * contradiction for a person to look at (ADR 0023).
  *
- * The caller must have read the row FOR UPDATE. Otherwise a person could accept the claim between
+ * The caller must hold the row (`FOR NO KEY UPDATE`). Otherwise a person could accept the claim between
  * this check and the write, and the agent would take away an accepted belief.
  */
 function requirePersonForBelief(
@@ -356,15 +434,17 @@ export async function acceptClaimHandler(
     if (!link.rows[0]) throw notFound();
     throw badRequest('replaces_claim_id must be the claim this proposal is a correction of.');
   }
-  if (correctionOf !== null) await lockClaimsOfSpace(client, input.spaceId);
+  if (correctionOf !== null) await lockClaims(client, [payload.claimId, correctionOf]);
 
   const { rows } = await client.query<{
     review_state: string;
     source_type: string;
     mission_id: string | null;
     needs_review_since: string | null;
+    accept_needs_version: boolean;
   }>(
-    `SELECT review_state, source_type, mission_id, needs_review_since FROM claims
+    `SELECT review_state, source_type, mission_id, needs_review_since, accept_needs_version
+       FROM claims
      WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
     [payload.claimId],
   );
@@ -374,10 +454,12 @@ export async function acceptClaimHandler(
   /**
    * The note was corrected after this claim was read from it (ADR 0028). A tap made before that,
    * or by a client that does not know, was aimed at a claim the note may no longer support. The
-   * version is how a person says they saw it as it is now; `executeCommand` compares it.
+   * version is how a person says they saw it as it is now; `executeCommand` compares it. A model
+   * that repeats the claim lifts the warning, never this: `accept_needs_version` is cleared here
+   * and nowhere else.
    */
   const live = ['proposed', 'tentative', 'accepted'].includes(claim.review_state);
-  if (live && (await sourceWasCorrected(client, payload.claimId))) {
+  if (live && (claim.accept_needs_version || (await sourceWasCorrected(client, payload.claimId)))) {
     if (input.expectedVersion === undefined) {
       throw sourceCorrected(
         'The note behind this claim was corrected after the claim was made. Read it again, and ' +
@@ -385,10 +467,14 @@ export async function acceptClaimHandler(
       );
     }
     await client.query(
-      `UPDATE claim_support SET source_corrected_at = NULL, source_hash = NULL
-        WHERE claim_id = $1 AND source_corrected_at IS NOT NULL`,
+      `UPDATE claim_support SET source_corrected_at = NULL, source_hash = NULL,
+                                source_meaning_changed = false
+        WHERE claim_id = $1 AND source_hash IS NOT NULL`,
       [payload.claimId],
     );
+    await client.query('UPDATE claims SET accept_needs_version = false WHERE id = $1', [
+      payload.claimId,
+    ]);
   }
 
   if (claim.review_state === 'accepted' && claim.needs_review_since !== null) {
@@ -516,7 +602,7 @@ async function sourceWasCorrected(client: TenantClient, claimId: string): Promis
  * Only a person who named that claim takes it away. A client that does not know about proposed
  * corrections accepts the new wording and leaves the old claim believed; two versions of one
  * thing are then standing, so the old one is put in doubt for the person to settle, never
- * withdrawn behind their back. The caller holds the space's claim lock.
+ * withdrawn behind their back. The caller holds both claims (`lockClaims`).
  */
 async function settleCorrected(
   client: TenantClient,
@@ -527,9 +613,10 @@ async function settleCorrected(
     retracted_at: string | null;
     mission_id: string | null;
     needs_review_since: string | null;
+    needs_review_origin: string | null;
   }>(
-    `SELECT review_state, retracted_at, mission_id, needs_review_since FROM claims
-      WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+    `SELECT review_state, retracted_at, mission_id, needs_review_since, needs_review_origin
+       FROM claims WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
     [input.correctedId],
   );
   const corrected = rows[0];
@@ -543,7 +630,11 @@ async function settleCorrected(
   const mission = corrected.mission_id ? { missionId: corrected.mission_id } : {};
 
   if (!input.replace) {
-    if (corrected.needs_review_since !== null) return null;
+    // A doubt that came from the corrected source could be lifted by undoing the correction, and
+    // two versions would still stand. This one replaces it.
+    if (corrected.needs_review_since !== null && corrected.needs_review_origin === null) {
+      return null;
+    }
     const reason = 'A proposed correction of this claim was accepted beside it. Keep one of them.';
     await client.query(
       `UPDATE claims SET needs_review_reason = $2, needs_review_since = now(),
@@ -721,7 +812,7 @@ export async function retractClaimHandler(
 > {
   const { payload } = input;
 
-  await lockClaimsOfSpace(client, input.spaceId);
+  await lockClaims(client, [payload.claimId]);
   const { rows } = await client.query<{
     retracted_at: string | null;
     mission_id: string | null;
@@ -729,7 +820,7 @@ export async function retractClaimHandler(
     created_by_sp: string | null;
   }>(
     `SELECT retracted_at, mission_id, review_state, created_by_sp
-     FROM claims WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+     FROM claims WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
     [payload.claimId],
   );
   const claim = rows[0];
@@ -831,7 +922,15 @@ export async function correctClaimHandler(
       [cited, citedLines],
     );
   }
-  await lockClaimsOfSpace(client, input.spaceId);
+  // Set once, when the claim is proposed, so it can be read before the locks.
+  const link = await client.query<{ proposed_correction_of: string | null }>(
+    'SELECT proposed_correction_of FROM claims WHERE id = $1 AND deleted_at IS NULL',
+    [payload.claimId],
+  );
+  await lockClaims(
+    client,
+    [payload.claimId, link.rows[0]?.proposed_correction_of ?? null].filter((id) => id !== null),
+  );
   const { rows } = await client.query<{
     id: string;
     claim_type: string;
@@ -844,7 +943,7 @@ export async function correctClaimHandler(
   }>(
     `SELECT id, claim_type, mission_id, sensitivity, review_state, created_by_sp, retracted_at,
             proposed_correction_of
-     FROM claims WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+     FROM claims WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
     [payload.claimId],
   );
   const original = rows[0];

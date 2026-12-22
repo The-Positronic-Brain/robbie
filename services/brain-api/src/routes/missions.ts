@@ -715,8 +715,8 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           'evidence, or an explicit user assertion (spec §11.3). Accepting a claim that is ' +
           'already accepted but flagged for review (a premise beneath it moved, ADR 0012) ' +
           'clears the flag: the person has re-read it and it still holds. When the note behind ' +
-          'the claim was corrected after the claim was made (`source_corrected`), ' +
-          '`expected_version` is required and a missing or old one gets 409 (ADR 0028). ' +
+          'the claim was corrected after the claim was made (`version_required`), ' +
+          '`expected_version` is required and a missing or old one gets 409, whatever a later reading says (ADR 0028). ' +
           'Accepting a proposal with `correction_of` replaces that claim only when ' +
           '`replaces_claim_id` names it.',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),

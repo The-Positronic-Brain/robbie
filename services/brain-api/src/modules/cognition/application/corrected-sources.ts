@@ -1,15 +1,22 @@
 import type { TenantClient } from '@robbie-brain/db';
-import { hashContent, lineWords, passageWasLost, passageIsIn } from '@robbie-brain/domain';
+import {
+  hashContent,
+  lineWords,
+  mayChangeMeaning,
+  passageIsIn,
+  passageWasLost,
+} from '@robbie-brain/domain';
 import type { RelatedChange } from '../../journal/application/command-bus.js';
-import { flagDependents, lockClaimsOfSpace } from './handlers.js';
+import { flagDependents, lockClaims } from './handlers.js';
 
 /**
  * What a correction of a note's words does to the claims already made from it (ADR 0028).
  *
  * Nothing here rewrites, withdraws or replaces a claim, and nothing here can make one believed.
- * An undecided proposal is marked, so that accepting it takes a person who saw it after the
- * change. An accepted claim is put in doubt when the passage it quotes is gone, and that doubt
- * is taken back when the passage returns.
+ * An undecided proposal is marked, and from then on accepting it takes a person who names the
+ * version they saw. An accepted claim is put in doubt when the passage it quotes is gone, or when
+ * the change may alter what the line says about it (`mayChangeMeaning`); undoing the correction
+ * takes that doubt back. A citation without a line cites the whole note.
  */
 
 export interface LineReading {
@@ -36,33 +43,16 @@ export interface ExaminedClaims {
 export const wordsChanged = (line: CorrectedLine): boolean =>
   lineWords(line.before) !== lineWords(line.after);
 
-const lineHash = (line: LineReading): string => hashContent(lineWords(line));
-
-const bothTexts = (line: LineReading): string =>
-  line.egress === null ? line.content : `${line.content}\n${line.egress}`;
+/** Identifies the words of what a citation points at: one line, or all of them. */
+export const wordsHash = (lines: readonly { content: string; speaker: string | null }[]): string =>
+  hashContent(lines.map(lineWords).join('\n'));
 
 const LOST =
   'The transcript this claim quotes was corrected, and no longer contains the passage it quotes.';
-const DEPENDS_ON_LOST =
-  'A claim this one depends on quotes a passage its corrected source no longer contains.';
-
-/**
- * Lock the claims, in id order, against a person deciding them meanwhile.
- *
- * NO KEY UPDATE, not UPDATE: it conflicts with accepting, retracting and correcting, which is
- * the point, and not with a row that merely references the claim.
- */
-export async function lockClaims(
-  client: TenantClient,
-  spaceId: string,
-  ids: readonly string[],
-): Promise<void> {
-  await lockClaimsOfSpace(client, spaceId);
-  await client.query(
-    'SELECT id FROM claims WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE',
-    [ids],
-  );
-}
+const REWORDED =
+  'The transcript line this claim comes from was corrected in a way that may change what it says.';
+const DEPENDS_ON_DOUBTFUL =
+  'A claim this one depends on came from a source that was corrected since.';
 
 /**
  * Examine every live claim that cites one of [lines]. The caller holds the note's row and its
@@ -83,83 +73,116 @@ export async function examineClaimsCiting(
 
   const citing = await client.query<{ claim_id: string }>(
     `SELECT DISTINCT claim_id FROM claim_support
-      WHERE segment_id = ANY($1::uuid[]) AND deleted_at IS NULL`,
-    [[...changed.keys()]],
+      WHERE deleted_at IS NULL
+        AND (segment_id = ANY($1::uuid[]) OR (evidence_id = $2 AND segment_id IS NULL))`,
+    [[...changed.keys()], scope.evidenceId],
   );
   if (citing.rows.length === 0) return outcome;
   const ids = citing.rows.map((row) => row.claim_id);
-  await lockClaims(client, scope.spaceId, ids);
+  await lockClaims(client, ids);
 
   // Read after the locks: a person may have decided one of these while this waited.
   const { rows } = await client.query<{
     id: string;
     claim_id: string;
-    segment_id: string;
+    segment_id: string | null;
     excerpt: string | null;
     support_type: string;
     source_hash: string | null;
+    marked: boolean;
+    source_meaning_changed: boolean;
     review_state: string;
     mission_id: string | null;
     created_at: Date;
+    names: string;
   }>(
     `SELECT s.id, s.claim_id, s.segment_id, s.excerpt, s.support_type, s.source_hash,
-            c.review_state, c.mission_id, c.created_at
+            s.source_corrected_at IS NOT NULL AS marked,
+            s.source_meaning_changed, c.review_state, c.mission_id, c.created_at,
+            concat_ws(' ', c.statement,
+              (SELECT string_agg(concat_ws(' ', e.canonical_name,
+                        (SELECT string_agg(a.alias, ' ') FROM entity_aliases a
+                          WHERE a.entity_id = e.id)), ' ')
+                 FROM claim_entities l JOIN entities e ON e.id = l.entity_id
+                WHERE l.claim_id = c.id)) AS names
        FROM claim_support s JOIN claims c ON c.id = s.claim_id
-      WHERE s.segment_id = ANY($1::uuid[]) AND c.id = ANY($2::uuid[]) AND s.deleted_at IS NULL
+      WHERE (s.segment_id = ANY($1::uuid[]) OR (s.evidence_id = $3 AND s.segment_id IS NULL))
+        AND c.id = ANY($2::uuid[]) AND s.deleted_at IS NULL
         AND c.deleted_at IS NULL AND c.retracted_at IS NULL
         AND c.review_state IN ('proposed','tentative','accepted')
       ORDER BY s.claim_id, s.created_at`,
-    [[...changed.keys()], ids],
+    [[...changed.keys()], ids, scope.evidenceId],
   );
+
+  // For citations of the note without a line: all its lines, in order, as they are now.
+  const note = rows.some((row) => row.segment_id === null)
+    ? (
+        await client.query<{ id: string; content: string; speaker: string | null }>(
+          `SELECT id, content, speaker FROM document_segments
+            WHERE evidence_id = $1 AND deleted_at IS NULL ORDER BY ordinal`,
+          [scope.evidenceId],
+        )
+      ).rows
+    : [];
 
   const touched = new Map<
     string,
-    { accepted: boolean; missionId: string | null; lost: boolean; intact: boolean }
+    { accepted: boolean; missionId: string | null; doubt: string | null; cleared: boolean }
   >();
   for (const row of rows) {
-    const line = changed.get(row.segment_id)!;
-    const corrected = madeBefore?.get(row.segment_id);
-    if (corrected && row.created_at >= corrected) continue;
+    const madeAfter = (segmentId: string): boolean => {
+      const at = madeBefore?.get(segmentId);
+      return at !== undefined && row.created_at >= at;
+    };
+    const cited = (row.segment_id === null ? [...changed.values()] : [changed.get(row.segment_id)!])
+      // A claim made from the corrected words is not touched by the correction.
+      .filter((line) => !madeAfter(line.segmentId));
+    if (cited.length === 0) continue;
     const accepted = row.review_state === 'accepted';
     // A passage that counts against a claim does not stop supporting it by changing.
     if (accepted && row.support_type !== 'supports') continue;
 
-    const intact =
-      row.excerpt !== null
-        ? passageIsIn(row.excerpt, bothTexts(line.after))
-        : row.source_hash === lineHash(line.after);
-    let mark: string | null | undefined;
-    if (row.source_hash !== null) {
-      // An undecided proposal needs the old words back; an accepted claim, only its passage.
-      if (row.source_hash === lineHash(line.after) || (accepted && intact)) mark = null;
-    } else if (accepted) {
-      // With no quotation, the whole line is the passage.
-      const lost =
-        row.excerpt === null
-          ? lineWords({ ...line.before, speaker: null }) !==
-            lineWords({ ...line.after, speaker: null })
-          : passageWasLost(row.excerpt, bothTexts(line.before), bothTexts(line.after));
-      if (lost) mark = lineHash(line.before);
-    } else {
-      mark = lineHash(line.before);
-    }
+    const was = new Map(cited.map((line) => [line.segmentId, line.before]));
+    const [before, after] =
+      row.segment_id === null
+        ? [note.map((line) => was.get(line.id) ?? line), note]
+        : [[cited[0]!.before], [cited[0]!.after]];
+    const text = (side: readonly { content: string }[], egress: (string | null)[]): string =>
+      [side.map((l) => l.content).join(' '), ...egress.filter((t) => t !== null)].join('\n');
+    const textBefore = text(
+      before,
+      cited.map((line) => line.before.egress),
+    );
+    const textAfter = text(
+      after,
+      cited.map((line) => line.after.egress),
+    );
 
-    if (mark === undefined && !accepted) continue;
-    if (mark !== undefined) {
-      await client.query(
-        `UPDATE claim_support
-            SET source_hash = $2,
-                source_corrected_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
-          WHERE id = $1`,
-        [row.id, mark],
-      );
-    }
+    const undone = row.source_hash !== null && row.source_hash === wordsHash(after);
+    const altered = cited.some((line) => mayChangeMeaning(line.before, line.after, row.names));
+    const lost = row.excerpt !== null && passageWasLost(row.excerpt, textBefore, textAfter);
+    const intact = row.excerpt === null || passageIsIn(row.excerpt, textAfter);
+    // An undecided proposal needs the old words back. So does an accepted claim whose meaning
+    // was in question; one that only lost its passage needs the passage.
+    const settled = undone || (accepted && !row.source_meaning_changed && !altered && intact);
+
+    const cleared = row.marked && settled;
+    const mark = !settled && (row.marked || !accepted || lost || altered);
+    await client.query(
+      `UPDATE claim_support
+          SET source_hash = CASE WHEN $2 THEN NULL ELSE COALESCE(source_hash, $3) END,
+              source_corrected_at = CASE WHEN $4 THEN COALESCE(source_corrected_at, now()) END,
+              source_meaning_changed = $4 AND (source_meaning_changed OR $5)
+        WHERE id = $1`,
+      [row.id, undone, wordsHash(before), mark, altered],
+    );
+    if (!cleared && !mark) continue;
     const seen = touched.get(row.claim_id);
     touched.set(row.claim_id, {
       accepted,
       missionId: row.mission_id,
-      lost: (seen?.lost ?? false) || typeof mark === 'string',
-      intact: (seen?.intact ?? true) && (intact || mark === null),
+      doubt: seen?.doubt ?? (cleared ? null : lost ? LOST : altered ? REWORDED : null),
+      cleared: (seen?.cleared ?? false) || cleared,
     });
   }
 
@@ -176,7 +199,15 @@ export async function examineClaimsCiting(
 
     if (!claim.accepted) {
       effect = inQuestion ? 'marked' : 'restored';
-    } else if (claim.lost) {
+      if (inQuestion) {
+        // It outlives the mark: neither a model repeating the claim nor the words coming back
+        // says which wording an accept already on its way was aimed at.
+        await client.query(
+          'UPDATE claims SET accept_needs_version = true, updated_at = now() WHERE id = $1',
+          [claimId],
+        );
+      }
+    } else if (claim.doubt !== null) {
       // A doubt already there for another reason (a premise withdrawn) keeps its own words: it
       // is not this correction's to raise, nor later to clear.
       const raised = await client.query(
@@ -185,14 +216,16 @@ export async function examineClaimsCiting(
           WHERE id = $1 AND (needs_review_since IS NULL
                              OR (needs_review_origin IS NOT NULL AND needs_review_origin <> id))
         RETURNING id`,
-        [claimId, LOST],
+        [claimId, claim.doubt],
       );
       effect = 'doubted';
       if (raised.rows.length > 0) {
-        const cascade = await flagDependents(client, claimId, DEPENDS_ON_LOST, { origin: claimId });
+        const cascade = await flagDependents(client, claimId, DEPENDS_ON_DOUBTFUL, {
+          origin: claimId,
+        });
         flagged = cascade.flagged.map((f) => f.claim_id);
       }
-    } else if (!inQuestion && claim.intact) {
+    } else if (!inQuestion && claim.cleared) {
       const { rows: lifted } = await client.query<{ id: string }>(
         `UPDATE claims SET needs_review_reason = NULL, needs_review_since = NULL,
                            needs_review_origin = NULL, updated_at = now()
@@ -243,6 +276,6 @@ async function flagAgain(
     [spaceId],
   );
   for (const root of roots) {
-    await flagDependents(client, root.id, DEPENDS_ON_LOST, { origin: root.id, only: cleared });
+    await flagDependents(client, root.id, DEPENDS_ON_DOUBTFUL, { origin: root.id, only: cleared });
   }
 }

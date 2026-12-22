@@ -12,6 +12,8 @@ import type { QueryContext } from '../../missions/application/queries.js';
  * What a corrected source means for a claim (ADR 0028), for a row `c` of `claims`:
  *
  * - `version`: what a command on this claim names as `expected_version`;
+ * - `version_required`: a source of it was corrected at some point, so an accept has to name the
+ *   version, even after a new reading has lifted `source_corrected`;
  * - `source_corrected`: the note was corrected after the claim was made from it, and neither a
  *   new reading nor a person has looked at the claim since. Accepting it needs the version;
  * - `replaces`: the earlier claims this one took the place of;
@@ -23,6 +25,8 @@ const CORRECTED_SOURCE_COLUMNS = `
                          WHERE v.aggregate_type = 'claim' AND v.aggregate_id = c.id), 0) AS version,
               src.corrected_at IS NOT NULL AS source_corrected,
               src.corrected_at AS source_corrected_at,
+              (c.retracted_at IS NULL AND c.review_state IN ('proposed','tentative','accepted')
+               AND (c.accept_needs_version OR src.corrected_at IS NOT NULL)) AS version_required,
               COALESCE((SELECT json_agg(json_build_object('claim_id', p.id,
                                                           'statement', p.statement)
                                         ORDER BY p.created_at, p.id)

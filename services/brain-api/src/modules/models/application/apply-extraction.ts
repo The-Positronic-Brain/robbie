@@ -73,6 +73,8 @@ export interface ExtractionOutcome {
   superseded?: number;
   /** New wordings of accepted claims, offered as corrections. */
   corrections?: number;
+  /** Proposals this reading left in review with a warning. */
+  marked?: number;
 }
 
 export interface ProposedFromModel {

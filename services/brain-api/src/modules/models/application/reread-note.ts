@@ -5,15 +5,19 @@ import {
   passageIsIn,
   planRereading,
   type PriorClaim,
+  type SpokenLine,
 } from '@robbie-brain/domain';
 import {
+  ensureEntities,
   insertSupport,
   flagDependents,
+  linkable,
   linkEntities,
+  lockClaims,
   proposeClaimHandler,
   type ProposeClaimPayload,
 } from '../../cognition/application/handlers.js';
-import { lockClaims } from '../../cognition/application/corrected-sources.js';
+import { wordsHash } from '../../cognition/application/corrected-sources.js';
 import type {
   CommandInput,
   HandlerOutcome,
@@ -114,6 +118,8 @@ export interface RereadResult {
   kept: number;
   superseded: number;
   corrections: number;
+  /** Proposals left in review with a warning they did not have. */
+  marked: number;
 }
 
 interface PriorRow {
@@ -125,6 +131,9 @@ interface PriorRow {
   proposed_correction_of: string | null;
   declined: boolean;
   extracted: boolean;
+  accept_needs_version: boolean;
+  names: string[];
+  created_at: Date;
   read_from: ReadSegments | null;
   cites:
     { id: string; segment_id: string | null; excerpt: string | null; marked: boolean }[] | null;
@@ -134,8 +143,9 @@ interface PriorRow {
  * Apply the new reading of a corrected note, whole or not at all.
  *
  * What it may change is narrow on purpose: proposals an extraction made, that nobody has
- * decided, about THIS note. Not a claim a person accepted or wrote, not another agent's
- * proposal, not another note's. Everything it adds goes through the ordinary proposal and waits
+ * decided, about THIS note, and only for a new claim from the same corrected line (`planRereading`).
+ * Not a claim a person accepted or wrote, not another agent's proposal, not another note's. It
+ * never makes a proposal easier to accept: `accept_needs_version` is not its to clear. Everything it adds goes through the ordinary proposal and waits
  * for a person (ADR 0006, ADR 0023). The caller holds the job lease and the note's row.
  */
 export async function rereadNoteHandler(
@@ -149,6 +159,7 @@ export async function rereadNoteHandler(
     kept: 0,
     superseded: 0,
     corrections: 0,
+    marked: 0,
   };
   const related: RelatedChange[] = [];
 
@@ -164,11 +175,13 @@ export async function rereadNoteHandler(
     [payload.evidenceId],
   );
   const ids = about.rows.map((row) => row.id);
-  await lockClaims(client, input.spaceId, ids);
+  await lockClaims(client, ids);
 
   const { rows: found } = await client.query<PriorRow>(
     `SELECT c.id, c.statement, c.review_state, c.sensitivity, c.mission_id,
-            c.proposed_correction_of,
+            c.proposed_correction_of, c.accept_needs_version, c.created_at,
+            ARRAY(SELECT e.canonical_name FROM claim_entities l JOIN entities e ON e.id = l.entity_id
+                   WHERE l.claim_id = c.id) AS names,
             (c.review_state = 'rejected'
              OR (c.retracted_at IS NOT NULL AND c.retracted_by IS NOT NULL)
              OR (c.review_state = 'superseded' AND EXISTS (
@@ -195,19 +208,48 @@ export async function rereadNoteHandler(
     speaker: string | null;
     was: string;
     was_speaker: string | null;
+    edited_at: Date | null;
   }>(
     `SELECT id, COALESCE(egress_text, content) AS text, redact_secrets(speaker) AS speaker,
             redact_secrets(CASE WHEN edited_at IS NULL THEN content
                                 ELSE COALESCE(original_content, content) END) AS was,
             redact_secrets(CASE WHEN edited_at IS NULL THEN speaker
-                                ELSE original_speaker END) AS was_speaker
+                                ELSE original_speaker END) AS was_speaker,
+            edited_at
        FROM document_segments WHERE evidence_id = $1 AND deleted_at IS NULL ORDER BY ordinal`,
     [payload.evidenceId],
   );
-  const noteText = (parts: { text: string; speaker?: string | null }[]): string =>
-    parts.map((p) => `${p.speaker ?? ''}\n${p.text}`).join('\n');
-  const lines = new Map(segments.rows.map((s) => [s.id, noteText([s])]));
-  const machineText = noteText(segments.rows.map((s) => ({ text: s.was, speaker: s.was_speaker })));
+  const lines = new Map(
+    segments.rows.map((s): [string, SpokenLine] => [s.id, { content: s.text, speaker: s.speaker }]),
+  );
+  /** The lines a claim was made from: what its job showed the model, or else the transcript. */
+  const readFrom = (row: PriorRow): Map<string, SpokenLine> => {
+    const shown = row.read_from?.segments ?? [];
+    const machine = new Map(segments.rows.map((s) => [s.id, s]));
+    if (shown.length > 0) {
+      return new Map(
+        shown.map((s) => [
+          s.segment_id,
+          {
+            content: s.text,
+            // Jobs from before speakers travelled with the text say nothing about them.
+            speaker:
+              s.speaker === undefined
+                ? (machine.get(s.segment_id)?.was_speaker ?? null)
+                : s.speaker,
+          },
+        ]),
+      );
+    }
+    return new Map(
+      segments.rows.map((s) => [
+        s.id,
+        s.edited_at !== null && row.created_at >= s.edited_at
+          ? { content: s.text, speaker: s.speaker }
+          : { content: s.was, speaker: s.was_speaker },
+      ]),
+    );
+  };
 
   const undecided = (row: PriorRow): boolean =>
     ['proposed', 'tentative'].includes(row.review_state) && row.extracted;
@@ -223,18 +265,17 @@ export async function rereadNoteHandler(
   const prior = found.flatMap((row): PriorClaim[] => {
     const standing = standingOf(row);
     if (standing === null) return [];
-    const read = row.read_from?.segments;
     return [
       {
         id: row.id,
         standing,
         statement: row.statement,
+        names: row.names,
         passages: (row.cites ?? []).map((cite) => ({
-          segmentId: cite.segment_id ?? '',
+          segmentId: cite.segment_id,
           excerpt: cite.excerpt,
         })),
-        readFrom:
-          read && read.length > 0 ? noteText(read) : standing === 'undecided' ? null : machineText,
+        readFrom: readFrom(row),
       },
     ];
   });
@@ -242,6 +283,7 @@ export async function rereadNoteHandler(
     prior,
     payload.claims.map(({ proposal }) => ({
       statement: proposal.statement,
+      names: (proposal.entities ?? []).map((entity) => entity.name),
       segmentId: proposal.support[0]!.segmentId,
       quote: proposal.support[0]!.excerpt,
     })),
@@ -262,6 +304,21 @@ export async function rereadNoteHandler(
     if ((held.get(key)?.rank ?? -1) < rank) held.set(key, { id, rank });
   };
   for (const row of others.rows) hold(row.statement, row.id, row.sensitivity);
+
+  // The names of every claim at once, in one order (`ensureEntities`).
+  await ensureEntities(
+    client,
+    { organizationId: input.organizationId, spaceId: input.spaceId, actorId: null },
+    [
+      ...new Map(
+        payload.claims.flatMap(({ proposal }, index) => {
+          const { propose, same } = plan.readings[index]!;
+          const kept = same !== null && plan.undecided.some((u) => u.id === same);
+          return propose || kept ? linkable(proposal.entities ?? []).map((e) => [e.key, e]) : [];
+        }) as [string, ReturnType<typeof linkable>[number]][],
+      ).values(),
+    ],
+  );
 
   /** Which claim each reading ended up as: the one it confirmed, or the one it made. */
   const becameClaim: (string | null)[] = [];
@@ -315,9 +372,24 @@ export async function rereadNoteHandler(
     });
   }
 
-  for (const { id, fate, by } of plan.undecided) {
+  for (const { id, fate, by, marked } of plan.undecided) {
     const row = rowOf.get(id)!;
     const mission = row.mission_id ? { missionId: row.mission_id } : {};
+    if (marked && fate !== 'superseded' && !(row.cites ?? []).some((cite) => cite.marked)) {
+      await markFromReading(client, row, lines);
+      result.marked += 1;
+      related.push({
+        aggregateType: 'claim',
+        aggregateId: id,
+        events: [
+          {
+            type: 'claim.source_marked',
+            payload: { claim_id: id, evidence_id: payload.evidenceId, job_id: payload.jobId },
+          },
+        ],
+        ...mission,
+      });
+    }
     if (fate === 'kept') {
       result.kept += 1;
       const confirmed = await confirmFromReading(
@@ -326,6 +398,7 @@ export async function rereadNoteHandler(
         row,
         payload.claims[by!]!.proposal,
         lines,
+        marked,
       );
       if (!confirmed) continue;
       related.push({
@@ -403,24 +476,51 @@ const isAccepted = (row: PriorRow | undefined): boolean =>
   row !== undefined && row.review_state === 'accepted' && !row.declined;
 
 /**
+ * The new reading puts this proposal in question, or could not replace it for certain. The mark
+ * holds the words its citations have now: this line was not necessarily the one corrected.
+ */
+async function markFromReading(
+  client: TenantClient,
+  row: PriorRow,
+  lines: ReadonlyMap<string, SpokenLine>,
+): Promise<void> {
+  for (const cite of row.cites ?? []) {
+    const line = cite.segment_id === null ? undefined : lines.get(cite.segment_id);
+    await client.query(
+      `UPDATE claim_support SET source_corrected_at = now(), source_hash = $2 WHERE id = $1`,
+      [cite.id, wordsHash(line ? [line] : [...lines.values()])],
+    );
+  }
+  await client.query(
+    'UPDATE claims SET accept_needs_version = true, updated_at = now() WHERE id = $1',
+    [row.id],
+  );
+}
+
+/**
  * The new reading says what this proposal says. It keeps its id and its words, and its citation
- * is moved onto the present text if it pointed at words that changed. Returns whether anything
- * about it moved.
+ * is moved onto the present text if it pointed at words that changed, unless the correction put
+ * its meaning in question ([marked]): then the citation and its mark wait for a person. Returns
+ * whether anything about it moved.
  */
 async function confirmFromReading(
   client: TenantClient,
   input: CommandInput<RereadPayload>,
   row: PriorRow,
   proposal: GroundedClaim['proposal'],
-  lines: ReadonlyMap<string, string>,
+  lines: ReadonlyMap<string, SpokenLine>,
+  marked: boolean,
 ): Promise<boolean> {
   const cites = row.cites ?? [];
-  const outdated = cites.some(
-    (cite) =>
-      cite.marked ||
-      cite.segment_id === null ||
-      (cite.excerpt !== null && !passageIsIn(cite.excerpt, lines.get(cite.segment_id) ?? '')),
-  );
+  const outdated =
+    !marked &&
+    cites.some(
+      (cite) =>
+        cite.marked ||
+        cite.segment_id === null ||
+        (cite.excerpt !== null &&
+          !passageIsIn(cite.excerpt, lines.get(cite.segment_id)?.content ?? '')),
+    );
   if (outdated) {
     await client.query('UPDATE claim_support SET deleted_at = now() WHERE id = ANY($1::uuid[])', [
       cites.map((cite) => cite.id),

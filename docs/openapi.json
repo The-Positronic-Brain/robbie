@@ -3790,6 +3790,9 @@
                               }
                             ]
                           },
+                          "version_required": {
+                            "type": "boolean"
+                          },
                           "replaces": {
                             "type": "array",
                             "items": {
@@ -3897,7 +3900,7 @@
     "/v1/claims/{id}/accept": {
       "post": {
         "operationId": "acceptClaim",
-        "summary": "Accept a proposed claim. Only a person may accept (spec §3.4): a service principal gets 403 however much evidence its claim carries. The claim also needs supporting evidence, or an explicit user assertion (spec §11.3). Accepting a claim that is already accepted but flagged for review (a premise beneath it moved, ADR 0012) clears the flag: the person has re-read it and it still holds. When the note behind the claim was corrected after the claim was made (`source_corrected`), `expected_version` is required and a missing or old one gets 409 (ADR 0028). Accepting a proposal with `correction_of` replaces that claim only when `replaces_claim_id` names it.",
+        "summary": "Accept a proposed claim. Only a person may accept (spec §3.4): a service principal gets 403 however much evidence its claim carries. The claim also needs supporting evidence, or an explicit user assertion (spec §11.3). Accepting a claim that is already accepted but flagged for review (a premise beneath it moved, ADR 0012) clears the flag: the person has re-read it and it still holds. When the note behind the claim was corrected after the claim was made (`version_required`), `expected_version` is required and a missing or old one gets 409, whatever a later reading says (ADR 0028). Accepting a proposal with `correction_of` replaces that claim only when `replaces_claim_id` names it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -9325,7 +9328,7 @@
                       "type": "integer"
                     },
                     "more": {
-                      "description": "More notes remain; call again.",
+                      "description": "Notes nobody asked for in the last ten minutes remain; call again.",
                       "type": "boolean"
                     }
                   }

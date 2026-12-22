@@ -74,3 +74,40 @@ it('goes down and up again without losing a claim, and changes no policy', async
   await migrateUp(db.migratorPool);
   expect(await schema()).toEqual(after);
 });
+
+it('refuses to go down while a live claim is marked, and changes nothing', async () => {
+  const [note] = await query<{ id: string }>(
+    `INSERT INTO evidence (organization_id, space_id, kind) VALUES ($1,$2,'audio') RETURNING id`,
+    [SEED.alice.organizationId, SEED.alice.spaceId],
+  );
+  const [claim] = await query<{ id: string }>(
+    `INSERT INTO claims (organization_id, space_id, statement) VALUES ($1,$2,'Alice will pay.')
+     RETURNING id`,
+    [SEED.alice.organizationId, SEED.alice.spaceId],
+  );
+  await query(
+    `INSERT INTO claim_support (organization_id, space_id, claim_id, evidence_id,
+                                source_corrected_at, source_hash)
+     VALUES ($1,$2,$3,$4,now(),'x')`,
+    [SEED.alice.organizationId, SEED.alice.spaceId, claim!.id, note!.id],
+  );
+  const before = await schema();
+  const refused = async () => {
+    await expect(migrateDown(db.migratorPool, 1)).rejects.toThrow(/nothing was changed/);
+    expect(await schema()).toEqual(before);
+  };
+  await refused();
+  // The mark lifted by a new reading: an accept still has to name its version.
+  await query('UPDATE claim_support SET source_corrected_at = NULL, source_hash = NULL');
+  await query('UPDATE claims SET accept_needs_version = true WHERE id = $1', [claim!.id]);
+  await refused();
+  // Settled by a person: it no longer stands in the way.
+  await query(
+    `UPDATE claims SET review_state = 'retracted', retracted_at = now(),
+                       retraction_reason = 'No.' WHERE id = $1`,
+    [claim!.id],
+  );
+  await migrateDown(db.migratorPool, 1);
+  await migrateUp(db.migratorPool);
+  expect(await schema()).toEqual(before);
+});

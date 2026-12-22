@@ -60,23 +60,4 @@ export function wordSimilarity(a: string, b: string): number {
   return (2 * shared) / (left.size + right.size);
 }
 
-function counts(text: string): Map<string, number> {
-  const seen = new Map<string, number>();
-  for (const word of words(text)) seen.set(word, (seen.get(word) ?? 0) + 1);
-  return seen;
-}
-
-/** Words that occur less often, and more often, in `after` than in `before`. */
-export function wordChanges(
-  before: string,
-  after: string,
-): { gone: ReadonlySet<string>; added: ReadonlySet<string> } {
-  const from = counts(before);
-  const to = counts(after);
-  return {
-    gone: new Set([...from].filter(([word, n]) => (to.get(word) ?? 0) < n).map(([word]) => word)),
-    added: new Set([...to].filter(([word, n]) => (from.get(word) ?? 0) < n).map(([word]) => word)),
-  };
-}
-
 export const wordSet = (text: string): ReadonlySet<string> => new Set(words(text));

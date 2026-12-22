@@ -86,6 +86,8 @@ change of case, accents, spacing or punctuation alone reaches nothing.
 - `source_corrected`, `source_corrected_at`: the note was corrected after the claim was made from it,
   and neither a new reading nor a person has looked at the claim since. A **proposal** says it here
   only; `needs_review_since` still means an accepted claim in doubt.
+- `version_required`: accepting this claim is a `409` without `expected_version`. It stays true after a
+  new reading lifts `source_corrected`, until a person accepts naming the version.
 - `replaces`: `[{claim_id, statement}]`, earlier claims this one took the place of.
 - `correction_of`: `{claim_id, statement}` or null. The accepted claim this proposal is a new wording
   of, while that claim is still accepted.
@@ -93,7 +95,7 @@ change of case, accents, spacing or punctuation alone reaches nothing.
 
 **Accepting** (`POST /v1/claims/{id}/accept`, or `claim.accept` in a command batch):
 
-- When `source_corrected` is true, `expected_version` is required (in the body, or in the batch
+- When `version_required` is true, `expected_version` is required (in the body, or in the batch
   envelope). Without it, or with an older one, the answer is `409 version-conflict`: show the claim
   again. This is what stops an accept queued offline before the correction, from a client of any age.
 - `replaces_claim_id`: for a proposal with `correction_of`, that claim's id. The proposal takes its
@@ -104,7 +106,8 @@ change of case, accents, spacing or punctuation alone reaches nothing.
 **`POST /v1/evidence/reread-corrected`** `{client_command_id, space_id}` → `202
 {notes, marked, doubted, more}`. For notes corrected before the server did this, and for notes whose
 new reading never arrived (extraction off, or failed). People with write access only. Safe to repeat;
-repeat while `more` is true.
+repeat while `more` is true. Each call goes on where the last one
+stopped, and notes whose reading is already queued are skipped.
 
 Events: `claim.source_marked`, `claim.source_doubted`, `claim.source_restored`, `claim.source_confirmed`, `claim.superseded`.
 

@@ -4,7 +4,6 @@ import {
   passageIsIn,
   passageWasLost,
   sourceWords,
-  wordChanges,
   wordSimilarity,
 } from './source-words.js';
 
@@ -59,12 +58,6 @@ describe('passages', () => {
     expect(passageWasLost('ings for Hal', 'wings for Halcion', 'wings for Halcyon')).toBe(false);
     expect(passageWasLost('ings for Halc', 'wings for Halcion', 'the tail is done')).toBe(true);
   });
-});
-
-it('word changes count occurrences', () => {
-  const { gone, added } = wordChanges('not a, not b', 'not a b today');
-  expect([...gone]).toEqual(['not']);
-  expect([...added]).toEqual(['today']);
 });
 
 it('similarity is over distinct words', () => {

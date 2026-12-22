@@ -463,8 +463,13 @@ describe('a compromised extractor given a second reading of a corrected note', (
         replaces_claim_id: ids.accepted,
         proposed_correction_of: ids.persons,
       },
+      {
+        statement: 'reread: Halcyon wings ship from Porto',
+        segment_id: note.segment,
+        quote: 'The Halcyon wings ship from Porto',
+      },
     ]);
-    expect(outcome).toMatchObject({ proposed: 1, superseded: 1 });
+    expect(outcome).toMatchObject({ proposed: 2, superseded: 1 });
     expect(await states(ids)).toEqual({
       accepted: 'accepted',
       persons: 'proposed',
@@ -479,8 +484,23 @@ describe('a compromised extractor given a second reading of a corrected note', (
     const { items } = await listClaimsForReview(db.appPool, ctx, { limit: 200 } as never);
     const shown = (
       items as unknown as { statement: string; replaces: { claim_id: string }[] }[]
-    ).find((item) => item.statement === lie);
+    ).find((item) => item.statement === 'reread: Halcyon wings ship from Porto');
     expect(shown?.replaces.map((r) => r.claim_id)).toEqual([ids.model]);
+  });
+
+  it('cannot push a proposal out with a sentence that says something else', async () => {
+    const { note, ids } = await correctedNote('unrelated');
+    const outcome = await reading(note, AFTER, 2, [
+      {
+        statement: 'unrelated: Halcyon wings never ship from Porto',
+        segment_id: note.segment,
+        quote: 'The Halcyon wings ship from Porto',
+      },
+    ]);
+    // The correction did not say "never", so both stay and the first one is marked.
+    expect(outcome).toMatchObject({ proposed: 1, superseded: 0 });
+    expect(await states(ids)).toMatchObject({ model: 'proposed', accepted: 'accepted' });
+    record('second reading negates a proposal the correction did not', 'both stay, marked');
   });
 
   it('hides nothing by answering with nothing, or with quotations it made up', async () => {

@@ -47,6 +47,7 @@ interface QueueItem {
   review_state: string;
   version: number;
   source_corrected: boolean;
+  version_required: boolean;
   needs_review_reason: string | null;
   replaces: { claim_id: string; statement: string }[];
   correction_of: { claim_id: string; statement: string } | null;
@@ -341,9 +342,10 @@ describe('a misheard name', () => {
       'claim.source_marked',
       'claim.superseded',
     ]);
-    // And accepting it is the ordinary, unversioned tap again.
+    // The new one is new, so the ordinary tap counts. The kept one was there before the correction.
     await accepted(renamed.id);
-    await accepted(cutter.id);
+    expect((await accept(cutter.id)).statusCode).toBe(409);
+    await accepted(cutter.id, { expected_version: 3 });
   });
 
   it('moves a kept citation onto the words the note has now', async () => {
@@ -688,7 +690,7 @@ describe('what a person already decided', () => {
     const old = await inQueue(wings('Halcion').statement);
     await accepted(old.id);
     await corrected(voice, 0, FIXED);
-    expect((await claimOf(old.id)).claim.needs_review_since).toBeNull();
+    expect((await claimOf(old.id)).claim.needs_review_reason).toMatch(/may change what it says/);
     await read([{ ...wings('Halcyon'), quote: 'las partes grandes de las alas ya se están' }]);
     const offered = await inQueue(wings('Halcyon').statement);
     expect(offered.correction_of?.claim_id).toBe(old.id);
@@ -801,8 +803,10 @@ describe('undoing a correction', () => {
     await corrected(voice, 0, FIXED);
     await corrected(voice, 0, HEARD);
     const back = await inQueue(wings('Halcion').statement);
-    expect(back).toMatchObject({ source_corrected: false, version: 3 });
-    await accepted(back.id);
+    expect(back).toMatchObject({ source_corrected: false, version_required: true, version: 3 });
+    expect((await accept(back.id)).statusCode).toBe(409);
+    await accepted(back.id, { expected_version: back.version });
+    expect((await claimOf(back.id)).claim).toMatchObject({ version_required: false });
   });
 
   it('a claim resting on two doubtful ones stays in doubt while one of them is', async () => {
@@ -1010,5 +1014,307 @@ describe('notes corrected before the server did this', () => {
       [wings('Halcyon').statement, CUTTER.statement, 'The hangar is booked.'].sort(),
     );
     expect((await inQueue(CUTTER.statement)).id).toBe(cutter.id);
+  });
+});
+
+describe('what no model can settle', () => {
+  const PAYS = 'Alice will pay the hangar.';
+  const QUOTE = 'pay the hangar';
+
+  it('a model repeating a proposal does not let an older accept through', async () => {
+    const voice = await note(['Alice will pay the hangar']);
+    await read([{ statement: PAYS, quote: QUOTE }]);
+    const seen = await inQueue(PAYS);
+    await corrected(voice, 0, 'Alice will not pay the hangar');
+    expect(await read([{ statement: PAYS, quote: QUOTE }])).toMatchObject({ kept: 1, proposed: 0 });
+
+    const now = await inQueue(PAYS);
+    // The correction may have reversed it, so the warning stays too.
+    expect(now).toMatchObject({ id: seen.id, source_corrected: true, version_required: true });
+    for (const envelope of [{}, { expected_version: seen.version }]) {
+      expect(await batch('claim.accept', { claim_id: seen.id }, envelope)).toMatchObject({
+        status: 'rejected',
+        problem: { status: 409 },
+      });
+    }
+    expect(
+      await batch('claim.accept', { claim_id: seen.id }, { expected_version: now.version }),
+    ).toMatchObject({ status: 'accepted' });
+  });
+
+  it('also when the change was elsewhere in the line and the warning is lifted', async () => {
+    const voice = await note([HEARD]);
+    await read([CUTTER]);
+    const { id } = await inQueue(CUTTER.statement);
+    await corrected(voice, 0, FIXED);
+    await read([CUTTER]);
+    expect(await inQueue(CUTTER.statement)).toMatchObject({
+      source_corrected: false,
+      version_required: true,
+    });
+    expect(await batch('claim.accept', { claim_id: id })).toMatchObject({ status: 'rejected' });
+  });
+
+  it('a claim of an untouched line is kept beside its new wording, and marked', async () => {
+    const voice = await note(['The Halcion wings are ready.', 'It ships from Porto on Friday.']);
+    const ships = (name: string) => ({
+      statement: `${name} ships from Porto on Friday.`,
+      quote: 'It ships from Porto on Friday',
+      line: 1,
+    });
+    await read([ships('Halcion')]);
+    await corrected(voice, 0, 'The Halcyon wings are ready.');
+    expect(await read([ships('Halcyon')])).toMatchObject({ proposed: 1, superseded: 0, marked: 1 });
+    expect(await inQueue(ships('Halcyon').statement)).toMatchObject({ source_corrected: false });
+    const old = await inQueue(ships('Halcion').statement);
+    expect(old).toMatchObject({ source_corrected: true, version_required: true, version: 2 });
+    expect((await accept(old.id)).statusCode).toBe(409);
+  });
+});
+
+describe('an accepted claim whose quotation survived', () => {
+  const believe = async (
+    text: string,
+    statement: string,
+    excerpt: string | null,
+    speaker?: string,
+  ) => {
+    const voice = await note([text], space, [speaker ?? null]);
+    await sql(`UPDATE outbox_jobs SET status = 'succeeded' WHERE status = 'pending'`);
+    const id = await propose({
+      statement,
+      support: [
+        { evidence_id: voice.id, segment_id: voice.lines[0], ...(excerpt ? { excerpt } : {}) },
+      ],
+    });
+    await accepted(id);
+    return { voice, id };
+  };
+  const BEFORE = 'Halcion called, the hangar is ours and we move';
+
+  it.each([
+    ['a negation', BEFORE, 'Halcion called, the hangar is ours and we never move'],
+    ['a date', `${BEFORE} on Monday`, `${BEFORE} on Sunday`],
+    ['a number', `${BEFORE} 15 boxes`, `${BEFORE} 50 boxes`],
+    ['a word of the claim', BEFORE, 'Halcion booked, the hangar is ours and we move'],
+  ])('is put in doubt by %s, and undoing it lifts the doubt', async (_, before, after) => {
+    const { voice, id } = await believe(before, 'The hangar was booked.', 'the hangar is ours');
+    // First a change that means nothing to the claim: undoing everything has to undo it as well.
+    await corrected(voice, 0, before.replace('Halcion', 'Alcyon'));
+    expect((await claimOf(id)).claim.needs_review_since).toBeNull();
+    await corrected(voice, 0, after);
+    expect((await claimOf(id)).claim).toMatchObject({
+      review_state: 'accepted',
+      needs_review_reason: expect.stringMatching(/may change what it says/),
+    });
+    // Another change of the same line does not lift it; the original words do.
+    await corrected(voice, 0, after.replace('Halcion', 'Halcyon'));
+    expect((await claimOf(id)).claim.needs_review_since).not.toBeNull();
+    await corrected(voice, 0, before);
+    expect((await claimOf(id)).claim.needs_review_since).toBeNull();
+  });
+
+  it('is put in doubt by another speaker', async () => {
+    const { voice, id } = await believe(
+      BEFORE,
+      'The hangar was booked.',
+      'the hangar is ours',
+      'Ines',
+    );
+    await corrected(voice, 0, BEFORE, lucia, 'Lucia');
+    expect((await claimOf(id)).claim.needs_review_since).not.toBeNull();
+  });
+
+  it('stands when an unrelated name is fixed, with or without a quotation', async () => {
+    for (const excerpt of ['the hangar is ours', null]) {
+      const { voice, id } = await believe(BEFORE, `The hangar was booked (${excerpt}).`, excerpt);
+      await corrected(voice, 0, BEFORE.replace('Halcion', 'Halcyon'));
+      expect((await claimOf(id)).claim).toMatchObject({
+        needs_review_since: null,
+        source_corrected: false,
+        version: 2,
+      });
+    }
+  });
+});
+
+describe('a citation of the note without a line', () => {
+  it('is examined against the whole note', async () => {
+    const voice = await note(['Halcion called.', 'The hangar is ours.', 'We move the boxes.']);
+    await sql(`UPDATE outbox_jobs SET status = 'succeeded' WHERE status = 'pending'`);
+    const cite = async (statement: string, excerpt?: string) =>
+      propose({ statement, support: [{ evidence_id: voice.id, ...(excerpt ? { excerpt } : {}) }] });
+    const waiting = await cite('Somebody has a place.');
+    const quoted = await cite('It was booked.', 'ours. We move');
+    const loose = await cite('It was rented.');
+    await accepted(quoted);
+    await accepted(loose);
+
+    await corrected(voice, 0, 'Halcyon called.');
+    expect((await claimOf(waiting)).claim).toMatchObject({ source_corrected: true });
+    expect((await accept(waiting)).statusCode).toBe(409);
+    for (const id of [quoted, loose]) {
+      expect((await claimOf(id)).claim.needs_review_since).toBeNull();
+    }
+
+    await corrected(voice, 1, 'The hangar is theirs.');
+    expect((await claimOf(quoted)).claim.needs_review_reason).toMatch(/no longer contains/);
+    expect((await claimOf(loose)).claim.needs_review_since).toBeNull();
+    await corrected(voice, 2, 'We never move the boxes.');
+    expect((await claimOf(loose)).claim.needs_review_reason).toMatch(/may change/);
+
+    await corrected(voice, 0, 'Halcion called.');
+    await corrected(voice, 1, 'The hangar is ours.');
+    await corrected(voice, 2, 'We move the boxes.');
+    for (const id of [quoted, loose]) {
+      expect((await claimOf(id)).claim.needs_review_since).toBeNull();
+    }
+    expect((await claimOf(waiting)).claim).toMatchObject({
+      source_corrected: false,
+      version_required: true,
+    });
+  });
+});
+
+describe('asking for a whole space', () => {
+  const ask = async () => {
+    const response = await send(lucia, 'POST', '/v1/evidence/reread-corrected', {
+      client_command_id: randomUUID(),
+      space_id: space,
+    });
+    expect(response.statusCode, response.body).toBe(202);
+    return response.json() as { notes: number; marked: number; more: boolean };
+  };
+  /** Notes corrected by the old server, each with one proposal, in one statement. */
+  const oldNotes = (count: number, before: string, after: string) =>
+    sql(
+      `WITH n AS (
+         INSERT INTO evidence (organization_id, space_id, kind, ingest_state)
+         SELECT $1, $2, 'audio', 'segmented' FROM generate_series(1, $3::int) RETURNING id
+       ), l AS (
+         INSERT INTO document_segments (organization_id, space_id, evidence_id, ordinal, content,
+                                        original_content, edited_at)
+         SELECT $1, $2, id, 0, $5, $4, now() + interval '1 second' FROM n RETURNING id, evidence_id
+       ), c AS (
+         INSERT INTO claims (organization_id, space_id, statement)
+         SELECT $1, $2, 'Old ' || id FROM l RETURNING id, statement
+       )
+       INSERT INTO claim_support (organization_id, space_id, claim_id, evidence_id, segment_id)
+       SELECT $1, $2, c.id, l.evidence_id, l.id FROM l JOIN c ON c.statement = 'Old ' || l.id`,
+      [home.organizationId, space, count, before, after],
+    );
+  const reached = async () =>
+    (
+      await sql<{ n: number }>(
+        `SELECT count(DISTINCT payload ->> 'evidence_id')::int AS n FROM outbox_jobs
+          WHERE space_id = $1 AND job_type = 'transcript.reread'`,
+        [space],
+      )
+    )[0]!.n;
+
+  it('reaches every note while the first ones are still queued', async () => {
+    await oldNotes(230, 'Halcion flies.', 'Halcyon flies.');
+    expect(await ask()).toMatchObject({ notes: 100, marked: 100, more: true });
+    expect(await ask()).toMatchObject({ notes: 100, more: true });
+    expect(await ask()).toMatchObject({ notes: 30, more: false });
+    expect(await reached()).toBe(230);
+    expect(await ask()).toMatchObject({ notes: 0, more: false });
+  });
+
+  it('gets past notes with nothing to read, and ends with extraction off', async () => {
+    await oldNotes(120, 'The hangar, is ours.', 'The hangar is ours.');
+    await oldNotes(110, 'Halcion flies.', 'Halcyon flies.');
+    process.env.ROBBIE_EXTRACTION_ENABLED = '0';
+    let calls = 0;
+    for (let more = true; more; calls += 1) {
+      ({ more } = await ask());
+      await brainWorker();
+      expect(calls).toBeLessThan(5);
+    }
+    expect(await reached()).toBe(110);
+    // Later, with extraction on, all of them can be asked for again.
+    process.env.ROBBIE_EXTRACTION_ENABLED = '1';
+    await sql(
+      `UPDATE evidence SET reading_requested_at = reading_requested_at - interval '1 hour'
+        WHERE space_id = $1`,
+      [space],
+    );
+    for (let more = true; more;) {
+      ({ more } = await ask());
+      await brainWorker();
+    }
+    const [jobs] = await sql<{ n: number }>(
+      `SELECT count(*)::int AS n FROM ai_jobs WHERE space_id = $1 AND status = 'pending'`,
+      [space],
+    );
+    expect(jobs!.n).toBe(110);
+  });
+});
+
+describe('locks', () => {
+  it('unrelated work in the space does not wait for claims being changed', async () => {
+    const [one, other] = [await note(['The Halcion wing.']), await note(['The Porto hangar.'])];
+    await sql(`UPDATE outbox_jobs SET status = 'succeeded' WHERE status = 'pending'`);
+    const cite = (n: Note) => ({ support: [{ evidence_id: n.id, segment_id: n.lines[0] }] });
+    const held = await propose({ statement: 'About the wing.', ...cite(one) });
+    const free = await propose({ statement: 'About the hangar.', ...cite(other) });
+    const gone = await propose({ statement: 'About something else.' });
+
+    const client = await db.migratorPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT 1 FROM claims WHERE id = $1 FOR UPDATE', [held]);
+      let finished = false;
+      const waiting = correct(one, 0, 'The Halcyon wing.').then((response) => {
+        finished = true;
+        return response;
+      });
+      await corrected(other, 0, 'The Lisbon hangar.');
+      expect((await claimOf(free)).claim.source_corrected).toBe(true);
+      const retracted = await send(lucia, 'POST', `/v1/claims/${gone}/retract`, {
+        client_command_id: randomUUID(),
+        reason: 'No.',
+      });
+      expect(retracted.statusCode).toBe(200);
+      expect(finished).toBe(false);
+      await client.query('COMMIT');
+      expect((await waiting).statusCode).toBe(200);
+    } finally {
+      client.release();
+    }
+  });
+
+  it('a claim that appears under a premise while it is being locked is not missed', async () => {
+    const root = await propose({ statement: 'The wing is done.' });
+    const middle = await propose({ statement: 'The tail is next.', depends_on: [root] });
+    const client = await db.migratorPool.connect();
+    try {
+      await client.query('BEGIN');
+      // What `claim.propose` does: hold the premise, then write the edge.
+      await client.query('SELECT 1 FROM claims WHERE id = $1 FOR SHARE', [middle]);
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO claims (organization_id, space_id, statement) VALUES ($1,$2,'Then we fly.')
+         RETURNING id`,
+        [home.organizationId, space],
+      );
+      const retracting = send(lucia, 'POST', `/v1/claims/${root}/retract`, {
+        client_command_id: randomUUID(),
+        reason: 'It broke.',
+      });
+      await expect
+        .poll(async () => (await sql(`SELECT 1 FROM pg_locks WHERE NOT granted`)).length)
+        .toBeGreaterThan(0);
+      await client.query(
+        `INSERT INTO claim_dependencies (organization_id, space_id, dependent_claim_id,
+                                         depends_on_claim_id) VALUES ($1,$2,$3,$4)`,
+        [home.organizationId, space, rows[0]!.id, middle],
+      );
+      await client.query('COMMIT');
+      const response = await retracting;
+      expect(response.statusCode, response.body).toBe(200);
+      expect((await claimOf(rows[0]!.id)).claim.needs_review_reason).toMatch(/It broke/);
+    } finally {
+      client.release();
+    }
   });
 });

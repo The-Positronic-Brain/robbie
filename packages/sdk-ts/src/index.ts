@@ -511,7 +511,7 @@ export class RobbieClient {
    * Accept a proposal, or say that a claim in doubt still holds.
    *
    * Pass the `version` the person saw. Once the claim's note has been corrected
-   * (`source_corrected`) an accept without it, or with an older one, is a 409: show the claim
+   * (`version_required`) an accept without it, or with an older one, is a 409: show the claim
    * again. `replacesClaimId` is the `correction_of` claim this one is to take the place of;
    * without it both stand and the older one is put in doubt (ADR 0028).
    */
@@ -830,6 +830,8 @@ export interface CorrectedSourceView {
   /** The note was corrected after this claim was made, and nobody has looked at it since. */
   source_corrected?: boolean;
   source_corrected_at?: string | null;
+  /** Accepting it without `expectedVersion` is a 409, also after `source_corrected` is lifted. */
+  version_required?: boolean;
   /** Earlier claims this one took the place of. */
   replaces?: { claim_id: string; statement: string }[];
   /** The accepted claim this proposal is a new wording of. */

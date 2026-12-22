@@ -32,10 +32,15 @@ const CorrectedSource = {
   version: Type.Optional(Type.Integer({ minimum: 0 })),
   /**
    * The note was corrected after this claim was made from it, and neither a new reading nor a
-   * person has looked at the claim since. Accepting it then requires `expected_version`.
+   * person has settled the claim since.
    */
   source_corrected: Type.Optional(Type.Boolean()),
   source_corrected_at: Type.Optional(Type.Union([Timestamp, Type.Null()])),
+  /**
+   * Accepting this claim is a 409 without `expected_version`. True while `source_corrected` is,
+   * and after: a new reading lifts the warning, not this.
+   */
+  version_required: Type.Optional(Type.Boolean()),
   /** Earlier claims this one took the place of. */
   replaces: Type.Optional(Type.Array(ClaimReference)),
   /**
@@ -100,7 +105,9 @@ export const RereadCorrectedResult = Type.Object({
   notes: Type.Integer({ description: 'Notes queued to be read again.' }),
   marked: Type.Integer({ description: 'Proposals now marked as made from corrected words.' }),
   doubted: Type.Integer({ description: 'Accepted claims whose quoted passage is gone.' }),
-  more: Type.Boolean({ description: 'More notes remain; call again.' }),
+  more: Type.Boolean({
+    description: 'Notes nobody asked for in the last ten minutes remain; call again.',
+  }),
 });
 export type RereadCorrectedResult = Static<typeof RereadCorrectedResult>;
 
@@ -149,7 +156,7 @@ export const AcceptClaimBody = Type.Object({
   note: Type.Optional(Type.String()),
   /**
    * The `version` of the claim the person saw. Required (409 without it) once the claim's note
-   * has been corrected: a tap aimed at the claim before that does not count (ADR 0028).
+   * has been corrected (`version_required`), whatever a later reading says: a tap aimed at the claim before that does not count (ADR 0028).
    */
   expected_version: Type.Optional(Type.Integer({ minimum: 0 })),
   /**

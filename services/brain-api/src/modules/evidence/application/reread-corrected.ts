@@ -21,7 +21,10 @@ import { forbidden, notFound } from '../../../platform/problem.js';
  * Two kinds: those corrected before the server did this by itself, whose claims are examined
  * here for the first time, and those whose new reading never came (extraction was off, or it
  * failed for good), whose marked proposals are still waiting. A person asks for it, because it
- * can put claims in doubt and it costs a model call per note. Repeating it is safe.
+ * can put claims in doubt and it costs a model call per note.
+ *
+ * Repeating it is safe and always advances: a note whose reading is already queued is skipped, and
+ * the rest go in the order they were last asked for, those never asked for first.
  */
 
 const NOTES_PER_CALL = 100;
@@ -47,7 +50,7 @@ export async function rereadCorrectedNotes(
   if (request.actor.type !== 'user' || !request.actor.id) {
     throw forbidden('A person asks for corrected notes to be read again.');
   }
-  const { rows: notes } = await withTenantTransaction(
+  const { notes, more } = await withTenantTransaction(
     pool,
     {
       userId: request.actor.id,
@@ -62,8 +65,11 @@ export async function rereadCorrectedNotes(
       );
       if (!access.rows[0]?.read) throw notFound();
       if (!access.rows[0].write) throw forbidden('You can read this space but not write in it.');
-      return client.query<{ id: string }>(
-        `SELECT e.id FROM evidence e
+      const { rows } = await client.query<{ id: string; waiting: boolean }>(
+        `SELECT e.id,
+                (e.reading_requested_at IS NULL
+                 OR e.reading_requested_at < now() - interval '10 minutes') AS waiting
+           FROM evidence e
           WHERE e.space_id = $1 AND e.kind = 'audio' AND e.deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM document_segments s
                          WHERE s.evidence_id = e.id AND s.deleted_at IS NULL
@@ -74,6 +80,10 @@ export async function rereadCorrectedNotes(
                                AND j.payload ->> 'evidence_id' = e.id::text
                                AND j.payload -> 'text_version' = to_jsonb(e.text_version)
                                AND j.status IN ('pending','leased','succeeded'))
+            AND NOT EXISTS (SELECT 1 FROM outbox_jobs o
+                             WHERE o.job_type = 'transcript.reread'
+                               AND o.payload ->> 'evidence_id' = e.id::text
+                               AND o.status IN ('pending','leased'))
             AND EXISTS (SELECT 1 FROM claim_support cs JOIN claims c ON c.id = cs.claim_id
                          WHERE cs.evidence_id = e.id AND cs.deleted_at IS NULL
                            AND c.deleted_at IS NULL AND c.retracted_at IS NULL
@@ -81,10 +91,13 @@ export async function rereadCorrectedNotes(
                                  AND c.review_state IN ('proposed','tentative','accepted'))
                                 OR (c.review_state IN ('proposed','tentative')
                                     AND cs.source_corrected_at IS NOT NULL)))
-          ORDER BY e.id
+          ORDER BY e.reading_requested_at NULLS FIRST, e.id
           LIMIT $2`,
         [request.spaceId, NOTES_PER_CALL + 1],
       );
+      // Asked for moments ago and still here (extraction is off, or there was nothing to read):
+      // asking again now would go round in circles.
+      return { notes: rows.slice(0, NOTES_PER_CALL), more: rows[NOTES_PER_CALL]?.waiting ?? false };
     },
   );
 
@@ -92,10 +105,10 @@ export async function rereadCorrectedNotes(
     notes: 0,
     marked: 0,
     doubted: 0,
-    more: notes.length > NOTES_PER_CALL,
+    more,
   };
   const published: CommandOutput['published'] = [];
-  for (const note of notes.slice(0, NOTES_PER_CALL)) {
+  for (const note of notes) {
     const output = await executeCommand(
       pool,
       {
@@ -130,6 +143,9 @@ async function requestReadingHandler(
   );
   const version = note.rows[0]?.text_version;
   if (version === undefined) throw notFound();
+  await client.query('UPDATE evidence SET reading_requested_at = clock_timestamp() WHERE id = $1', [
+    evidenceId,
+  ]);
 
   let examined = { related: [], marked: 0, doubted: 0, restored: 0 } as Awaited<
     ReturnType<typeof examineClaimsCiting>

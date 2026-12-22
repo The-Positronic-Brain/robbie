@@ -25,9 +25,16 @@ export {
   passageIsIn,
   passageWasLost,
   sourceWords,
-  wordChanges,
   wordSimilarity,
 } from './source-words.js';
+export {
+  decisiveDifference,
+  isDecisiveWord,
+  lineDiff,
+  mayChangeMeaning,
+  namesIn,
+  type SpokenLine,
+} from './source-meaning.js';
 export {
   planRereading,
   type NewReading,
