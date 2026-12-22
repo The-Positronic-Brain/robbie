@@ -10,6 +10,7 @@ import {
   ProblemDetails,
   UpdateAttentionPreferencesBody,
 } from '@robbie-brain/contracts';
+import { noteNotificationTitle } from '../modules/attention/application/evidence-notifications.js';
 import { isUser } from '../modules/identity/domain/principal.js';
 import { badRequest, forbidden } from '../platform/problem.js';
 
@@ -67,6 +68,44 @@ export async function registerNotificationRoutes(
 ): Promise<void> {
   const { pool } = deps;
 
+  /*
+   * A banner is stored with the name the note had then. It is shown with the name it has now,
+   * read under the reader's own access: somebody else may have renamed it, and nobody may write
+   * another person's inbox.
+   */
+  const named = async <T extends ReturnType<typeof toWire>>(
+    userId: string,
+    organizationId: string,
+    items: T[],
+  ): Promise<T[]> => {
+    const about = items.filter(
+      (n) => n.space_id && n.subject_id && noteNotificationTitle(n.kind, null),
+    );
+    if (about.length === 0) return items;
+    const titles = await withTenantTransaction(
+      pool,
+      {
+        userId,
+        organizationId,
+        spaceIds: [...new Set(about.map((n) => n.space_id!))],
+        readOnly: true,
+      },
+      async (client) => {
+        const { rows } = await client.query<{ id: string; title: string | null }>(
+          'SELECT id, title FROM evidence WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+          [about.map((n) => n.subject_id)],
+        );
+        return new Map(rows.map((row) => [row.id, row.title]));
+      },
+    );
+    return items.map((n) => {
+      const title = titles.has(n.subject_id!)
+        ? noteNotificationTitle(n.kind, titles.get(n.subject_id!)!)
+        : null;
+      return title ? { ...n, title } : n;
+    });
+  };
+
   app.get(
     '/v1/notifications',
     {
@@ -97,7 +136,7 @@ export async function registerNotificationRoutes(
       const query = request.query as { status?: string; undelivered?: boolean; limit?: number };
       const unreadOnly = (query.status ?? 'unread') === 'unread';
 
-      return withTenantTransaction(
+      const inbox = await withTenantTransaction(
         pool,
         { userId: user.userId, organizationId, spaceIds: [] },
         async (client) => {
@@ -143,6 +182,7 @@ export async function registerNotificationRoutes(
           };
         },
       );
+      return { ...inbox, items: await named(user.userId, organizationId, inbox.items) };
     },
   );
 

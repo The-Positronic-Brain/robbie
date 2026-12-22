@@ -84,3 +84,19 @@ export const NoteDeletionResult = Type.Object({
   claims_flagged: Type.Integer({ minimum: 0 }),
 });
 export type NoteDeletionResult = Static<typeof NoteDeletionResult>;
+
+export const RenameNoteBody = Type.Object(
+  {
+    title: Type.Union([Type.String({ maxLength: 500 }), Type.Null()], {
+      description: 'Trimmed. Null or blank goes back to the automatic name.',
+    }),
+  },
+  { additionalProperties: false },
+);
+export type RenameNoteBody = Static<typeof RenameNoteBody>;
+
+export const RenameNoteResult = Type.Object({
+  title: Type.Union([Type.String(), Type.Null()]),
+  title_is_auto: Type.Boolean(),
+});
+export type RenameNoteResult = Static<typeof RenameNoteResult>;

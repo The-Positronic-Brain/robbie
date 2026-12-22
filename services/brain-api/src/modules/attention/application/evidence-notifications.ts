@@ -65,6 +65,18 @@ async function tellAuthor(
   }
 }
 
+/** How each kind of notification about a note reads, after the note's name. */
+const ABOUT_A_NOTE: Record<string, string> = {
+  'evidence.transcribed': 'is ready to read',
+  'evidence.ingest_failed': 'could not be transcribed',
+};
+
+/** The banner's title for a note's name, or null for a kind that does not carry one. */
+export function noteNotificationTitle(kind: string, noteTitle: string | null): string | null {
+  const says = ABOUT_A_NOTE[kind];
+  return says ? `${describe(noteTitle)} ${says}` : null;
+}
+
 /** A short, safe name for a recording. Never the transcript — §24 logs and notifies IDs. */
 function describe(title: string | null): string {
   const trimmed = title?.trim();
@@ -89,7 +101,7 @@ export async function notifyTranscriptReady(
       // Ordinary. A transcript arriving is good news, and good news at 03:00 is still an
       // interruption — the budget decides, and `normal` is what lets a quiet hour hold it.
       priority: 'normal',
-      title: `${describe(title)} is ready to read`,
+      title: noteNotificationTitle('evidence.transcribed', title)!,
       body:
         evidence.segments === 1
           ? 'The transcript has one line.'
@@ -125,7 +137,7 @@ export async function notifyIngestFailed(
        * way. `urgent` is reserved for things that lose data if ignored.
        */
       priority: 'high',
-      title: `${describe(title)} could not be transcribed`,
+      title: noteNotificationTitle('evidence.ingest_failed', title)!,
       // The reason, not the recording. This is the one place a person is told why without
       // having to read a queue table (§24 — IDs and reasons, never content).
       body: evidence.reason.slice(0, 300),

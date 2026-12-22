@@ -39,6 +39,7 @@ import type {
   OpenLoopList,
   NoteDeletionPreview,
   NoteDeletionResult,
+  RenameNoteResult,
   NoteDetail,
   NoteList,
   Notification,
@@ -819,6 +820,11 @@ export class RobbieClient {
 
   note(evidenceId: string): Promise<NoteDetail> {
     return this.#request('GET', `/v1/notes/${evidenceId}`);
+  }
+
+  /** Null or blank goes back to the automatic name. Online only: it is never queued. */
+  renameNote(evidenceId: string, title: string | null): Promise<RenameNoteResult> {
+    return this.#request('PATCH', `/v1/evidence/${evidenceId}`, { title });
   }
 
   /** What deleting a note now would do, and whether this person may (ADR 0031). */

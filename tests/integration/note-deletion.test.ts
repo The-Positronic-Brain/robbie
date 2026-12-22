@@ -379,6 +379,12 @@ describe('nothing of a deleted note stays anywhere', () => {
       }),
     );
 
+    // Renamed twice: the name given while sending, the one after it and the last must all go.
+    for (const title of [`Rotor ${MARK}`, `Propeller ${MARK}`]) {
+      await ok(send(lucia, 'PATCH', `/v1/evidence/${voice.id}`, { title }));
+    }
+    await ok(send(lucia, 'PATCH', `/v1/evidence/${written.id}`, { title: null }));
+
     const missionId = await mission(lucia, 'Build the wings');
     await link(lucia, missionId, voice.id);
     await link(lucia, missionId, written.id);

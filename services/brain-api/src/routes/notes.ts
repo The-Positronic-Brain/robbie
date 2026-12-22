@@ -9,12 +9,15 @@ import {
   NoteDetail,
   NoteList,
   ProblemDetails,
+  RenameNoteBody,
+  RenameNoteResult,
   Timestamp,
   Uuid,
 } from '@robbie-brain/contracts';
 import { deleteNoteHandler, previewDeletion } from '../modules/evidence/application/delete-note.js';
 import { executeCommand } from '../modules/journal/application/command-bus.js';
 import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
+import { renameNoteHandler } from '../modules/evidence/application/rename-note.js';
 import { getNote, listNotes } from '../modules/evidence/application/note-queries.js';
 import { badRequest, forbidden, notFound } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
@@ -191,6 +194,52 @@ export async function registerNoteRoutes(
       );
       for (const event of output.published) broadcaster.publish(user.organizationId, event);
       return output.result;
+    },
+  );
+
+  app.patch(
+    '/v1/evidence/:evidenceId',
+    {
+      schema: {
+        operationId: 'renameNote',
+        description:
+          'Name a note, or clear the name to go back to the automatic one. Whoever may write ' +
+          'in its space; agents may not.',
+        params: Type.Object({ evidenceId: Uuid }),
+        body: RenameNoteBody,
+        response: {
+          200: RenameNoteResult,
+          400: ProblemDetails,
+          403: ProblemDetails,
+          404: ProblemDetails,
+        },
+      },
+    },
+    async (request) => {
+      const user = requireUser(request);
+      const { evidenceId } = request.params as { evidenceId: string };
+      const title = (request.body as RenameNoteBody).title?.trim() || null;
+      if (title !== null && /\p{Cc}/u.test(title)) {
+        throw badRequest('A name cannot hold control characters.');
+      }
+
+      const output = await executeCommand(
+        pool,
+        {
+          // Repeating a name changes nothing, so a retry needs no id of its own.
+          clientCommandId: randomUUID(),
+          commandType: 'evidence.rename',
+          organizationId: user.organizationId,
+          spaceId: await spaceOf(user, evidenceId),
+          actor: { type: 'user', id: user.userId },
+          payload: { evidenceId, title },
+          requestId: request.ctx.requestId,
+          traceId: request.ctx.traceId,
+        },
+        renameNoteHandler,
+      );
+      for (const event of output.published) broadcaster.publish(user.organizationId, event);
+      return { title: output.result.title, title_is_auto: output.result.titleIsAuto };
     },
   );
 }

@@ -4,6 +4,7 @@ import { leaseJobs, runJob, type JobHandler } from './queue.js';
 import { captureIndexHandler } from './handlers/capture-index.js';
 import { audioTranscribeHandler } from './handlers/audio-transcribe.js';
 import { transcriptExtractHandler } from './handlers/transcript-extract.js';
+import { evidenceRetitleHandler } from './handlers/evidence-retitle.js';
 import { transcriptReembedHandler } from './handlers/transcript-reembed.js';
 import { transcriptRereadHandler } from './handlers/transcript-reread.js';
 import { objectRemoveHandler } from './handlers/object-remove.js';
@@ -21,6 +22,7 @@ const HANDLERS: Record<string, JobHandler> = {
   'capture.index': captureIndexHandler,
   'audio.transcribe': audioTranscribeHandler,
   'transcript.reembed': transcriptReembedHandler,
+  'evidence.retitle': evidenceRetitleHandler,
   'transcript.extract': transcriptExtractHandler,
   'transcript.reread': transcriptRereadHandler,
   'object.remove': objectRemoveHandler,

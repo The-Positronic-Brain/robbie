@@ -98,7 +98,7 @@ export async function listNotes(
          GROUP BY s.evidence_id
       ) body ON body.evidence_id = e.id
       CROSS JOIN LATERAL (
-        SELECT ${fold(`concat_ws(E'\\n', e.title, e.auto_title, body.text)`)} AS text
+        SELECT ${fold(`concat_ws(E'\\n', COALESCE(e.title, e.auto_title), body.text)`)} AS text
         OFFSET 0
       ) hay`;
     where.push(

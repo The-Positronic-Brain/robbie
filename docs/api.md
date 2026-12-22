@@ -133,7 +133,7 @@ client never has to show "Untitled note", and reports it in the same field:
   hits and related evidence, and as the label of an evidence node in the belief graph.
 - The derived title is stored beside the person's title (`evidence.auto_title`,
   `auto_title_source`), never over it: a title a person sets always wins, and no job can replace
-  it. Setting one is not an API operation yet; a rename command would only need to write `title`.
+  it. A person sets or clears it at any time (below).
 - First, always, with no model: the first sentence of the note's redacted text (cut at 60
   characters on a word boundary, ending in "…" when cut), set when a transcript is applied or a
   typed note is indexed. Secrets are already replaced in that text, so a title cannot carry one.
@@ -145,6 +145,21 @@ client never has to show "Untitled note", and reports it in the same field:
 - Notes captured before this existed are filled in by `pnpm titles:backfill` (add `--model` to
   also queue the model jobs). It needs `ROBBIE_MIGRATOR_DATABASE_URL` (to list spaces) and the
   worker database URL; it is idempotent and never touches a person's title.
+
+### Naming a note
+
+`PATCH /v1/evidence/{evidenceId}` with `{ "title": string | null }` answers
+`200 { title, title_is_auto }`. The name is trimmed, at most 500 characters, and holds no control
+characters. Null or blank takes it away: the automatic title is shown again, one is derived if the
+note has none, and with model titles on a `title_note` job is queued if it never had a model's.
+
+- Whoever may write in the note's space, as for correcting a transcript. Agents may not. A note
+  the caller cannot see, or a deleted one, is 404.
+- Sending the same name again changes nothing. SDK: `renameNote(id, title)`. It is online only;
+  a client keeps its dialog open and says why when it fails.
+- The change feed carries `evidence.renamed` with the note's id and no words.
+- Notifications about a note are listed under its current name.
+- `GET /v1/notes?q=` matches the name shown: a given name hides the automatic one from search.
 
 ## Notes and missions
 
