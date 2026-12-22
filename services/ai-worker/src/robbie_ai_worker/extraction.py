@@ -108,14 +108,38 @@ class ChatClient(Protocol):
     def complete(self, system: str, user: str) -> str: ...
 
 
+#: Room for well over the 50 claims a reply may keep, so a normal reply never meets it. It is
+#: there for the reply that never ends: a model that repeats itself otherwise writes until its
+#: context is full, with every other job waiting behind it.
+DEFAULT_MAX_TOKENS = 8192
+
+
+class ReplyTruncatedError(ValueError):
+    """The model was still writing when it reached the token limit.
+
+    A ``ValueError`` like any other unusable reply, so nothing that handles those changes. At
+    temperature 0 the same input runs away again, so callers must not retry it.
+    """
+
+
 class OpenAICompatibleChat:
     """Minimal chat-completions client. Temperature 0: extraction should be repeatable."""
 
-    def __init__(self, endpoint: str, model: str, api_key: str | None, timeout: float) -> None:
+    def __init__(
+        self,
+        endpoint: str,
+        model: str,
+        api_key: str | None,
+        timeout: float,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+    ) -> None:
+        if max_tokens < 1:
+            raise ValueError("max_tokens must be a positive number")
         self._url = endpoint.rstrip("/") + "/v1/chat/completions"
         self._model = model
         self._headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
         self._timeout = timeout
+        self._max_tokens = max_tokens
 
     def complete(self, system: str, user: str) -> str:
         response = httpx.post(
@@ -125,6 +149,7 @@ class OpenAICompatibleChat:
             json={
                 "model": self._model,
                 "temperature": 0,
+                "max_tokens": self._max_tokens,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": system},
@@ -133,7 +158,15 @@ class OpenAICompatibleChat:
             },
         )
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
+        choice = response.json()["choices"][0]
+        # Checked before the text is: half a JSON object would read as "the model cannot write
+        # JSON", which sends whoever is looking in the wrong direction.
+        if choice.get("finish_reason") == "length":
+            raise ReplyTruncatedError(
+                f"the reply was cut off at the {self._max_tokens}-token limit "
+                "(ROBBIE_EXTRACTION_MAX_TOKENS)"
+            )
+        return choice["message"]["content"]
 
 
 def build_user_message(segments: list[dict[str, str]]) -> str:

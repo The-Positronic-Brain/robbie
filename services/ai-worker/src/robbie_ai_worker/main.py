@@ -29,9 +29,11 @@ from pathlib import Path
 from .client import BrainClient
 from .embeddings import build_provider
 from .extraction import (
+    DEFAULT_MAX_TOKENS,
     ENTITY_PROMPT_VERSION,
     PROMPT_VERSION,
     OpenAICompatibleChat,
+    ReplyTruncatedError,
     extract,
     extract_entities,
 )
@@ -266,7 +268,18 @@ def _build_extractor() -> OpenAICompatibleChat | None:
         model,
         os.environ.get("ROBBIE_EXTRACTION_API_KEY") or None,
         float(os.environ.get("ROBBIE_EXTRACTION_TIMEOUT_SECONDS", "120")),
+        int(os.environ.get("ROBBIE_EXTRACTION_MAX_TOKENS") or DEFAULT_MAX_TOKENS),
     )
+
+
+def _unusable_reply(error: ValueError) -> PermanentJobError:
+    """A model that returned prose, no list, or never stopped will do it again on the same input."""
+    code = (
+        "model_reply_truncated"
+        if isinstance(error, ReplyTruncatedError)
+        else "unparseable_model_reply"
+    )
+    return PermanentJobError(code, str(error)[:500])
 
 
 _extractor = _build_extractor()
@@ -280,8 +293,7 @@ def handle_extract_claims(job: Job, _client: BrainClient) -> JobResult:
     try:
         result = extract(_extractor, segments)
     except ValueError as error:
-        # A model that returned prose, or no list, will do it again on the same input.
-        raise PermanentJobError("unparseable_model_reply", str(error)[:500]) from error
+        raise _unusable_reply(error) from error
     return JobResult(
         # Entities only when there are some. A server from before them ignores the key; the
         # claims are the same either way.
@@ -306,7 +318,7 @@ def handle_extract_entities(job: Job, _client: BrainClient) -> JobResult:
     try:
         entities = extract_entities(_extractor, statements)
     except ValueError as error:
-        raise PermanentJobError("unparseable_model_reply", str(error)[:500]) from error
+        raise _unusable_reply(error) from error
     return JobResult(
         output={"entities": entities},
         model_id=os.environ.get("ROBBIE_EXTRACTION_MODEL"),
@@ -323,7 +335,7 @@ def handle_title_note(job: Job, _client: BrainClient) -> JobResult:
     try:
         title = title_note(_extractor, text if isinstance(text, str) else "")
     except ValueError as error:
-        raise PermanentJobError("unparseable_model_reply", str(error)[:500]) from error
+        raise _unusable_reply(error) from error
     return JobResult(
         output={"title": title},
         model_id=os.environ.get("ROBBIE_EXTRACTION_MODEL"),

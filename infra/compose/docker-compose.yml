@@ -133,6 +133,7 @@ services:
       ROBBIE_EXTRACTION_ENDPOINT: ${ROBBIE_EXTRACTION_ENDPOINT:-}
       ROBBIE_EXTRACTION_MODEL: ${ROBBIE_EXTRACTION_MODEL:-}
       ROBBIE_EXTRACTION_API_KEY: ${ROBBIE_EXTRACTION_API_KEY:-}
+      ROBBIE_EXTRACTION_MAX_TOKENS: ${ROBBIE_EXTRACTION_MAX_TOKENS:-}
       ROBBIE_WORKER_POLL_SECONDS: ${ROBBIE_WORKER_POLL_SECONDS:-2}
       # Off unless set, and the worker only announces `transcribe` when it is — so audio is
       # routed to a machine that can actually do the work (§15.2, ADR 0018). Turning it on
