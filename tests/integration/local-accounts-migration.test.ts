@@ -263,6 +263,8 @@ it('needs a role that row security does not bind, and says so', async () => {
   const app = new pg.Pool({
     connectionString: `postgres://robbie_app:test-app@${host}:${port}/plain`,
   });
+  // Their sockets may still be closing when this database stops.
+  for (const pool of [admin, plain, app]) pool.on('error', () => {});
   try {
     for (const name of ['pgcrypto', 'citext', 'vector']) {
       await admin.query(`CREATE EXTENSION ${name}`);

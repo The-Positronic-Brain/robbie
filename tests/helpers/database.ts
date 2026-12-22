@@ -65,12 +65,22 @@ export async function startTestDatabase(): Promise<TestDatabase> {
   const appPool = new pg.Pool({ connectionString: url('robbie_app', APP_PASSWORD) });
   const workerPool = new pg.Pool({ connectionString: url('robbie_worker', WORKER_PASSWORD) });
 
+  // `pool.end()` resolves when the pool has let go of its connections, not when their sockets are
+  // closed, so PostgreSQL shutting down can still reach one. Only then is that expected.
+  let stopping = false;
+  for (const pool of [migratorPool, appPool, workerPool]) {
+    pool.on('error', (error) => {
+      if (!stopping) throw error;
+    });
+  }
+
   return {
     container,
     migratorPool,
     appPool,
     workerPool,
     stop: async () => {
+      stopping = true;
       await Promise.allSettled([migratorPool.end(), appPool.end(), workerPool.end()]);
       await container.stop();
     },

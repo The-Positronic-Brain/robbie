@@ -44,6 +44,15 @@ export function createPool(config: DbConfig, onError?: (error: Error) => void): 
     );
   });
 
+  /**
+   * The handler above covers idle connections only: the pool takes its listener off a client it
+   * hands out. A connection that dies between two statements of a transaction would then end the
+   * process. The next statement on it fails and rolls the work back, so this only has to exist.
+   */
+  pool.on('connect', (client) => {
+    client.on('error', () => {});
+  });
+
   return pool;
 }
 
