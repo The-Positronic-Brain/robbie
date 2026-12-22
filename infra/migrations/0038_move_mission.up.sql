@@ -62,7 +62,7 @@ $$;
 -- DEFINER: called by the application it sees what the caller sees.
 CREATE FUNCTION app_mission_move_counts(p_mission_id uuid)
 RETURNS TABLE (notes integer, claims integer, entities integer, questions integer,
-               decisions integer)
+               decisions integer, artifacts integer)
 LANGUAGE sql STABLE
 SET search_path = pg_catalog, public, pg_temp
 AS $$
@@ -73,14 +73,18 @@ AS $$
              OR EXISTS (SELECT 1 FROM mission_evidence l
                          WHERE l.mission_id = p_mission_id AND l.evidence_id = e.id
                            AND l.standing = 'confirmed'))),
+    -- The claims a person is shown as the mission's. The rest are unlinked all the same.
     (SELECT count(*)::integer FROM claims c
       WHERE c.mission_id = p_mission_id AND c.deleted_at IS NULL AND c.retracted_at IS NULL
-        AND c.review_state NOT IN ('retracted', 'rejected', 'superseded')),
+        AND c.superseded_by IS NULL AND (c.valid_to IS NULL OR c.valid_to > now())
+        AND c.review_state IN ('accepted', 'proposed', 'tentative')),
     (SELECT count(*)::integer FROM mission_entities t WHERE t.mission_id = p_mission_id),
     (SELECT count(*)::integer FROM open_loops o
       WHERE o.mission_id = p_mission_id AND o.deleted_at IS NULL AND o.created_by IS NOT NULL),
     (SELECT count(*)::integer FROM decisions d
-      WHERE d.mission_id = p_mission_id AND d.deleted_at IS NULL AND d.decided_by IS NOT NULL)
+      WHERE d.mission_id = p_mission_id AND d.deleted_at IS NULL AND d.decided_by IS NOT NULL),
+    (SELECT count(*)::integer FROM artifacts a
+      WHERE a.mission_id = p_mission_id AND a.deleted_at IS NULL AND a.evidence_id IS NOT NULL)
 $$;
 
 CREATE FUNCTION app_move_mission(p_mission_id uuid, p_to_space uuid, p_expected_version integer)
@@ -183,6 +187,9 @@ BEGIN
    WHERE mission_id = p_mission_id AND id <> ALL(v_decisions);
   UPDATE outcomes SET mission_id = NULL, deleted_at = COALESCE(deleted_at, now())
    WHERE mission_id = p_mission_id AND id <> ALL(v_outcomes);
+  -- One made from a note carries its name and address: it stays with the note.
+  UPDATE artifacts SET mission_id = NULL, updated_at = now()
+   WHERE mission_id = p_mission_id AND evidence_id IS NOT NULL;
   UPDATE artifacts SET mission_id = NULL, deleted_at = COALESCE(deleted_at, now())
    WHERE mission_id = p_mission_id AND produced_by IS NULL;
   DELETE FROM plan_nodes WHERE mission_id = p_mission_id AND created_by IS NULL;
@@ -211,7 +218,7 @@ BEGIN
    WHERE id = ANY(v_decisions);
   UPDATE outcomes SET organization_id = v_to_org, space_id = p_to_space
    WHERE id = ANY(v_outcomes);
-  UPDATE artifacts SET organization_id = v_to_org, space_id = p_to_space, evidence_id = NULL
+  UPDATE artifacts SET organization_id = v_to_org, space_id = p_to_space
    WHERE mission_id = p_mission_id;
   UPDATE plan_nodes SET organization_id = v_to_org, space_id = p_to_space
    WHERE mission_id = p_mission_id;
@@ -225,11 +232,10 @@ BEGIN
   ON CONFLICT (aggregate_type, aggregate_id)
   DO UPDATE SET version = EXCLUDED.version, updated_at = now();
 
+  -- A banner's words were composed where the mission was, for who could read that: none
+  -- follows it.
   DELETE FROM notifications n
-   WHERE (n.subject_id = ANY(v_ids) OR n.dedupe_key ~* v_pattern)
-     AND app_user_space_level(n.user_id, p_to_space) < app_permission_level('read');
-  UPDATE notifications n SET organization_id = v_to_org, space_id = p_to_space
-   WHERE n.subject_id = ANY(v_ids) OR n.dedupe_key ~* v_pattern;
+   WHERE n.subject_id::text ~* v_pattern OR n.dedupe_key ~* v_pattern;
 
   -- The change feed, one entry on each side, ids only. The journal locks, again in id order.
   PERFORM pg_advisory_xact_lock(hashtextextended('journal:' || s.id::text, 0))

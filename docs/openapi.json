@@ -14664,6 +14664,10 @@
                     "decisions": {
                       "minimum": 0,
                       "type": "integer"
+                    },
+                    "artifacts_unlinked": {
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   }
                 }

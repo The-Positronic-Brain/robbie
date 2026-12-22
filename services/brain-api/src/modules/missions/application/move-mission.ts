@@ -93,6 +93,7 @@ export async function previewMissionMove(
       entities: number;
       questions: number;
       decisions: number;
+      artifacts: number;
     }>('SELECT * FROM app_mission_move_counts($1)', [missionId]);
     const counts = rows[0]!;
     return {
@@ -102,6 +103,7 @@ export async function previewMissionMove(
       entities_unlinked: counts.entities,
       questions: counts.questions,
       decisions: counts.decisions,
+      artifacts_unlinked: counts.artifacts,
     };
   });
 }

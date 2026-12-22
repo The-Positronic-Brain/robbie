@@ -489,6 +489,7 @@ export const MissionMovePreview = Type.Object({
   entities_unlinked: Type.Optional(Type.Integer({ minimum: 0 })),
   questions: Type.Optional(Type.Integer({ minimum: 0 })),
   decisions: Type.Optional(Type.Integer({ minimum: 0 })),
+  artifacts_unlinked: Type.Optional(Type.Integer({ minimum: 0 })),
 });
 export type MissionMovePreview = Static<typeof MissionMovePreview>;
 

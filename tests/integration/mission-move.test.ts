@@ -350,6 +350,7 @@ describe('what goes and what stays', () => {
       entities_unlinked: 1,
       questions: 1,
       decisions: 1,
+      artifacts_unlinked: 0,
     });
     const version = await versionOf(missionId);
     expect(await ok(move(lucia, missionId))).toEqual({
@@ -381,6 +382,59 @@ describe('what goes and what stays', () => {
         .map((e: { event_type: string; payload: unknown }) => [e.event_type, e.payload]);
     expect(await feed(here, source)).toEqual([['mission.moved_away', { mission_id: missionId }]]);
     expect(await feed(there, target)).toEqual([['mission.arrived', { mission_id: missionId }]]);
+  });
+
+  it('leaves behind what came from a note, and no notification of the mission', async () => {
+    const { missionId, noteId } = await scene();
+    await sql(
+      `INSERT INTO artifacts (organization_id, space_id, mission_id, name, artifact_type, uri,
+                              evidence_id, produced_by)
+       VALUES ($1, $2, $3, $4, 'file', 'file:///' || $4, $5, $6),
+              ($1, $2, $3, $7, 'link', 'http://example.test', NULL, $6)`,
+      [home.organizationId, source, missionId, STAYS, noteId, lucia.userId, `Chart ${GOES}`],
+    );
+    await sql(
+      `SELECT notify_user($1, $2, $3, 'mission.blocked', 'normal', $4, $4, 'mission', $5::uuid,
+                          'mission.blocked:' || $5::text, false, NULL)`,
+      [home.organizationId, source, mariana.userId, `Stuck on ${STAYS}`, missionId],
+    );
+    expect(await ok(preview(lucia, missionId, target))).toMatchObject({ artifacts_unlinked: 1 });
+    await ok(move(lucia, missionId));
+
+    expect(
+      await sql(
+        `SELECT space_id, mission_id, evidence_id, deleted_at FROM artifacts WHERE name = $1`,
+        [STAYS],
+      ),
+    ).toEqual([{ space_id: source, mission_id: null, evidence_id: noteId, deleted_at: null }]);
+    expect(await sql('SELECT space_id FROM artifacts WHERE mission_id = $1', [missionId])).toEqual([
+      { space_id: target },
+    ]);
+    expect(await sql('SELECT 1 FROM notifications WHERE subject_id = $1', [missionId])).toEqual([]);
+    expect(await everything(there, mariana, target, missionId)).not.toContain(STAYS);
+  });
+
+  it('counts the claims a person can see, as they are when it moves', async () => {
+    const { missionId, noteId } = await scene();
+    const replaced = await claim(lucia, missionId, 'Replaced.', noteId);
+    const expired = await claim(lucia, missionId, 'Expired.', noteId);
+    const newer = await claim(lucia, missionId, 'Newer.', noteId);
+    await sql('UPDATE claims SET superseded_by = $2 WHERE id = $1', [replaced, newer]);
+    await sql(`UPDATE claims SET valid_to = now() - interval '1 day' WHERE id = $1`, [expired]);
+    expect(await ok(preview(lucia, missionId, target))).toMatchObject({
+      notes_unlinked: 1,
+      claims_unlinked: 2,
+    });
+
+    // Linked and claimed after the preview: the answer says what was really unlinked.
+    const late = await note(lucia, 'One more.');
+    await ok(link(lucia, missionId, late));
+    await claim(lucia, missionId, 'Later still.', late);
+    expect(await ok(move(lucia, missionId))).toMatchObject({
+      notes_unlinked: 2,
+      claims_unlinked: 3,
+    });
+    expect(await sql('SELECT 1 FROM claims WHERE mission_id = $1', [missionId])).toEqual([]);
   });
 
   it('leaves no word of what stayed with somebody who only sees the target', async () => {

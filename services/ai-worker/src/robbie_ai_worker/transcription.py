@@ -213,6 +213,10 @@ class TranscriptionProvider(ABC):
         """Transcribe one file. ``language`` is an ISO 639-1 hint; ``None`` auto-detects."""
 
 
+class DiarizationFailed(RuntimeError):
+    """The voices could not be told apart. The words are unaffected."""
+
+
 class Diarizer(ABC):
     """Answers "who spoke when", without answering "who"."""
 
@@ -440,18 +444,49 @@ class PyannoteDiarizer(Diarizer):
 
     def diarize(
         self, audio: Path, *, min_speakers: int | None = None, max_speakers: int | None = None
-    ) -> list[SpeakerTurn]:  # pragma: no cover - depends on optional install
+    ) -> list[SpeakerTurn]:
         kwargs: dict[str, int] = {}
         if min_speakers is not None:
             kwargs["min_speakers"] = min_speakers
         if max_speakers is not None:
             kwargs["max_speakers"] = max_speakers
 
-        annotation = self._pipeline(str(audio), **kwargs)
+        annotation = self._run(str(audio), kwargs)
         return [
             SpeakerTurn(start=float(turn.start), end=float(turn.end), speaker=str(label))
             for turn, _, label in annotation.itertracks(yield_label=True)
         ]
+
+    def _run(self, audio: str, kwargs: dict[str, int]):
+        """Run the pipeline, on the CPU for this one job if the GPU runs out of memory.
+
+        Something else on the GPU may be holding it for a while, so running out is not a fault
+        of the recording and the next job goes back to the GPU.
+        """
+        if self.device != "cuda":
+            return self._pipeline(audio, **kwargs)
+
+        import torch
+
+        try:
+            # Where an earlier job left it, if moving back failed then.
+            self._pipeline.to(torch.device("cuda"))
+            return self._pipeline(audio, **kwargs)
+        except torch.OutOfMemoryError as error:
+            logger.warning("diarization ran out of GPU memory (%s); running it on CPU", error)
+
+        # Outside the handler: its traceback would keep the tensors alive.
+        try:
+            torch.cuda.empty_cache()
+            self._pipeline.to(torch.device("cpu"))
+            return self._pipeline(audio, **kwargs)
+        except Exception as error:
+            raise DiarizationFailed(f"diarization failed on CPU too: {error!r}") from error
+        finally:
+            try:
+                self._pipeline.to(torch.device("cuda"))
+            except Exception as error:  # noqa: BLE001 - the job's result is not lost for this
+                logger.warning("could not move diarization back to the GPU: %s", error)
 
 
 # ---------------------------------------------------------------------------

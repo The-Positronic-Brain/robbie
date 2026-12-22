@@ -164,7 +164,7 @@ note has none, and with model titles on a `title_note` job is queued if it never
 ## Moving a mission
 
 - `GET /v1/missions/{id}/move?to={spaceId}` answers `200 { can_move, notes_unlinked,
-claims_unlinked, entities_unlinked, questions, decisions }`: what moving would do. Without `to`,
+claims_unlinked, entities_unlinked, questions, decisions, artifacts_unlinked }`: what moving would do. Without `to`,
   only `can_move`.
 - `POST /v1/missions/{id}/move` with `{ to_space_id, expected_version }` answers
   `200 { mission_id, space_id, version, notes_unlinked, claims_unlinked }`.
@@ -176,6 +176,9 @@ write in the target, which may belong to another of their organizations. Agents 
 read-only, 409 for a stale version or the space it is already in. Online only: a client keeps its
 dialog open and says why when it fails. SDK: `missionMove(id, to?)`, `moveMission(id, to,
 version)`.
+
+The counts answered by the move are what it did unlink, which may differ from an earlier
+preview. The timeline in the target starts at the arrival.
 
 Questions, decisions and outcomes that people wrote go along; those an agent wrote are withdrawn.
 Notes, claims and entities stay and are unlinked. The change feed carries `mission.moved_away` to

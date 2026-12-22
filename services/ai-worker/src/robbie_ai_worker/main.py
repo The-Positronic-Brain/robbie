@@ -42,6 +42,7 @@ from .extraction import (
 from .protocol import Job, JobFailure, JobLeaseRequest, JobResult, WorkerRegistration
 from .titles import TITLE_PROMPT_VERSION, title_note
 from .transcription import (
+    DiarizationFailed,
     Transcript,
     assign_speakers,
     build_diarizer,
@@ -207,12 +208,18 @@ def handle_transcribe(job: Job, client: BrainClient) -> JobResult:
         transcript = _transcriber.transcribe(audio, language=payload.get("language"))
 
         model_id = _transcriber.model_id
+        turns = None
         if diarize and _diarizer is not None:
-            turns = _diarizer.diarize(
-                audio,
-                min_speakers=payload.get("min_speakers"),
-                max_speakers=payload.get("max_speakers"),
-            )
+            try:
+                turns = _diarizer.diarize(
+                    audio,
+                    min_speakers=payload.get("min_speakers"),
+                    max_speakers=payload.get("max_speakers"),
+                )
+            except DiarizationFailed:
+                logger.exception("job %s: returning the transcript without speakers", job.id)
+                diarization_unavailable = True
+        if turns is not None:
             transcript.segments = relabel_speakers(assign_speakers(transcript.segments, turns))
             # Both models are named, because a later correction needs to know which one to
             # doubt (§11.3).
