@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Pool } from 'pg';
@@ -18,6 +19,9 @@ import {
   FlagContradictionBody,
   MergeEntityBody,
   MergeEntityResult,
+  MissionMovePreview,
+  MoveMissionBody,
+  MoveMissionResult,
   MissionSnapshot,
   OpenLoopList,
   ProblemDetails,
@@ -47,6 +51,10 @@ import {
   recordOutcomeHandler,
   transitionMissionHandler,
 } from '../modules/missions/application/handlers.js';
+import {
+  moveMissionHandler,
+  previewMissionMove,
+} from '../modules/missions/application/move-mission.js';
 import {
   getMissionSnapshot,
   getMissionTimeline,
@@ -280,6 +288,104 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         to: output.result.to,
         revision: output.aggregateVersion,
         status: output.status,
+      };
+    },
+  );
+
+  app.get(
+    '/v1/missions/:id/move',
+    {
+      schema: {
+        operationId: 'previewMissionMove',
+        description:
+          'What moving a mission to the space `to` would do. Without `to`, only whether the ' +
+          'caller may move it (ADR 0032).',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        querystring: Type.Object({ to: Type.Optional(Type.String({ format: 'uuid' })) }),
+        response: {
+          200: MissionMovePreview,
+          403: ProblemDetails,
+          404: ProblemDetails,
+          409: ProblemDetails,
+        },
+      },
+    },
+    async (request) => {
+      const { id } = request.params as { id: string };
+      const { to } = request.query as { to?: string };
+      const { userId, organizationId } = readContext(request, []);
+      const spaceId = await resolveObjectSpace(pool, organizationId, 'mission', id, request);
+      return previewMissionMove(pool, { userId, organizationId, spaceIds: [spaceId] }, id, to);
+    },
+  );
+
+  app.post(
+    '/v1/missions/:id/move',
+    {
+      schema: {
+        operationId: 'moveMission',
+        description:
+          'Move a mission to another space, of this organization or another of the caller’s. ' +
+          'Its questions, decisions and outcomes go with it; notes, claims and entities stay ' +
+          'and are unlinked (ADR 0032). For its creator or an owner of its space, who can ' +
+          'write in the target. Agents may not. Never queued offline.',
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        body: MoveMissionBody,
+        response: {
+          200: MoveMissionResult,
+          403: ProblemDetails,
+          404: ProblemDetails,
+          409: ProblemDetails,
+        },
+      },
+    },
+    async (request) => {
+      const { organizationId, actor: who, userId } = actor(request);
+      if (userId === null) throw forbidden('Only a person can move a mission.');
+      const { id } = request.params as { id: string };
+      const body = request.body as MoveMissionBody;
+      const spaceId = await resolveObjectSpace(pool, organizationId, 'mission', id, request);
+
+      const output = await executeCommand(
+        pool,
+        {
+          // A second attempt is refused by the version, so a retry needs no id of its own.
+          clientCommandId: randomUUID(),
+          commandType: 'mission.move',
+          organizationId,
+          spaceId,
+          alsoSpaceId: body.to_space_id,
+          erases: true,
+          actor: who,
+          payload: {
+            missionId: id,
+            toSpaceId: body.to_space_id,
+            expectedVersion: body.expected_version,
+          },
+          requestId: request.ctx.requestId,
+          traceId: request.ctx.traceId,
+        },
+        moveMissionHandler,
+      );
+
+      const moved = output.result;
+      for (const [organization, sequence, eventType, space] of [
+        [organizationId, moved.awaySequence, 'mission.moved_away', moved.fromSpaceId],
+        [moved.toOrganizationId, moved.arrivedSequence, 'mission.arrived', body.to_space_id],
+      ] as const) {
+        broadcaster.publish(organization, {
+          sequence,
+          eventType,
+          spaceId: space,
+          payload: { mission_id: id },
+        });
+      }
+      return {
+        mission_id: id,
+        space_id: body.to_space_id,
+        version: moved.version,
+        notes_unlinked: moved.notes,
+        claims_unlinked: moved.claims,
       };
     },
   );

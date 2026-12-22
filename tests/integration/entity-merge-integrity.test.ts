@@ -328,7 +328,7 @@ describe('migration 0029 down and up', () => {
     const entitiesBefore = (await db.migratorPool.query(`SELECT count(*)::int AS n FROM entities`))
       .rows[0].n;
 
-    await migrateDown(db.migratorPool, 9); // 0037, 0036, 0035, 0034, 0033, 0032, 0031, 0030 and 0029 off
+    await migrateDown(db.migratorPool, 10); // 0038, 0037, 0036, 0035, 0034, 0033, 0032, 0031, 0030 and 0029 off
     const column = await db.migratorPool.query(
       `SELECT 1 FROM information_schema.columns
         WHERE table_name = 'entities' AND column_name = 'merged_into'`,

@@ -48,6 +48,8 @@ export interface CommandInput<P = unknown> {
   ofJob?: boolean;
   /** The command erases a note, so nothing else runs in its space meanwhile (ADR 0031). */
   erases?: boolean;
+  /** A second space the command changes, held like the first (ADR 0032). */
+  alsoSpaceId?: string;
   requestId?: string;
   traceId?: string;
 }
@@ -120,7 +122,7 @@ export async function executeCommand<P, R>(
     {
       userId: input.actor.type === 'user' ? input.actor.id : null,
       organizationId: input.organizationId,
-      spaceIds: [input.spaceId],
+      spaceIds: [input.spaceId, ...(input.alsoSpaceId ? [input.alsoSpaceId] : [])],
       servicePrincipalId: input.actor.type === 'service_principal' ? input.actor.id : null,
       ...(input.erases ? { erases: true } : {}),
     },

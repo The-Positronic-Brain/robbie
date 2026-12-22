@@ -1179,9 +1179,11 @@ describe('the database holds the rule itself', () => {
   it('does not go down while files still wait to be removed', async () => {
     const note = await record(lucia);
     await deleted(lucia, note.id);
+    await migrateDown(db.migratorPool, 1); // 0038 off
     await expect(migrateDown(db.migratorPool, 1)).rejects.toThrow(
       /waiting to be removed.*nothing was changed/,
     );
+    await migrateUp(db.migratorPool);
     await brainWorker();
   });
 
@@ -1189,7 +1191,7 @@ describe('the database holds the rule itself', () => {
     const functions = () =>
       count(`pg_proc WHERE proname IN ('app_erase_note', 'app_lock_note', 'app_note_claims')`);
     expect(await functions()).toBe(3);
-    await migrateDown(db.migratorPool, 1);
+    await migrateDown(db.migratorPool, 2); // 0038 and 0037
     expect(await functions()).toBe(0);
     await migrateUp(db.migratorPool);
     expect(await functions()).toBe(3);

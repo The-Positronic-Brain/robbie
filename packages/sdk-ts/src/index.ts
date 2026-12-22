@@ -40,6 +40,8 @@ import type {
   NoteDeletionPreview,
   NoteDeletionResult,
   RenameNoteResult,
+  MissionMovePreview,
+  MoveMissionResult,
   NoteDetail,
   NoteList,
   Notification,
@@ -820,6 +822,20 @@ export class RobbieClient {
 
   note(evidenceId: string): Promise<NoteDetail> {
     return this.#request('GET', `/v1/notes/${evidenceId}`);
+  }
+
+  /** What moving a mission to the space `to` would do; without it, only whether it may move. */
+  missionMove(missionId: string, to?: string): Promise<MissionMovePreview> {
+    const query = to ? `?to=${encodeURIComponent(to)}` : '';
+    return this.#request('GET', `/v1/missions/${missionId}/move${query}`);
+  }
+
+  /** Online only: it is never queued. */
+  moveMission(missionId: string, to: string, version: number): Promise<MoveMissionResult> {
+    return this.#request('POST', `/v1/missions/${missionId}/move`, {
+      to_space_id: to,
+      expected_version: version,
+    });
   }
 
   /** Null or blank goes back to the automatic name. Online only: it is never queued. */

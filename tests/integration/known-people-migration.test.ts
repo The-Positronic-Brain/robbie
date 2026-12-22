@@ -32,7 +32,7 @@ it('goes down to the old functions and up again', async () => {
   const after = await functions();
   expect(await listed()).toBe(1);
 
-  await migrateDown(db.migratorPool, 1); // 0037 off
+  await migrateDown(db.migratorPool, 2); // 0038 and 0037 off
   const at0036 = await functions();
   await migrateDown(db.migratorPool, 1);
   expect(await listed()).toBe(3);

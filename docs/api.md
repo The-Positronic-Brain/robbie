@@ -161,6 +161,27 @@ note has none, and with model titles on a `title_note` job is queued if it never
 - Notifications about a note are listed under its current name.
 - `GET /v1/notes?q=` matches the name shown: a given name hides the automatic one from search.
 
+## Moving a mission
+
+- `GET /v1/missions/{id}/move?to={spaceId}` answers `200 { can_move, notes_unlinked,
+claims_unlinked, entities_unlinked, questions, decisions }`: what moving would do. Without `to`,
+  only `can_move`.
+- `POST /v1/missions/{id}/move` with `{ to_space_id, expected_version }` answers
+  `200 { mission_id, space_id, version, notes_unlinked, claims_unlinked }`.
+
+For the mission's creator while they can write in its space, or an owner of it; they must also
+write in the target, which may belong to another of their organizations. Agents may not.
+
+404 when the mission or the target is not visible, 403 when visible but not theirs to move or
+read-only, 409 for a stale version or the space it is already in. Online only: a client keeps its
+dialog open and says why when it fails. SDK: `missionMove(id, to?)`, `moveMission(id, to,
+version)`.
+
+Questions, decisions and outcomes that people wrote go along; those an agent wrote are withdrawn.
+Notes, claims and entities stay and are unlinked. The change feed carries `mission.moved_away` to
+the source and `mission.arrived` to the target. What happens to each table is in
+[ADR 0032](../adr/0032-moving-a-mission.md).
+
 ## Notes and missions
 
 A person says which notes belong to a mission; the server suggests

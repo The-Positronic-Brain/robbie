@@ -13,7 +13,7 @@ import { addPerson } from '../helpers/household.js';
 
 let db: TestDatabase;
 /** Migrations newer than 0032: 0033 to 0037. */
-const SINCE = 5;
+const SINCE = 6;
 
 beforeAll(async () => {
   db = await startTestDatabase();

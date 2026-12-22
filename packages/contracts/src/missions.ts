@@ -480,3 +480,32 @@ export const MissionSnapshot = Type.Object({
   entities: Type.Array(MissionEntity),
 });
 export type MissionSnapshot = Static<typeof MissionSnapshot>;
+
+/** What moving a mission to another space would do. Only `can_move` when no target is named. */
+export const MissionMovePreview = Type.Object({
+  can_move: Type.Boolean(),
+  notes_unlinked: Type.Optional(Type.Integer({ minimum: 0 })),
+  claims_unlinked: Type.Optional(Type.Integer({ minimum: 0 })),
+  entities_unlinked: Type.Optional(Type.Integer({ minimum: 0 })),
+  questions: Type.Optional(Type.Integer({ minimum: 0 })),
+  decisions: Type.Optional(Type.Integer({ minimum: 0 })),
+});
+export type MissionMovePreview = Static<typeof MissionMovePreview>;
+
+export const MoveMissionBody = Type.Object(
+  {
+    to_space_id: Uuid,
+    expected_version: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+);
+export type MoveMissionBody = Static<typeof MoveMissionBody>;
+
+export const MoveMissionResult = Type.Object({
+  mission_id: Uuid,
+  space_id: Uuid,
+  version: Type.Integer(),
+  notes_unlinked: Type.Integer({ minimum: 0 }),
+  claims_unlinked: Type.Integer({ minimum: 0 }),
+});
+export type MoveMissionResult = Static<typeof MoveMissionResult>;
