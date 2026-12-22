@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction } from '@robbie-brain/db';
 import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';
-import { notifyQuietly } from './notify.js';
+import { announce, writeNotification, type NotificationDraft } from './notify.js';
 
 /**
  * The two things a voice note has to say for itself (spec §5.1, §18).
@@ -22,39 +22,47 @@ import { notifyQuietly } from './notify.js';
  * interrupted about somebody else's dictation.
  */
 
-interface EvidenceRecipient {
-  createdBy: string | null;
-  title: string | null;
-}
+type Scope = { organizationId: string; spaceId: string; servicePrincipalId?: string };
 
 /**
- * Who to tell, read inside the job's own tenant context.
+ * Tell whoever made the recording, naming it by the title it has.
  *
- * `evidence` has FORCE RLS, so the same query without tenant context returns nothing at all
- * and the notification would be silently skipped rather than obviously broken.
+ * The title is read and the notification written in one tenant transaction, so a note deleted
+ * meanwhile cannot get its title written back (ADR 0031). Never throws, like `notifyQuietly`.
  */
-export async function evidenceRecipient(
+async function tellAuthor(
   pool: Pool,
-  scope: { organizationId: string; spaceId: string; servicePrincipalId?: string },
+  scope: Scope,
   evidenceId: string,
-): Promise<EvidenceRecipient | null> {
-  return withTenantTransaction(
-    pool,
-    {
-      userId: null,
-      organizationId: scope.organizationId,
-      spaceIds: [scope.spaceId],
-      ...(scope.servicePrincipalId ? { servicePrincipalId: scope.servicePrincipalId } : {}),
-    },
-    async (client) => {
-      const { rows } = await client.query<{ created_by: string | null; title: string | null }>(
-        'SELECT created_by, title FROM evidence WHERE id = $1',
-        [evidenceId],
-      );
-      const row = rows[0];
-      return row ? { createdBy: row.created_by, title: row.title } : null;
-    },
-  );
+  draft: (title: string | null) => Omit<NotificationDraft, 'userId'>,
+  broadcaster?: Broadcaster,
+): Promise<void> {
+  try {
+    const sent = await withTenantTransaction(
+      pool,
+      {
+        userId: null,
+        organizationId: scope.organizationId,
+        spaceIds: [scope.spaceId],
+        ...(scope.servicePrincipalId ? { servicePrincipalId: scope.servicePrincipalId } : {}),
+      },
+      async (client) => {
+        // `evidence` has FORCE RLS: without the tenant context this would find nothing at all.
+        const { rows } = await client.query<{ created_by: string | null; title: string | null }>(
+          'SELECT created_by, title FROM evidence WHERE id = $1',
+          [evidenceId],
+        );
+        const note = rows[0];
+        if (!note?.created_by) return null;
+        const full = { ...draft(note.title), userId: note.created_by };
+        const created = await writeNotification(client, full);
+        return created ? { created, full } : null;
+      },
+    );
+    if (sent) announce(sent.created, sent.full, broadcaster);
+  } catch {
+    // The work being reported is already done; a missing banner is better than failing it.
+  }
 }
 
 /** A short, safe name for a recording. Never the transcript — §24 logs and notifies IDs. */
@@ -66,24 +74,22 @@ function describe(title: string | null): string {
 
 export async function notifyTranscriptReady(
   pool: Pool,
-  scope: { organizationId: string; spaceId: string; servicePrincipalId?: string },
+  scope: Scope,
   evidence: { id: string; segments: number },
   broadcaster?: Broadcaster,
 ): Promise<void> {
-  const recipient = await evidenceRecipient(pool, scope, evidence.id);
-  if (!recipient?.createdBy) return;
-
-  await notifyQuietly(
+  await tellAuthor(
     pool,
-    {
+    scope,
+    evidence.id,
+    (title) => ({
       organizationId: scope.organizationId,
       spaceId: scope.spaceId,
-      userId: recipient.createdBy,
       kind: 'evidence.transcribed',
       // Ordinary. A transcript arriving is good news, and good news at 03:00 is still an
       // interruption — the budget decides, and `normal` is what lets a quiet hour hold it.
       priority: 'normal',
-      title: `${describe(recipient.title)} is ready to read`,
+      title: `${describe(title)} is ready to read`,
       body:
         evidence.segments === 1
           ? 'The transcript has one line.'
@@ -93,26 +99,24 @@ export async function notifyTranscriptReady(
       // One per recording, forever. A worker retrying its completion call, or a
       // re-transcription after a model change, must not produce a second banner.
       dedupeKey: `evidence.transcribed:${evidence.id}`,
-    },
+    }),
     broadcaster,
   );
 }
 
 export async function notifyIngestFailed(
   pool: Pool,
-  scope: { organizationId: string; spaceId: string; servicePrincipalId?: string },
+  scope: Scope,
   evidence: { id: string; reason: string },
   broadcaster?: Broadcaster,
 ): Promise<void> {
-  const recipient = await evidenceRecipient(pool, scope, evidence.id);
-  if (!recipient?.createdBy) return;
-
-  await notifyQuietly(
+  await tellAuthor(
     pool,
-    {
+    scope,
+    evidence.id,
+    (title) => ({
       organizationId: scope.organizationId,
       spaceId: scope.spaceId,
-      userId: recipient.createdBy,
       kind: 'evidence.ingest_failed',
       /*
        * High, not urgent. It gets past an ordinary hourly budget, because someone whose
@@ -121,14 +125,14 @@ export async function notifyIngestFailed(
        * way. `urgent` is reserved for things that lose data if ignored.
        */
       priority: 'high',
-      title: `${describe(recipient.title)} could not be transcribed`,
+      title: `${describe(title)} could not be transcribed`,
       // The reason, not the recording. This is the one place a person is told why without
       // having to read a queue table (§24 — IDs and reasons, never content).
       body: evidence.reason.slice(0, 300),
       subjectType: 'evidence',
       subjectId: evidence.id,
       dedupeKey: `evidence.ingest_failed:${evidence.id}`,
-    },
+    }),
     broadcaster,
   );
 }

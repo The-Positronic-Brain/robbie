@@ -5,8 +5,8 @@ import { addSpace } from '../helpers/spaces.js';
 
 /** Migration 0033 on a database that was in use before it. Its own, because it rolls back. */
 
-/** Migrations after it: 0034 to 0036. They come off first, and go on again with it. */
-const SINCE = 3;
+/** Migrations after it: 0034 to 0037. They come off first, and go on again with it. */
+const SINCE = 4;
 
 let db: TestDatabase;
 const ORG = SEED.alice.organizationId;

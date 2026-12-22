@@ -123,36 +123,22 @@ export async function runJob(
       async (client) => handler(client, job),
     );
 
-    await withSystemTransaction(pool, async (client) => {
-      await client.query(
-        `UPDATE outbox_jobs SET status = 'succeeded', updated_at = now(),
-                                lease_until = NULL, last_error = NULL
-         WHERE id = $1`,
-        [job.id],
-      );
-    });
+    const held = await recordOutcome(pool, job, 'succeeded', null, 0);
+    if (!held) return log('job no longer held, outcome dropped', { job_id: job.id });
     log('job succeeded', { job_id: job.id, job_type: job.jobType, trace_id: job.traceId });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const dead = job.attempts >= job.maxAttempts;
 
-    await withSystemTransaction(pool, async (client) => {
-      await client.query(
-        `UPDATE outbox_jobs
-         SET status = $2,
-             last_error = $3,
-             run_after = now() + make_interval(secs => $4::double precision),
-             lease_until = NULL,
-             updated_at = now()
-         WHERE id = $1`,
-        [
-          job.id,
-          dead ? 'dead' : 'pending',
-          message.slice(0, 2000),
-          dead ? 0 : backoffDelayMs(job.attempts) / 1000,
-        ],
-      );
-    });
+    const held = await recordOutcome(
+      pool,
+      job,
+      dead ? 'dead' : 'pending',
+      message.slice(0, 2000),
+      dead ? 0 : backoffDelayMs(job.attempts) / 1000,
+    );
+    // Its words may be of a note that has since been deleted, so they are not logged either.
+    if (!held) return log('job no longer held, outcome dropped', { job_id: job.id });
 
     log(dead ? 'job dead-lettered' : 'job failed, will retry', {
       job_id: job.id,
@@ -162,4 +148,32 @@ export async function runJob(
       error: message,
     });
   }
+}
+
+/**
+ * Write how a job went, only while this run still holds it: `attempts` names the lease. A job
+ * closed meanwhile (its note was deleted, ADR 0031) or taken again by another worker is left as
+ * it is.
+ */
+async function recordOutcome(
+  pool: Pool,
+  job: Job,
+  status: 'succeeded' | 'pending' | 'dead',
+  error: string | null,
+  delaySeconds: number,
+): Promise<boolean> {
+  return withSystemTransaction(pool, async (client) => {
+    const { rowCount } = await client.query(
+      `UPDATE outbox_jobs
+          SET status = $3,
+              last_error = $4,
+              run_after = CASE WHEN $3 = 'succeeded' THEN run_after
+                               ELSE now() + make_interval(secs => $5::double precision) END,
+              lease_until = NULL,
+              updated_at = now()
+        WHERE id = $1 AND status = 'leased' AND attempts = $2`,
+      [job.id, job.attempts, status, error, delaySeconds],
+    );
+    return rowCount === 1;
+  });
 }

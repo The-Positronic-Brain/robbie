@@ -102,6 +102,8 @@ services:
       ROBBIE_EXTRACTION_ENABLED: ${ROBBIE_EXTRACTION_ENABLED:-}
       # Also queue a model-written title for notes that have none (needs the model below).
       ROBBIE_MODEL_TITLES_ENABLED: ${ROBBIE_MODEL_TITLES_ENABLED:-}
+      # Where the files of deleted notes are removed from (ADR 0031). The same volume as the API.
+      ROBBIE_OBJECT_STORE_ROOT: /var/lib/robbie/objects
     volumes:
       - object-store:/var/lib/robbie/objects
     depends_on:

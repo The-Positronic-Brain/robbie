@@ -105,7 +105,7 @@ async function brainWorker() {
     job_type: string;
     payload: unknown;
   }>(
-    `UPDATE outbox_jobs SET status = 'leased'
+    `UPDATE outbox_jobs SET status = 'leased', attempts = 1
       WHERE status = 'pending' AND job_type IN ('transcript.extract','transcript.reread')
       RETURNING id, organization_id, space_id, job_type, payload`,
   );

@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie-brain/db';
+import { withSystemTransaction, type TenantClient } from '@robbie-brain/db';
 import { decideInterruption, type NotificationPriority } from '@robbie-brain/domain';
 import type { Broadcaster } from '../../journal/infrastructure/broadcaster.js';
 
@@ -59,45 +59,64 @@ export async function notify(
   draft: NotificationDraft,
   broadcaster?: Broadcaster,
 ): Promise<string | null> {
-  const created = await withSystemTransaction(pool, async (client) => {
-    const state = await client.query<AttentionStateRow>('SELECT * FROM attention_state($1)', [
-      draft.userId,
-    ]);
-    const row = state.rows[0];
+  const created = await withSystemTransaction(pool, (client) => writeNotification(client, draft));
+  if (!created) return null;
+  announce(created, draft, broadcaster);
+  return created.id;
+}
 
-    const decision = decideInterruption(draft.priority, {
-      quietFrom: row?.quiet_from ?? null,
-      quietTo: row?.quiet_to ?? null,
-      timeZone: row?.time_zone ?? 'UTC',
-      maxInterruptionsPerHour: row?.max_interruptions_per_hour ?? 4,
-      minPriority: row?.min_priority ?? 'normal',
-      urgentOverridesQuiet: row?.urgent_overrides_quiet ?? true,
-      interruptionsLastHour: row?.interruptions_last_hour ?? 0,
-    });
+export interface WrittenNotification {
+  id: string;
+  interrupt: boolean;
+  reason: string | null;
+}
 
-    const { rows } = await client.query<{ notify_user: string | null }>(
-      'SELECT notify_user($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
-      [
-        draft.organizationId,
-        draft.spaceId,
-        draft.userId,
-        draft.kind,
-        draft.priority,
-        draft.title,
-        draft.body ?? null,
-        draft.subjectType ?? null,
-        draft.subjectId ?? null,
-        draft.dedupeKey ?? null,
-        decision.interrupt,
-        decision.reason,
-      ],
-    );
-    const id = rows[0]?.notify_user ?? null;
-    return id ? { id, interrupt: decision.interrupt, reason: decision.reason } : null;
+/** For an emitter whose words come from rows it must still be holding when they are written. */
+export async function writeNotification(
+  client: TenantClient,
+  draft: NotificationDraft,
+): Promise<WrittenNotification | null> {
+  const state = await client.query<AttentionStateRow>('SELECT * FROM attention_state($1)', [
+    draft.userId,
+  ]);
+  const row = state.rows[0];
+
+  const decision = decideInterruption(draft.priority, {
+    quietFrom: row?.quiet_from ?? null,
+    quietTo: row?.quiet_to ?? null,
+    timeZone: row?.time_zone ?? 'UTC',
+    maxInterruptionsPerHour: row?.max_interruptions_per_hour ?? 4,
+    minPriority: row?.min_priority ?? 'normal',
+    urgentOverridesQuiet: row?.urgent_overrides_quiet ?? true,
+    interruptionsLastHour: row?.interruptions_last_hour ?? 0,
   });
 
-  if (!created) return null;
+  const { rows } = await client.query<{ notify_user: string | null }>(
+    'SELECT notify_user($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+    [
+      draft.organizationId,
+      draft.spaceId,
+      draft.userId,
+      draft.kind,
+      draft.priority,
+      draft.title,
+      draft.body ?? null,
+      draft.subjectType ?? null,
+      draft.subjectId ?? null,
+      draft.dedupeKey ?? null,
+      decision.interrupt,
+      decision.reason,
+    ],
+  );
+  const id = rows[0]?.notify_user ?? null;
+  return id ? { id, interrupt: decision.interrupt, reason: decision.reason } : null;
+}
 
+export function announce(
+  created: WrittenNotification,
+  draft: NotificationDraft,
+  broadcaster?: Broadcaster,
+): void {
   /*
    * Live delivery, addressed to one person (§17.2). The socket is an accelerator: a client
    * that missed it finds the notification in its inbox on the next poll, which is what every
@@ -120,8 +139,6 @@ export async function notify(
       interrupt_reason: created.reason,
     },
   });
-
-  return created.id;
 }
 
 /**

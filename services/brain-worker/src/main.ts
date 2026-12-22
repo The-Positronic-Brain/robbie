@@ -6,6 +6,7 @@ import { audioTranscribeHandler } from './handlers/audio-transcribe.js';
 import { transcriptExtractHandler } from './handlers/transcript-extract.js';
 import { transcriptReembedHandler } from './handlers/transcript-reembed.js';
 import { transcriptRereadHandler } from './handlers/transcript-reread.js';
+import { objectRemoveHandler } from './handlers/object-remove.js';
 
 /**
  * brain-worker (spec §4 deployable 2: deterministic jobs, ingestion, parsing, indexing).
@@ -22,6 +23,7 @@ const HANDLERS: Record<string, JobHandler> = {
   'transcript.reembed': transcriptReembedHandler,
   'transcript.extract': transcriptExtractHandler,
   'transcript.reread': transcriptRereadHandler,
+  'object.remove': objectRemoveHandler,
 };
 
 const POLL_INTERVAL_MS = Number.parseInt(process.env.ROBBIE_WORKER_POLL_MS ?? '500', 10);

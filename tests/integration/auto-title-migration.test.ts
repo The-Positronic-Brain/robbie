@@ -58,7 +58,7 @@ it('rolls back without touching a title a person wrote, and comes back clean', a
   const pending = (await job('pending')).rows[0]!.id;
   const finished = (await job('succeeded')).rows[0]!.id;
 
-  await migrateDown(db.migratorPool, 6); // 0036, 0035, 0034, 0033, 0032 and 0031 off
+  await migrateDown(db.migratorPool, 7); // 0037, 0036, 0035, 0034, 0033, 0032 and 0031 off
   expect(await columns()).toEqual([]);
   expect(await holders()).toBe(0);
   const kept = await db.migratorPool.query<{ title: string }>(

@@ -13,6 +13,13 @@ export interface TenantContext {
   organizationId: string;
   spaceIds: readonly string[];
   servicePrincipalId?: string | null;
+  /** This transaction erases a note: it holds its space alone (ADR 0031). */
+  erases?: boolean;
+  /**
+   * PostgreSQL refuses any write in it, so it takes no erasure lock. For a transaction that may
+   * wait on another service, which would otherwise hold back a deletion and all behind it.
+   */
+  readOnly?: boolean;
 }
 
 /** A tenant-scoped handle. Deliberately narrower than PoolClient: no transaction control. */
@@ -52,6 +59,26 @@ function assertUuid(value: string, field: string): string {
  *   2. The connection is always released, and always rolled back on failure, so a poisoned
  *      connection never returns to the pool mid-transaction.
  */
+/**
+ * The erasure lock (ADR 0031), taken before anything is read: shared by every transaction of a
+ * space, held alone by the one that deletes a note from it. So nothing can read a note's words
+ * and write them down after the note was erased.
+ *
+ * Only spaces the caller can read are locked, so naming others holds nothing. Always in id order,
+ * and before any row or job lock.
+ */
+async function holdSpaces(client: PoolClient, spaceIds: string[], alone: boolean): Promise<void> {
+  const lock = alone ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared';
+  await client.query(
+    `SELECT ${lock}(hashtextextended('erase:' || held.id::text, 0))
+       FROM (SELECT DISTINCT id FROM unnest($1::uuid[]) AS named(id)
+              WHERE (app_current_user_id() IS NULL AND app_current_service_principal_id() IS NULL)
+                 OR app_can_access_space(id, 'read')
+              ORDER BY id) AS held`,
+    [spaceIds],
+  );
+}
+
 export async function withTenantTransaction<T>(
   pool: Pool,
   ctx: TenantContext,
@@ -67,11 +94,14 @@ export async function withTenantTransaction<T>(
 
   const client: PoolClient = await pool.connect();
   try {
-    await client.query('BEGIN');
+    await client.query(ctx.readOnly ? 'BEGIN READ ONLY' : 'BEGIN');
     await client.query(`SET LOCAL app.organization_id = '${organizationId}'`);
     await client.query(`SET LOCAL app.user_id = '${userId ?? ''}'`);
     await client.query(`SET LOCAL app.space_ids = '${spaceIds.join(',')}'`);
     await client.query(`SET LOCAL app.service_principal_id = '${servicePrincipalId ?? ''}'`);
+
+    if (spaceIds.length > 0 && !ctx.readOnly)
+      await holdSpaces(client, spaceIds, ctx.erases === true);
 
     const result = await fn(client as TenantClient);
     await client.query('COMMIT');

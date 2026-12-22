@@ -37,6 +37,8 @@ import type {
   MissionSuggestionList,
   NoteMissions,
   OpenLoopList,
+  NoteDeletionPreview,
+  NoteDeletionResult,
   NoteDetail,
   NoteList,
   Notification,
@@ -817,6 +819,16 @@ export class RobbieClient {
 
   note(evidenceId: string): Promise<NoteDetail> {
     return this.#request('GET', `/v1/notes/${evidenceId}`);
+  }
+
+  /** What deleting a note now would do, and whether this person may (ADR 0031). */
+  noteDeletion(evidenceId: string): Promise<NoteDeletionPreview> {
+    return this.#request('GET', `/v1/evidence/${evidenceId}/deletion`);
+  }
+
+  /** Erase a note for good. Online only: never queue this. There is no undo. */
+  deleteNote(evidenceId: string): Promise<NoteDeletionResult> {
+    return this.#request('DELETE', `/v1/evidence/${evidenceId}`);
   }
 
   // -- voice notes ----------------------------------------------------------

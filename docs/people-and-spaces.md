@@ -61,6 +61,12 @@ you rely on it, and tell the people you make accounts for:
 An administrator who wants a memory of their own is better off with a second, ordinary account for
 it, and with using the administrator one only to administer.
 
+## Deleting a note
+
+Whoever captured a note can delete it for good while they can still write in that space, and so can
+an owner of the space. Running the installation gives no such say. It is gone for everybody in the
+space; backups keep it until they expire.
+
 ## Setting it up
 
 The server runs without the development issuer:

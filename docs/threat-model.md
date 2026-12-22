@@ -100,6 +100,13 @@ Stated plainly, because an unstated gap reads as an oversight.
 - **Activity volume.** Event sequence numbers are shared by the whole installation, so a gap between
   two of one's own tells that something was written elsewhere. Not what, where, or by whom.
 
+## Erasure
+
+`app_erase_note` (ADR 0031) is the one place that bypasses the append-only journal and audit. It is
+`SECURITY DEFINER`, takes a note's id only and reads who is asking from the session, like every
+function here: a caller who can set `app.user_id` can act as that person. Erasure does not reach
+backups, worker logs, or what a model endpoint kept of what it was sent.
+
 ## The desktop bridge
 
 Robbie Desktop (ADR 0016) is the one client that runs outside the server's trust boundary and

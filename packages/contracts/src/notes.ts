@@ -65,3 +65,22 @@ export const NoteDetail = Type.Object({
   unprocessed_text: Type.Union([Type.String(), Type.Null()]),
 });
 export type NoteDetail = Static<typeof NoteDetail>;
+
+/** What deleting a note now would do (ADR 0031). */
+export const NoteDeletionPreview = Type.Object({
+  /** The person who captured it while they can still write there, or an owner of the space. */
+  can_delete: Type.Boolean(),
+  /** Claims that rest only on this note, erased with it. */
+  claims_deleted: Type.Integer({ minimum: 0 }),
+  /** Claims that stay and are marked for review. */
+  claims_flagged: Type.Integer({ minimum: 0 }),
+  /** Missions the note is removed from. */
+  missions: Type.Integer({ minimum: 0 }),
+});
+export type NoteDeletionPreview = Static<typeof NoteDeletionPreview>;
+
+export const NoteDeletionResult = Type.Object({
+  claims_deleted: Type.Integer({ minimum: 0 }),
+  claims_flagged: Type.Integer({ minimum: 0 }),
+});
+export type NoteDeletionResult = Static<typeof NoteDeletionResult>;

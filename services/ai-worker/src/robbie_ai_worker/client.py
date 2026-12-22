@@ -117,7 +117,7 @@ class BrainClient:
             f"/v1/workers/jobs/{job_id}/complete",
             json=result.model_dump(mode="json"),
         )
-        response.raise_for_status()
+        self._unless_dropped(job_id, response)
 
     def fail(self, job_id: str, failure: JobFailure) -> None:
         response = self._send(
@@ -125,6 +125,17 @@ class BrainClient:
             f"/v1/workers/jobs/{job_id}/fail",
             json=failure.model_dump(mode="json"),
         )
+        self._unless_dropped(job_id, response)
+
+    def _unless_dropped(self, job_id: str, response: httpx.Response) -> None:
+        """An answer for a job that is no longer this worker's is dropped, not an error.
+
+        The note it was about may have been deleted (ADR 0031), or the lease passed on. There
+        is nothing to retry and nothing to report.
+        """
+        if response.status_code in (404, 409):
+            logger.info("job_id=%s is no longer held; its result was dropped", job_id)
+            return
         response.raise_for_status()
 
     def fetch_input(self, url: str) -> bytes:

@@ -237,7 +237,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       await registerVoiceRoutes(scoped, { pool, store, broadcaster });
       await registerClientCommandRoutes(scoped, { pool, broadcaster });
       await registerNotificationRoutes(scoped, { pool });
-      await registerNoteRoutes(scoped, { pool });
+      await registerNoteRoutes(scoped, { pool, broadcaster });
       await registerDeviceRoutes(scoped, { pool, broadcaster });
       await registerAccountRoutes(scoped, { pool, accounts, broadcaster });
       await registerAgentRoutes(scoped, { pool });

@@ -20,7 +20,7 @@ afterAll(async () => {
 });
 
 it('routes every entity job to extract_entities, whatever state it was in', async () => {
-  await migrateDown(db.migratorPool, 9); // 0036 to 0028 off: back to 0027
+  await migrateDown(db.migratorPool, 10); // 0037 to 0028 off: back to 0027
   for (const status of ['pending', 'leased', 'failed', 'succeeded']) {
     await db.migratorPool.query(
       `INSERT INTO ai_jobs (organization_id, space_id, job_type, payload, required_capability,
@@ -39,7 +39,7 @@ it('routes every entity job to extract_entities, whatever state it was in', asyn
 });
 
 it('cancels unfinished entity jobs on rollback instead of handing them to old workers', async () => {
-  await migrateDown(db.migratorPool, 10); // back to 0026: the grant is gone
+  await migrateDown(db.migratorPool, 11); // back to 0026: the grant is gone
   const { rows } = await db.migratorPool.query<{ status: string; n: number }>(
     `SELECT status, count(*)::int AS n FROM ai_jobs
       WHERE job_type = 'extract_entities' GROUP BY status ORDER BY status`,

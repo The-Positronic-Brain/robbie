@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie-brain/db';
+import { OBJECT_LOCK_KEY_SQL, withTenantTransaction } from '@robbie-brain/db';
 import type { UploadSession } from '@robbie-brain/contracts';
 import { executeCommand } from '../../journal/application/command-bus.js';
 import { requireInSpace } from '../../journal/application/require-in-space.js';
@@ -261,17 +261,26 @@ async function completeUpload(
       ...(meta.requestId ? { requestId: meta.requestId } : {}),
       ...(meta.traceId ? { traceId: meta.traceId } : {}),
     },
-    createAudioCaptureHandler,
+    async (client, input) => {
+      // The file was placed before this transaction. A deleted note with the same bytes may
+      // have had it removed in between; the sender still has them, and sends them again.
+      await client.query(`SELECT pg_advisory_xact_lock_shared(${OBJECT_LOCK_KEY_SQL})`, [
+        contentHash,
+      ]);
+      if ((await store.byteSize(contentHash)) === null) {
+        throw conflict('The upload did not finish. Send it again.');
+      }
+      const captured = await createAudioCaptureHandler(client, input);
+      // With the capture, not after it: the note could be deleted in between.
+      await client.query(
+        `UPDATE upload_sessions
+           SET status = 'completed', evidence_id = $2, completed_at = now(), updated_at = now()
+         WHERE id = $1`,
+        [session.id, captured.result.evidenceId],
+      );
+      return captured;
+    },
   );
-
-  await withTenantTransaction(pool, ctx, async (client) => {
-    await client.query(
-      `UPDATE upload_sessions
-         SET status = 'completed', evidence_id = $2, completed_at = now(), updated_at = now()
-       WHERE id = $1`,
-      [session.id, output.result.evidenceId],
-    );
-  });
 
   return {
     upload_id: session.id,

@@ -707,38 +707,8 @@ export interface FlaggedDependent {
   depth: number;
 }
 
-/**
- * Walk everything that leans on a claim and FLAG it — never retract it.
- *
- * This is the Fase 2 gate (§27): "marca las claims dependientes". A retraction propagates
- * doubt, not falsehood. Auto-retracting would mean one correction to a widely-used premise
- * silently empties the knowledge base, and would destroy claims that happen to also be true
- * for independent reasons. See ADR 0012.
- */
-const CASCADE_MAX_DEPTH = 1000;
-
-export async function flagDependents(
-  client: TenantClient,
-  claimId: string,
-  reason: string,
-  /**
-   * A doubt that began with a corrected source remembers where, so that it can be cleared if
-   * the passage returns (ADR 0028). It never overwrites a doubt that is already there, and
-   * `only` limits it to claims whose doubt was just cleared.
-   */
-  source?: { origin: string; only?: readonly string[] },
-  /**
-   * An agent took back a proposal of its own. What a person has settled does not change how it is
-   * presented because of that, or proposing a premise and withdrawing it would be a way to put any
-   * accepted claim that rests on it in doubt. Those are reported and left alone (ADR 0029).
-   */
-  byAgent = false,
-): Promise<{
-  flagged: FlaggedDependent[];
-  truncated: boolean;
-  spared: string[];
-  settled: string[];
-}> {
+/** What leans on a claim, as far as the caller can read. */
+export async function dependentsOf(client: TenantClient, claimId: string, without?: string) {
   // Load the dependency edges for this space. RLS confines the result to what the caller can
   // read, so the cascade can never reach into another tenant's beliefs.
   const { rows: edges } = await client.query<{
@@ -765,13 +735,51 @@ export async function flagDependents(
   // presented as settled after their premise was withdrawn. The cap stays, as a backstop that
   // still reports `truncated`, but far beyond any real derivation chain.
   const { rows: groundedRows } = await client.query<{ claim_id: string }>(
-    `SELECT DISTINCT claim_id FROM claim_support
-     WHERE support_type = 'supports' AND deleted_at IS NULL AND evidence_id IS NOT NULL`,
+    `SELECT DISTINCT claim_id FROM app_support_notes()
+     WHERE support_type = 'supports' AND live AND note_id IS DISTINCT FROM $1::uuid`,
+    [without ?? null],
   );
-  const cascade = collectDependents(claimId, graph, {
+  return collectDependents(claimId, graph, {
     maxDepth: CASCADE_MAX_DEPTH,
     grounded: new Set(groundedRows.map((r) => r.claim_id)),
   });
+}
+
+/**
+ * Walk everything that leans on a claim and FLAG it — never retract it.
+ *
+ * This is the Fase 2 gate (§27): "marca las claims dependientes". A retraction propagates
+ * doubt, not falsehood. Auto-retracting would mean one correction to a widely-used premise
+ * silently empties the knowledge base, and would destroy claims that happen to also be true
+ * for independent reasons. See ADR 0012.
+ */
+const CASCADE_MAX_DEPTH = 1000;
+
+export async function flagDependents(
+  client: TenantClient,
+  claimId: string,
+  reason: string,
+  /**
+   * A doubt that began with a corrected source remembers where, so that it can be cleared if
+   * the passage returns (ADR 0028). It never overwrites a doubt that is already there, and
+   * `only` limits it to claims whose doubt was just cleared.
+   */
+  source?: { origin: string; only?: readonly string[] },
+  /**
+   * An agent took back a proposal of its own. What a person has settled does not change how it is
+   * presented because of that, or proposing a premise and withdrawing it would be a way to put any
+   * accepted claim that rests on it in doubt. Those are reported and left alone (ADR 0029).
+   */
+  byAgent = false,
+  /** A note about to be deleted: it no longer keeps a claim standing (ADR 0031). */
+  without?: string,
+): Promise<{
+  flagged: FlaggedDependent[];
+  truncated: boolean;
+  spared: string[];
+  settled: string[];
+}> {
+  const cascade = await dependentsOf(client, claimId, without);
   if (cascade.flagged.length === 0) {
     return { flagged: [], truncated: cascade.truncated, spared: cascade.spared, settled: [] };
   }

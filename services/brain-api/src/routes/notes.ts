@@ -1,8 +1,20 @@
 import type { FastifyInstance } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Pool } from 'pg';
-import { withSystemTransaction } from '@robbie-brain/db';
-import { NoteDetail, NoteList, ProblemDetails, Timestamp, Uuid } from '@robbie-brain/contracts';
+import { withSystemTransaction, withTenantTransaction } from '@robbie-brain/db';
+import { randomUUID } from 'node:crypto';
+import {
+  NoteDeletionPreview,
+  NoteDeletionResult,
+  NoteDetail,
+  NoteList,
+  ProblemDetails,
+  Timestamp,
+  Uuid,
+} from '@robbie-brain/contracts';
+import { deleteNoteHandler, previewDeletion } from '../modules/evidence/application/delete-note.js';
+import { executeCommand } from '../modules/journal/application/command-bus.js';
+import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 import { getNote, listNotes } from '../modules/evidence/application/note-queries.js';
 import { badRequest, forbidden, notFound } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
@@ -23,8 +35,22 @@ function requireUser(request: { ctx: { principal: unknown; organizationId: strin
 
 export async function registerNoteRoutes(
   app: FastifyInstance,
-  { pool }: { pool: Pool },
+  { pool, broadcaster }: { pool: Pool; broadcaster: Broadcaster },
 ): Promise<void> {
+  // The narrow resolver of migration 0012: only spaces the caller can already reach, so a
+  // note elsewhere, a deleted one and an id never issued are the same 404.
+  const spaceOf = async (user: { userId: string; organizationId: string }, id: string) => {
+    const spaceId = await withSystemTransaction(pool, async (client) => {
+      const { rows } = await client.query<{ space_id: string }>(
+        `SELECT space_id FROM resolve_object_space($1, $2, 'evidence', $3)`,
+        [user.userId, user.organizationId, id],
+      );
+      return rows[0]?.space_id;
+    });
+    if (!spaceId) throw notFound();
+    return spaceId;
+  };
+
   app.get(
     '/v1/notes',
     {
@@ -107,17 +133,64 @@ export async function registerNoteRoutes(
     async (request) => {
       const user = requireUser(request);
       const { id } = request.params as { id: string };
-      // The narrow resolver of migration 0012: only spaces the caller can already reach, so a
-      // note elsewhere and an id never issued are the same 404.
-      const spaceId = await withSystemTransaction(pool, async (client) => {
-        const { rows } = await client.query<{ space_id: string }>(
-          `SELECT space_id FROM resolve_object_space($1, $2, 'evidence', $3)`,
-          [user.userId, user.organizationId, id],
-        );
-        return rows[0]?.space_id;
-      });
-      if (!spaceId) throw notFound();
+      const spaceId = await spaceOf(user, id);
       return getNote(pool, { ...user, spaceIds: [spaceId] }, id);
+    },
+  );
+
+  app.get(
+    '/v1/evidence/:evidenceId/deletion',
+    {
+      schema: {
+        operationId: 'noteDeletion',
+        description: 'What deleting this note now would do, and whether the caller may.',
+        params: Type.Object({ evidenceId: Uuid }),
+        response: { 200: NoteDeletionPreview, 404: ProblemDetails },
+      },
+    },
+    async (request) => {
+      const user = requireUser(request);
+      const { evidenceId } = request.params as { evidenceId: string };
+      const spaceId = await spaceOf(user, evidenceId);
+      return withTenantTransaction(pool, { ...user, spaceIds: [spaceId] }, (client) =>
+        previewDeletion(client, evidenceId),
+      );
+    },
+  );
+
+  app.delete(
+    '/v1/evidence/:evidenceId',
+    {
+      schema: {
+        operationId: 'deleteNote',
+        description:
+          'Erase a note and every copy of its words, for good. Claims that rest only on it go ' +
+          'with it; others that cite it are marked for review. There is no undo.',
+        params: Type.Object({ evidenceId: Uuid }),
+        response: { 200: NoteDeletionResult, 403: ProblemDetails, 404: ProblemDetails },
+      },
+    },
+    async (request) => {
+      const user = requireUser(request);
+      const { evidenceId } = request.params as { evidenceId: string };
+      const spaceId = await spaceOf(user, evidenceId);
+      const output = await executeCommand(
+        pool,
+        {
+          // Online only and never replayed: a second delete finds nothing and is a 404.
+          clientCommandId: randomUUID(),
+          commandType: 'evidence.delete',
+          organizationId: user.organizationId,
+          spaceId,
+          actor: { type: 'user', id: user.userId },
+          payload: { evidenceId },
+          erases: true,
+          requestId: request.id,
+        },
+        deleteNoteHandler,
+      );
+      for (const event of output.published) broadcaster.publish(user.organizationId, event);
+      return output.result;
     },
   );
 }

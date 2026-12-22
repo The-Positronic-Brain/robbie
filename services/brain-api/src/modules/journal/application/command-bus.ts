@@ -46,6 +46,8 @@ export interface CommandInput<P = unknown> {
    * whichever worker is free, so its retry may carry another worker's id. Never set for a request.
    */
   ofJob?: boolean;
+  /** The command erases a note, so nothing else runs in its space meanwhile (ADR 0031). */
+  erases?: boolean;
   requestId?: string;
   traceId?: string;
 }
@@ -120,6 +122,7 @@ export async function executeCommand<P, R>(
       organizationId: input.organizationId,
       spaceIds: [input.spaceId],
       servicePrincipalId: input.actor.type === 'service_principal' ? input.actor.id : null,
+      ...(input.erases ? { erases: true } : {}),
     },
     async (client) => {
       // Step 5, first half — may the caller write here at all. RLS refuses it anyway, but as a

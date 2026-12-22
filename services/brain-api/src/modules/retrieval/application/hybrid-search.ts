@@ -402,6 +402,8 @@ export async function hybridSearch(
       organizationId: ctx.organizationId,
       spaceIds: params.spaceIds,
       ...(ctx.servicePrincipalId ? { servicePrincipalId: ctx.servicePrincipalId } : {}),
+      // Reranking may call another service from inside it.
+      readOnly: true,
     },
     async (client) => {
       const common = {

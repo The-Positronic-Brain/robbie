@@ -103,6 +103,23 @@ detail stay at `/v1/evidence/{id}/audio`.
 - `claims` counts the claims the note supports: `proposed` (including tentative), `accepted`, and
   `in_doubt` (either of those flagged for review, not counted again in the other two).
 
+## Deleting a note
+
+A note can be erased for good ([ADR 0031](../adr/0031-deleting-a-note-erases-it.md)). People only,
+online only: a client must never queue it.
+
+- `GET /v1/evidence/{id}/deletion` → `{can_delete, claims_deleted, claims_flagged, missions}`: what
+  deleting it now would do. 404 when the note cannot be read.
+- `DELETE /v1/evidence/{id}`, no body → `{claims_deleted, claims_flagged}`. 404 when it cannot be read
+  or is already gone, 403 when it can be read but is not the caller's to delete: that takes the
+  person who captured it, while they can write there, or an owner of the space.
+
+The recording, text, transcript, title, metadata, embeddings and every copy of the words go.
+Claims that rested only on the note go too; claims with another source, or accepted on a person's
+word, stay and are marked "One of its sources was deleted." The change feed carries
+`evidence.deleted` (`aggregate_id` is the note) so other clients drop their copies. There is no
+undo. Backups keep the note until they expire.
+
 ## Note titles
 
 A note's `title` is whatever a person gave it. When they gave none, the server derives one so a

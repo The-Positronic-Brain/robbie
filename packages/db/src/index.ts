@@ -32,3 +32,4 @@ export {
   titleSourceText,
   type AutoTitleSource,
 } from './auto-title.js';
+export { objectFilePath, OBJECT_LOCK_KEY_SQL } from './object-path.js';
