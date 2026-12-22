@@ -34,6 +34,7 @@ import type {
   PersonList,
   ProblemDetails,
   RenameEntityResult,
+  RereadCorrectedResult,
   SearchRequest,
   SearchResponse,
   SetupBody,
@@ -506,10 +507,43 @@ export class RobbieClient {
     }>('POST', '/v1/claims/proposals', { client_command_id: uuid(), ...input });
   }
 
-  acceptClaim(claimId: string, userAssertion: boolean) {
-    return this.#request<{ review_state: string }>('POST', `/v1/claims/${claimId}/accept`, {
+  /**
+   * Accept a proposal, or say that a claim in doubt still holds.
+   *
+   * Pass the `version` the person saw. Once the claim's note has been corrected
+   * (`source_corrected`) an accept without it, or with an older one, is a 409: show the claim
+   * again. `replacesClaimId` is the `correction_of` claim this one is to take the place of;
+   * without it both stand and the older one is put in doubt (ADR 0028).
+   */
+  acceptClaim(
+    claimId: string,
+    userAssertion: boolean,
+    options: { expectedVersion?: number; replacesClaimId?: string } = {},
+  ) {
+    return this.#request<{
+      review_state: string;
+      version?: number;
+      superseded_claim_id?: string;
+    }>('POST', `/v1/claims/${claimId}/accept`, {
       client_command_id: uuid(),
       user_assertion: userAssertion,
+      ...(options.expectedVersion !== undefined
+        ? { expected_version: options.expectedVersion }
+        : {}),
+      ...(options.replacesClaimId !== undefined
+        ? { replaces_claim_id: options.replacesClaimId }
+        : {}),
+    });
+  }
+
+  /**
+   * Read again the notes of a space that were corrected without their claims following
+   * (ADR 0028). Safe to repeat; `more` says whether to.
+   */
+  rereadCorrectedNotes(spaceId: string, commandId?: string): Promise<RereadCorrectedResult> {
+    return this.#request('POST', '/v1/evidence/reread-corrected', {
+      client_command_id: commandId ?? uuid(),
+      space_id: spaceId,
     });
   }
 
@@ -789,7 +823,20 @@ export interface MissionListItem {
   claims_needing_review: string;
 }
 
-export interface ReviewQueueClaim {
+/** What a corrected note means for a claim (ADR 0028). Absent from an older server. */
+export interface CorrectedSourceView {
+  /** Send it as `expectedVersion` when accepting. */
+  version?: number;
+  /** The note was corrected after this claim was made, and nobody has looked at it since. */
+  source_corrected?: boolean;
+  source_corrected_at?: string | null;
+  /** Earlier claims this one took the place of. */
+  replaces?: { claim_id: string; statement: string }[];
+  /** The accepted claim this proposal is a new wording of. */
+  correction_of?: { claim_id: string; statement: string } | null;
+}
+
+export interface ReviewQueueClaim extends CorrectedSourceView {
   id: string;
   space_id: string;
   mission_id: string | null;
@@ -814,8 +861,13 @@ export interface ClaimProvenanceView {
     retracted_at: string | null;
     source_type: string;
     model_id: string | null;
-  };
-  support: { evidence_id: string | null; segment_id: string | null; excerpt: string | null }[];
+  } & CorrectedSourceView;
+  support: {
+    evidence_id: string | null;
+    segment_id: string | null;
+    excerpt: string | null;
+    source_corrected?: boolean;
+  }[];
   depends_on: { claim_id: string; statement: string }[];
   dependents: { claim_id: string; statement: string }[];
   contradictions: { id: string; other_claim_id: string; status: string }[];

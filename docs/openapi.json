@@ -3571,7 +3571,7 @@
     "/v1/claims/review-queue": {
       "get": {
         "operationId": "listClaimsForReview",
-        "summary": "Claims awaiting a decision, plus claims a retraction upstream has cast doubt on.",
+        "summary": "Claims awaiting a decision, plus claims a retraction upstream or a corrected source has cast doubt on. `source_corrected`, `replaces` and `correction_of` say what a correction of the note did to each (ADR 0028); `version` is what accepting one names.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -3605,6 +3605,246 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "space_id",
+                          "mission_id",
+                          "statement",
+                          "claim_type",
+                          "review_state",
+                          "confidence",
+                          "source_type",
+                          "model_id",
+                          "needs_review_reason",
+                          "needs_review_since",
+                          "created_at",
+                          "support_count"
+                        ],
+                        "properties": {
+                          "id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "space_id": {
+                            "format": "uuid",
+                            "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                            "type": "string"
+                          },
+                          "mission_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "statement": {
+                            "type": "string"
+                          },
+                          "claim_type": {
+                            "anyOf": [
+                              {
+                                "const": "fact",
+                                "type": "string"
+                              },
+                              {
+                                "const": "preference",
+                                "type": "string"
+                              },
+                              {
+                                "const": "constraint",
+                                "type": "string"
+                              },
+                              {
+                                "const": "assumption",
+                                "type": "string"
+                              },
+                              {
+                                "const": "definition",
+                                "type": "string"
+                              },
+                              {
+                                "const": "procedure",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "review_state": {
+                            "anyOf": [
+                              {
+                                "const": "proposed",
+                                "type": "string"
+                              },
+                              {
+                                "const": "tentative",
+                                "type": "string"
+                              },
+                              {
+                                "const": "accepted",
+                                "type": "string"
+                              },
+                              {
+                                "const": "rejected",
+                                "type": "string"
+                              },
+                              {
+                                "const": "retracted",
+                                "type": "string"
+                              },
+                              {
+                                "const": "superseded",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "confidence": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "source_type": {
+                            "type": "string"
+                          },
+                          "model_id": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "needs_review_reason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "needs_review_since": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "description": "ISO-8601 instant in UTC.",
+                            "type": "string"
+                          },
+                          "support_count": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "source_corrected": {
+                            "type": "boolean"
+                          },
+                          "source_corrected_at": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "description": "ISO-8601 instant in UTC.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "replaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "claim_id",
+                                "statement"
+                              ],
+                              "properties": {
+                                "claim_id": {
+                                  "format": "uuid",
+                                  "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                  "type": "string"
+                                },
+                                "statement": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "correction_of": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "required": [
+                                  "claim_id",
+                                  "statement"
+                                ],
+                                "properties": {
+                                  "claim_id": {
+                                    "format": "uuid",
+                                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                    "type": "string"
+                                  },
+                                  "statement": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "400": {
             "description": "Problem Details (RFC 9457)",
             "content": {
@@ -3657,7 +3897,7 @@
     "/v1/claims/{id}/accept": {
       "post": {
         "operationId": "acceptClaim",
-        "summary": "Accept a proposed claim. Only a person may accept (spec §3.4): a service principal gets 403 however much evidence its claim carries. The claim also needs supporting evidence, or an explicit user assertion (spec §11.3). Accepting a claim that is already accepted but flagged for review (a premise beneath it moved, ADR 0012) clears the flag: the person has re-read it and it still holds.",
+        "summary": "Accept a proposed claim. Only a person may accept (spec §3.4): a service principal gets 403 however much evidence its claim carries. The claim also needs supporting evidence, or an explicit user assertion (spec §11.3). Accepting a claim that is already accepted but flagged for review (a premise beneath it moved, ADR 0012) clears the flag: the person has re-read it and it still holds. When the note behind the claim was corrected after the claim was made (`source_corrected`), `expected_version` is required and a missing or old one gets 409 (ADR 0028). Accepting a proposal with `correction_of` replaces that claim only when `replaces_claim_id` names it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"
@@ -3682,6 +3922,15 @@
                     "type": "boolean"
                   },
                   "note": {
+                    "type": "string"
+                  },
+                  "expected_version": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "replaces_claim_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
                     "type": "string"
                   }
                 }
@@ -3791,6 +4040,52 @@
             }
           },
           "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Problem Details (RFC 9457)",
             "content": {
               "application/problem+json": {
@@ -4070,6 +4365,52 @@
             }
           },
           "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Problem Details (RFC 9457)",
             "content": {
               "application/problem+json": {
@@ -8922,6 +9263,217 @@
         }
       }
     },
+    "/v1/evidence/reread-corrected": {
+      "post": {
+        "operationId": "rereadCorrectedNotes",
+        "summary": "Bring claims up to date with notes that were corrected without them (ADR 0028): notes corrected before the server did this by itself, and notes whose new reading never arrived because extraction was off or failed. Marks what the corrections touch and queues one reading per note. People with write access only. Safe to repeat.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client_command_id",
+                  "space_id"
+                ],
+                "properties": {
+                  "client_command_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  },
+                  "space_id": {
+                    "format": "uuid",
+                    "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "notes",
+                    "marked",
+                    "doubted",
+                    "more"
+                  ],
+                  "properties": {
+                    "notes": {
+                      "description": "Notes queued to be read again.",
+                      "type": "integer"
+                    },
+                    "marked": {
+                      "description": "Proposals now marked as made from corrected words.",
+                      "type": "integer"
+                    },
+                    "doubted": {
+                      "description": "Accepted claims whose quoted passage is gone.",
+                      "type": "integer"
+                    },
+                    "more": {
+                      "description": "More notes remain; call again.",
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem Details (RFC 9457)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "type": {
+                      "format": "uri-reference",
+                      "default": "about:blank",
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "minimum": 100,
+                      "maximum": 599,
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "format": "uri-reference",
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "format": "uuid",
+                      "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                      "type": "string"
+                    },
+                    "retry_after_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/evidence/{id}/audio": {
       "get": {
         "operationId": "getAudioEvidence",
@@ -9356,7 +9908,7 @@
     "/v1/evidence/{id}/transcript": {
       "patch": {
         "operationId": "correctTranscript",
-        "summary": "Correct the words or the speaker labels of a transcript. Keeps what the model produced, so a correction can be seen and undone (spec §3.9).",
+        "summary": "Correct the words or the speaker labels of a transcript. Keeps what the model produced, so a correction can be seen and undone (spec §3.9). Claims made from the old words are marked or put in doubt, never rewritten, and the note is read again when extraction is on (ADR 0028).",
         "parameters": [
           {
             "$ref": "#/components/parameters/organization"

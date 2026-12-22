@@ -54,6 +54,19 @@ export const notFound = () =>
 export const conflict = (detail: string) =>
   new ProblemError({ type: ProblemType.CONFLICT, title: 'Conflict', status: 409, detail });
 
+/**
+ * ADR 0028 — the claim's source was corrected after the claim was made, and the caller did not
+ * say which version of the claim it saw. A version conflict, so a client that already handles
+ * one (§10.3: read again, then retry) does the right thing.
+ */
+export const sourceCorrected = (detail: string) =>
+  new ProblemError({
+    type: ProblemType.VERSION_CONFLICT,
+    title: 'Version Conflict',
+    status: 409,
+    detail,
+  });
+
 /** Spec §3.6 — an unscoped query is refused, never silently narrowed. */
 export const scopeRequired = (detail: string) =>
   new ProblemError({

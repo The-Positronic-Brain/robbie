@@ -645,7 +645,15 @@ async function applyTranscribeResult(
       );
       if (Number(edited.rows[0]?.count ?? '0') > 0) return 'corrected';
 
-      await client.query('DELETE FROM document_segments WHERE evidence_id = $1', [evidenceId]);
+      const rebuilt = await client.query('DELETE FROM document_segments WHERE evidence_id = $1', [
+        evidenceId,
+      ]);
+      if (rebuilt.rowCount > 0) {
+        // A reading of the segments just removed cites lines that are gone (ADR 0028).
+        await client.query('UPDATE evidence SET text_version = text_version + 1 WHERE id = $1', [
+          evidenceId,
+        ]);
+      }
       await client.query('DELETE FROM documents WHERE evidence_id = $1', [evidenceId]);
 
       const document = await client.query<{ id: string }>(

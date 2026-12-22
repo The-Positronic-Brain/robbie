@@ -1,0 +1,76 @@
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { SEED, migrateDown, migrateUp } from '@robbie-brain/db';
+import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+
+/** Migration 0034: corrected sources (ADR 0028). Its own database, because it rolls back. */
+
+let db: TestDatabase;
+
+beforeAll(async () => {
+  db = await startTestDatabase();
+}, 180_000);
+
+afterAll(async () => {
+  await db?.stop();
+});
+
+const query = async <T extends Record<string, unknown>>(text: string, values: unknown[] = []) =>
+  (await db.migratorPool.query<T>(text, values)).rows;
+
+/** Columns, policies, constraints, indexes and triggers of the tables it touches. */
+const schema = () =>
+  query(`
+    SELECT 'column' AS what, table_name || '.' || column_name || ' ' || data_type AS name
+      FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name IN ('claims','claim_support','evidence')
+    UNION ALL
+    SELECT 'policy', tablename || '.' || policyname || ' ' || cmd || coalesce(qual, '')
+      FROM pg_policies WHERE tablename IN ('claims','claim_support','evidence')
+    UNION ALL
+    SELECT 'constraint', conname FROM pg_constraint
+     WHERE conrelid IN ('claims'::regclass,'claim_support'::regclass,'evidence'::regclass)
+    UNION ALL
+    SELECT 'index', indexname FROM pg_indexes WHERE schemaname = 'public'
+    UNION ALL
+    SELECT 'trigger', tgname FROM pg_trigger WHERE NOT tgisinternal
+    ORDER BY 1, 2`);
+
+it('goes down and up again without losing a claim, and changes no policy', async () => {
+  const after = await schema();
+  const scope = [SEED.alice.organizationId, SEED.alice.spaceId];
+  const claim = async (statement: string, state: string) =>
+    (
+      await query<{ id: string }>(
+        `INSERT INTO claims (organization_id, space_id, statement, review_state)
+         VALUES ($1,$2,$3,$4) RETURNING id`,
+        [...scope, statement, state],
+      )
+    )[0]!.id;
+  const believed = await claim('Halcion flies.', 'accepted');
+  const offered = await claim('Halcyon flies.', 'proposed');
+  await query('UPDATE claims SET proposed_correction_of = $2 WHERE id = $1', [offered, believed]);
+  await query(
+    `UPDATE claims SET needs_review_since = now(), needs_review_reason = 'Its words are gone.',
+                       needs_review_origin = id WHERE id = $1`,
+    [believed],
+  );
+
+  await migrateDown(db.migratorPool, 1);
+  const before = await schema();
+  const policies = (rows: Record<string, unknown>[]) => rows.filter((r) => r.what === 'policy');
+  expect(policies(before)).toEqual(policies(after));
+  expect(before.length).toBeLessThan(after.length);
+  expect(
+    await query(
+      `SELECT id, review_state, needs_review_reason FROM claims WHERE id = ANY($1::uuid[])
+        ORDER BY statement`,
+      [[believed, offered]],
+    ),
+  ).toEqual([
+    { id: believed, review_state: 'accepted', needs_review_reason: 'Its words are gone.' },
+    { id: offered, review_state: 'proposed', needs_review_reason: null },
+  ]);
+
+  await migrateUp(db.migratorPool);
+  expect(await schema()).toEqual(after);
+});

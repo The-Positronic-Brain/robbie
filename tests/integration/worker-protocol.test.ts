@@ -466,6 +466,10 @@ describe('ADR 0022 — extract_claims over the wire', () => {
   it('takes a speaker label as naming the person who said the line', async () => {
     const text = 'I will present the quarterly figures on Monday.';
     const segmentId = await createSegment(text);
+    // The job says what the line says; one that does not was made before a correction (ADR 0028).
+    await db.migratorPool.query(`UPDATE document_segments SET speaker = 'Tomás' WHERE id = $1`, [
+      segmentId,
+    ]);
     await withTenantTransaction(
       db.appPool,
       { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE] },

@@ -187,7 +187,14 @@ async function loadMissionContext(
     needs_review_reason: string | null;
     content_hash: string | null;
   }>(
-    `SELECT id, statement, claim_type, confidence, needs_review_reason, content_hash
+    // A proposal read from words a person has since corrected says so (ADR 0028).
+    `SELECT id, statement, claim_type, confidence, content_hash,
+            CASE WHEN needs_review_reason IS NULL AND EXISTS (
+                   SELECT 1 FROM claim_support s
+                    WHERE s.claim_id = claims.id AND s.deleted_at IS NULL
+                      AND s.source_corrected_at IS NOT NULL)
+                 THEN 'The note this was read from has been corrected since.'
+                 ELSE needs_review_reason END AS needs_review_reason
      FROM claims
      WHERE mission_id = $1
        AND deleted_at IS NULL

@@ -184,15 +184,23 @@ const REGISTRY: Record<string, Registered> = {
    * names the claim it acts on and the handler re-reads that claim's current state. A decision
    * taken against a claim that has since been superseded fails on arrival rather than
    * overwriting the newer one — the honest outcome, and the client is told which.
+   *
+   * An accept decided before the claim's note was corrected is refused with 409 unless the
+   * envelope's `expected_version` is the claim's version now (ADR 0028). A client that has never
+   * sent one is refused too: nothing in its command says which wording the person saw.
    */
   'claim.accept': command(
     Type.Object({
       claim_id: Uuid,
       user_assertion: Type.Optional(Type.Boolean()),
       note: Type.Optional(Type.String()),
+      replaces_claim_id: Type.Optional(Uuid),
     }),
     (p) => ({
       claimId: p.claim_id as string,
+      ...(p.replaces_claim_id !== undefined
+        ? { replacesClaimId: p.replaces_claim_id as string }
+        : {}),
       ...(p.user_assertion !== undefined ? { userAssertion: p.user_assertion as boolean } : {}),
       ...(p.note !== undefined ? { note: p.note as string } : {}),
     }),

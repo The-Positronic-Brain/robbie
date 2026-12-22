@@ -31,6 +31,7 @@ import {
   ResolveContradictionBody,
   RetractClaimBody,
   RetractionResult,
+  ReviewQueueItem,
   SplitEntityBody,
   SplitEntityResult,
   TransitionMissionBody,
@@ -713,7 +714,11 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           'gets 403 however much evidence its claim carries. The claim also needs supporting ' +
           'evidence, or an explicit user assertion (spec §11.3). Accepting a claim that is ' +
           'already accepted but flagged for review (a premise beneath it moved, ADR 0012) ' +
-          'clears the flag: the person has re-read it and it still holds.',
+          'clears the flag: the person has re-read it and it still holds. When the note behind ' +
+          'the claim was corrected after the claim was made (`source_corrected`), ' +
+          '`expected_version` is required and a missing or old one gets 409 (ADR 0028). ' +
+          'Accepting a proposal with `correction_of` replaces that claim only when ' +
+          '`replaces_claim_id` names it.',
         params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
         body: AcceptClaimBody,
         response: {
@@ -721,6 +726,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           400: ProblemDetails,
           403: ProblemDetails,
           404: ProblemDetails,
+          409: ProblemDetails,
         },
       },
     },
@@ -742,7 +748,13 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
             claimId: id,
             ...(body.user_assertion !== undefined ? { userAssertion: body.user_assertion } : {}),
             ...(body.note !== undefined ? { note: body.note } : {}),
+            ...(body.replaces_claim_id !== undefined
+              ? { replacesClaimId: body.replaces_claim_id }
+              : {}),
           },
+          ...(body.expected_version !== undefined
+            ? { expectedVersion: body.expected_version }
+            : {}),
           requestId: request.ctx.requestId,
           traceId: request.ctx.traceId,
         },
@@ -750,7 +762,15 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
       );
 
       publish(organizationId, output.published);
-      return { claim_id: id, review_state: output.result.reviewState, status: output.status };
+      return {
+        claim_id: id,
+        review_state: output.result.reviewState,
+        status: output.status,
+        version: output.aggregateVersion,
+        ...(output.result.supersededClaimId
+          ? { superseded_claim_id: output.result.supersededClaimId }
+          : {}),
+      };
     },
   );
 
@@ -771,6 +791,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
           400: ProblemDetails,
           403: ProblemDetails,
           404: ProblemDetails,
+          409: ProblemDetails,
         },
       },
     },
@@ -877,13 +898,18 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
       schema: {
         operationId: 'listClaimsForReview',
         description:
-          'Claims awaiting a decision, plus claims a retraction upstream has cast doubt on.',
+          'Claims awaiting a decision, plus claims a retraction upstream or a corrected source ' +
+          'has cast doubt on. `source_corrected`, `replaces` and `correction_of` say what a ' +
+          'correction of the note did to each (ADR 0028); `version` is what accepting one names.',
         querystring: Type.Object({
           space_ids: Type.String(),
           mission_id: Type.Optional(Type.String({ format: 'uuid' })),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
         }),
-        response: { 400: ProblemDetails },
+        response: {
+          200: Type.Object({ items: Type.Array(ReviewQueueItem), next_cursor: Type.Null() }),
+          400: ProblemDetails,
+        },
       },
     },
     async (request) => {

@@ -69,7 +69,7 @@ const membersOf = async (space: string) =>
 
 it('goes up on existing data, down, and up again', async () => {
   const after = await schema();
-  await migrateDown(db.migratorPool, 1);
+  await migrateDown(db.migratorPool, 2); // 0034 and 0032 off
   const before = await schema();
 
   // --- What an installation could hold before 0032 ---
@@ -212,8 +212,10 @@ it('goes up on existing data, down, and up again', async () => {
   const local = await addPerson(db, org, 'Newcomer', 'member');
 
   // One row per recording is all the old schema can hold, and the other note would lose its audio.
+  await migrateDown(db.migratorPool, 1); // 0034 off, so that 0032 is the next one down
+  const with0032 = await schema();
   await expect(migrateDown(db.migratorPool, 1)).rejects.toThrow(/more than one space/);
-  expect(await schema()).toEqual(after);
+  expect(await schema()).toEqual(with0032);
   await query('DELETE FROM objects WHERE space_id = $1', [crowded]);
 
   await migrateDown(db.migratorPool, 1);
@@ -279,7 +281,7 @@ it('needs a role that row security does not bind, and says so', async () => {
     expect(redeemed.rows).toEqual([{ user_id: made.userId }]);
     const session = await app.query(`SELECT user_id FROM resolve_local_session('token')`);
     expect(session.rows).toHaveLength(1);
-    await migrateDown(plain, 1);
+    await migrateDown(plain, 2);
   } finally {
     await Promise.allSettled([admin.end(), plain.end(), app.end()]);
   }

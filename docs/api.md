@@ -75,6 +75,39 @@ client never has to show "Untitled note", and reports it in the same field:
   also queue the model jobs). It needs `ROBBIE_MIGRATOR_DATABASE_URL` (to list spaces) and the
   worker database URL; it is idempotent and never touches a person's title.
 
+## Corrected notes
+
+`PATCH /v1/evidence/{id}/transcript` also reaches the claims made from the old words (ADR 0028). A
+change of case, accents, spacing or punctuation alone reaches nothing.
+
+**On claims** (`GET /v1/claims/review-queue`, `GET /v1/claims/{id}/provenance`), all additive:
+
+- `version`: what a command on this claim names as `expected_version`.
+- `source_corrected`, `source_corrected_at`: the note was corrected after the claim was made from it,
+  and neither a new reading nor a person has looked at the claim since. A **proposal** says it here
+  only; `needs_review_since` still means an accepted claim in doubt.
+- `replaces`: `[{claim_id, statement}]`, earlier claims this one took the place of.
+- `correction_of`: `{claim_id, statement}` or null. The accepted claim this proposal is a new wording
+  of, while that claim is still accepted.
+- In provenance, each `support` entry has its own `source_corrected`.
+
+**Accepting** (`POST /v1/claims/{id}/accept`, or `claim.accept` in a command batch):
+
+- When `source_corrected` is true, `expected_version` is required (in the body, or in the batch
+  envelope). Without it, or with an older one, the answer is `409 version-conflict`: show the claim
+  again. This is what stops an accept queued offline before the correction, from a client of any age.
+- `replaces_claim_id`: for a proposal with `correction_of`, that claim's id. The proposal takes its
+  place and the answer carries `superseded_claim_id`. Without it both stand and the older one is put
+  in doubt, so a client that does not know the field withdraws nothing.
+- A proposal that a new reading has replaced answers `400`; correcting one answers `409`.
+
+**`POST /v1/evidence/reread-corrected`** `{client_command_id, space_id}` → `202
+{notes, marked, doubted, more}`. For notes corrected before the server did this, and for notes whose
+new reading never arrived (extraction off, or failed). People with write access only. Safe to repeat;
+repeat while `more` is true.
+
+Events: `claim.source_marked`, `claim.source_doubted`, `claim.source_restored`, `claim.source_confirmed`, `claim.superseded`.
+
 ## Errors
 
 RFC 9457 Problem Details, `application/problem+json`, with a `request_id` that also appears in
