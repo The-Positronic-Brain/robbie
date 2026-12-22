@@ -17,6 +17,7 @@ export * from './devices.js';
 export * from './attention.js';
 export * from './capture.js';
 export * from './uploads.js';
+export * from './notes.js';
 export * from './missions.js';
 export * from './cognition.js';
 export * from './entities.js';

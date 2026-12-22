@@ -49,6 +49,32 @@ overwrite.
 **Every query names its scope** (§3.6). `space_ids` is required and has no default. There is
 no implicit search-everything, and a request without scope is refused rather than narrowed.
 
+## Notes
+
+A note is any live evidence a person captured or imported, recordings and typed text alike.
+`GET /v1/notes?space_ids=` lists them and `GET /v1/notes/{id}` returns one with its `segments`.
+Visibility is that of the voice-note routes, which list recordings only and are unchanged. A note
+that is missing and one the caller cannot read are the same 404. Audio playback and transcript
+detail stay at `/v1/evidence/{id}/audio`.
+
+- Newest first by `captured_at` (`occurred_at` of the capture, else when it was stored), then id.
+  Pass `next_cursor` back as `cursor` with the same filters; a bad cursor is 400. `limit` is 1 to
+  100, default 50. `total` counts everything matching the filters.
+- Filters: `kind` (`audio` or `text`), `mission_id`, `before` and `after` (both exclusive, on
+  `captured_at`), and `q`.
+- `q` is split on spaces and every word must appear, as a whole or part of a word, in the title,
+  the derived title, a heading or the text. Case and accents are ignored (`ñ` matches `n`). There
+  is no ranking and no wildcard. Use `POST /v1/search` for ranked results.
+- `preview` is the first 160 characters of the redacted text, and `q` searches the redacted text,
+  so a detected secret appears in neither. `segments` are the words as written, like a transcript.
+- A note still being processed is listed, with its `ingest_state`. A null `preview` with an
+  `ingest_state` before `segmented` means "still being processed": its text has not been scanned
+  for secrets yet, so the list does not show it and `q` finds the note by title only.
+- On the detail, `unprocessed_text` is the text as captured while a note has no segments, so a
+  typed note can be read at once. It is null once there are segments, and always for audio.
+- `claims` counts the claims the note supports: `proposed` (including tentative), `accepted`, and
+  `in_doubt` (either of those flagged for review, not counted again in the other two).
+
 ## Note titles
 
 A note's `title` is whatever a person gave it. When they gave none, the server derives one so a

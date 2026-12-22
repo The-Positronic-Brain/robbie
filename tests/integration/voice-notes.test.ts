@@ -1247,3 +1247,16 @@ describe('ADR 0022 — a voice note is offered for review like a typed one', () 
     }
   });
 });
+
+describe('listing with a malformed scope', () => {
+  it('refuses a space id that is not a UUID as the bad request it is', async () => {
+    for (const ids of ['nope', `${SPACE},nope`]) {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/v1/evidence/audio?space_ids=${ids}`,
+        headers: asUser(aliceToken),
+      });
+      expect(response.statusCode, response.body).toBe(400);
+    }
+  });
+});
