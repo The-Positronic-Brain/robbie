@@ -9,6 +9,7 @@ import {
 } from '../../services/brain-api/src/modules/cognition/application/entity-handlers.js';
 import { listEntities } from '../../services/brain-api/src/modules/cognition/application/queries.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+import { addSpace } from '../helpers/spaces.js';
 
 /**
  * Merging entities (0029) across the tenancy boundary and below write access (§8.4). Both rows
@@ -157,20 +158,16 @@ describe('entity commands', () => {
 describe('direct SQL', () => {
   it('cannot merge across spaces, even when the writer can see both rows', async () => {
     // A user with write access to two spaces of one organisation: RLS lets the UPDATE through.
-    const second = await db.migratorPool.query<{ id: string }>(
-      `INSERT INTO spaces (organization_id, slug, name, kind)
-       VALUES ($1,'second','second','project') RETURNING id`,
-      [ORG],
-    );
-    await db.migratorPool.query(
-      `INSERT INTO space_memberships (space_id, user_id, role) VALUES ($1,$2,'owner')`,
-      [second.rows[0]!.id, SEED.alice.userId],
-    );
-    const elsewhere = await entity('Meridian', second.rows[0]!.id, ORG);
+    const second = await addSpace(db.migratorPool, {
+      organizationId: ORG,
+      ownerId: SEED.alice.userId,
+      slug: 'second',
+    });
+    const elsewhere = await entity('Meridian', second, ORG);
     await expect(
       withTenantTransaction(
         db.appPool,
-        { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE, second.rows[0]!.id] },
+        { userId: SEED.alice.userId, organizationId: ORG, spaceIds: [SPACE, second] },
         (client) =>
           client.query(`UPDATE entities SET merged_into = $2 WHERE id = $1`, [ines, elsewhere]),
       ),

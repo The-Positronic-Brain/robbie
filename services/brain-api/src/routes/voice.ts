@@ -301,9 +301,11 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: VoiceDeps)
         .header('content-type', object.mediaType)
         .header('content-length', String(object.byteSize))
         .header('content-disposition', 'inline')
-        // The address is the checksum, so the bytes behind this URL can never change. What
-        // can change is who may read them, which is why this is private and not public.
-        .header('cache-control', 'private, max-age=31536000, immutable');
+        // The bytes behind this URL never change. Who may read them does: a member is removed,
+        // or the next person signs in on the same browser. A copy kept for a year answered
+        // neither question, so a cached one is asked about every time.
+        .header('cache-control', 'private, no-cache')
+        .header('vary', 'authorization, x-robbie-organization');
 
       return reply.send(await deps.store.read(object.contentHash));
     },

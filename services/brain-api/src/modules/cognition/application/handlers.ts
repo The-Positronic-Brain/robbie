@@ -10,6 +10,7 @@ import {
 } from '@robbie-brain/domain';
 import type { ClaimNode } from '@robbie-brain/domain';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import { requireInSpace } from '../../journal/application/require-in-space.js';
 import { badRequest, forbidden, notFound } from '../../../platform/problem.js';
 
 /**
@@ -135,6 +136,7 @@ export async function proposeClaimHandler(
   input: CommandInput<ProposeClaimPayload>,
 ): Promise<HandlerOutcome<{ claimId: string; reviewState: string; supportCount: number }>> {
   const { payload } = input;
+  await requireInSpace(client, input, 'missions', payload.missionId);
 
   // Spec §3.4 — a proposal lands in 'proposed' no matter how confident its source was, and
   // no matter who is asking. There is no parameter here that creates an accepted claim.

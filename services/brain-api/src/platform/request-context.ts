@@ -27,6 +27,11 @@ export interface RequestContext {
    * revocation of the device that holds it.
    */
   viaDeviceSession: boolean;
+  /**
+   * The local session that made this request (ADR 0026), or null for any other credential. What
+   * signing out revokes, and what a password change leaves alone.
+   */
+  localSessionId: string | null;
 }
 
 declare module 'fastify' {
@@ -61,6 +66,7 @@ export function initRequestContext(request: FastifyRequest, reply: FastifyReply)
     organizationId: null,
     spaceIds: [],
     viaDeviceSession: false,
+    localSessionId: null,
   };
 
   // Echoed so a user reporting a problem can quote an ID that appears in the server logs.

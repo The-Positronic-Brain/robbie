@@ -3,6 +3,7 @@ import { SEED, migrateDown, migrateUp, withTenantTransaction } from '@robbie-bra
 import { loadEntityGroups } from '../../services/brain-api/src/modules/cognition/application/entity-handlers.js';
 import { listEntities } from '../../services/brain-api/src/modules/cognition/application/queries.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+import { addSpace } from '../helpers/spaces.js';
 
 /**
  * Migration 0029 at the SQL level: what the trigger guarantees whatever the application does,
@@ -48,12 +49,8 @@ describe('what the trigger refuses, even to a writer that sees both rows', () =>
     const ines = await entity('Ines');
     await expect(merge(ines, ines)).rejects.toThrow(/not_merged_into_self|violates check/);
 
-    const second = await db.migratorPool.query<{ id: string }>(
-      `INSERT INTO spaces (organization_id, slug, name, kind)
-       VALUES ($1,'another','another','project') RETURNING id`,
-      [ORG],
-    );
-    const elsewhere = await entity('Lucia', second.rows[0]!.id);
+    const second = await addSpace(db.migratorPool, { organizationId: ORG, slug: 'another' });
+    const elsewhere = await entity('Lucia', second);
     // As the schema owner nothing is hidden by RLS: the trigger is what refuses.
     await expect(
       db.migratorPool.query(`UPDATE entities SET merged_into = $2 WHERE id = $1`, [
@@ -66,7 +63,7 @@ describe('what the trigger refuses, even to a writer that sees both rows', () =>
         `INSERT INTO entities (organization_id, space_id, entity_type, canonical_name, name_key,
                                merged_into)
          VALUES ($1,$2,'person','Copy','copy',$3)`,
-        [ORG, second.rows[0]!.id, ines],
+        [ORG, second, ines],
       ),
     ).rejects.toThrow(/within its own space/);
 
@@ -102,23 +99,13 @@ describe('what the trigger refuses, even to a writer that sees both rows', () =>
     await expect(
       db.migratorPool.query(`UPDATE entities SET deleted_at = now() WHERE id = $1`, [root]),
     ).rejects.toThrow(/other names pointing at it/);
-    const other = await db.migratorPool.query<{ id: string }>(
-      `INSERT INTO spaces (organization_id, slug, name, kind)
-       VALUES ($1,'moved','moved','project') RETURNING id`,
-      [ORG],
-    );
+    const other = await addSpace(db.migratorPool, { organizationId: ORG, slug: 'moved' });
     await expect(
-      db.migratorPool.query(`UPDATE entities SET space_id = $2 WHERE id = $1`, [
-        root,
-        other.rows[0]!.id,
-      ]),
+      db.migratorPool.query(`UPDATE entities SET space_id = $2 WHERE id = $1`, [root, other]),
     ).rejects.toThrow(/other names pointing at it/);
     // And a name cannot be moved away from its root either.
     await expect(
-      db.migratorPool.query(`UPDATE entities SET space_id = $2 WHERE id = $1`, [
-        name,
-        other.rows[0]!.id,
-      ]),
+      db.migratorPool.query(`UPDATE entities SET space_id = $2 WHERE id = $1`, [name, other]),
     ).rejects.toThrow(/within its own space/);
     // Split first, and it is free to go.
     await db.migratorPool.query(`UPDATE entities SET merged_into = NULL WHERE id = $1`, [name]);
@@ -341,7 +328,7 @@ describe('migration 0029 down and up', () => {
     const entitiesBefore = (await db.migratorPool.query(`SELECT count(*)::int AS n FROM entities`))
       .rows[0].n;
 
-    await migrateDown(db.migratorPool, 3); // 0031, 0030 and 0029 off
+    await migrateDown(db.migratorPool, 4); // 0032, 0031, 0030 and 0029 off
     const column = await db.migratorPool.query(
       `SELECT 1 FROM information_schema.columns
         WHERE table_name = 'entities' AND column_name = 'merged_into'`,

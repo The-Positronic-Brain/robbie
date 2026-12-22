@@ -26,6 +26,7 @@ import {
   verifyDeviceSignature,
 } from '../modules/identity/infrastructure/device-keys.js';
 import { isUser } from '../modules/identity/domain/principal.js';
+import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
 import {
   badRequest,
   forbidden,
@@ -57,6 +58,8 @@ const CHALLENGE_TTL_SECONDS = 120;
 
 interface AuthedDeps {
   pool: Pool;
+  /** To close what a revoked device still has open. */
+  broadcaster: Broadcaster;
 }
 
 interface UnauthedDeps {
@@ -75,7 +78,7 @@ function requireUser(request: FastifyRequest) {
 }
 
 export async function registerDeviceRoutes(app: FastifyInstance, deps: AuthedDeps): Promise<void> {
-  const { pool } = deps;
+  const { pool, broadcaster } = deps;
 
   app.post(
     '/v1/devices/enrollments',
@@ -217,6 +220,7 @@ export async function registerDeviceRoutes(app: FastifyInstance, deps: AuthedDep
 
       // Someone else's device id and one that never existed give the same answer (§8.4).
       if (!revoked) throw notFound();
+      await broadcaster.recheck(user.userId);
       reply.code(204);
       return null;
     },

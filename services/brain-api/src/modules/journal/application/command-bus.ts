@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
 import { hashPayload } from '@robbie-brain/domain';
-import { idempotencyMismatch } from '../../../platform/problem.js';
+import { forbidden, idempotencyMismatch, notFound } from '../../../platform/problem.js';
 import { ProblemError } from '../../../platform/problem.js';
 import { ProblemType } from '@robbie-brain/contracts';
 
@@ -95,15 +95,29 @@ export async function executeCommand<P, R>(
       servicePrincipalId: input.actor.type === 'service_principal' ? input.actor.id : null,
     },
     async (client) => {
-      // Step 3 — idempotency. Before any work, so a replay costs one indexed lookup.
+      // Step 5, first half — may the caller write here at all. RLS refuses it anyway, but as a
+      // database error after the work is done, which reads as our fault and makes an offline
+      // queue retry it for ever. A space the caller cannot see is a 404 like one that does not
+      // exist; one they can read, they already know about.
+      const access = await client.query<{ read: boolean; write: boolean }>(
+        `SELECT app_can_access_space($1, 'read') AS read,
+                app_can_access_space($1, 'write') AS write`,
+        [input.spaceId],
+      );
+      if (!access.rows[0]?.read) throw notFound();
+      if (!access.rows[0].write) throw forbidden('You can read this space but not write in it.');
+
+      // Step 3 — idempotency. Before any work, so a replay costs one indexed lookup. Keyed by
+      // space as well: an id somebody else used in a space this caller cannot see is not a
+      // replay, and saying so would reveal it.
       const replay = await client.query<{
         command_id: string;
         payload_hash: string;
         result: CommandOutput<R>;
       }>(
         `SELECT command_id, payload_hash, result FROM idempotency_keys
-         WHERE organization_id = $1 AND client_command_id = $2`,
-        [input.organizationId, input.clientCommandId],
+         WHERE organization_id = $1 AND space_id = $2 AND client_command_id = $3`,
+        [input.organizationId, input.spaceId, input.clientCommandId],
       );
 
       const previous = replay.rows[0];
@@ -120,12 +134,18 @@ export async function executeCommand<P, R>(
       const aggregateHint = await handler(client, input);
 
       const versionRow = await client.query<{ version: number }>(
-        `INSERT INTO aggregate_versions (organization_id, aggregate_type, aggregate_id, version)
-         VALUES ($1, $2, $3, 1)
+        `INSERT INTO aggregate_versions (organization_id, space_id, aggregate_type, aggregate_id,
+                                         version)
+         VALUES ($1, $2, $3, $4, 1)
          ON CONFLICT (aggregate_type, aggregate_id)
          DO UPDATE SET version = aggregate_versions.version + 1, updated_at = now()
          RETURNING version`,
-        [input.organizationId, aggregateHint.aggregateType, aggregateHint.aggregateId],
+        [
+          input.organizationId,
+          input.spaceId,
+          aggregateHint.aggregateType,
+          aggregateHint.aggregateId,
+        ],
       );
       const version = versionRow.rows[0]?.version ?? 1;
 

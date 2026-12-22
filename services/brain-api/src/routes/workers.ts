@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Broadcaster } from '../modules/journal/infrastructure/broadcaster.js';
+import { hkdfSync } from 'node:crypto';
 import { Type } from '@sinclair/typebox';
 import { SignJWT } from 'jose';
 import type { Pool } from 'pg';
@@ -58,7 +59,18 @@ export async function registerWorkerRoutes(
 ): Promise<void> {
   const { pool, config, store, broadcaster } = deps;
 
-  const secret = config.devIssuerSecret ? new TextEncoder().encode(config.devIssuerSecret) : null;
+  /*
+   * A production installation has no dev issuer, and signing with it alone left its worker unable
+   * to authenticate at all. There the key is derived from the device secret, under its own label,
+   * so neither kind of token can be presented as the other.
+   */
+  const secret = config.devIssuerSecret
+    ? new TextEncoder().encode(config.devIssuerSecret)
+    : config.deviceTokenSecret
+      ? new Uint8Array(
+          hkdfSync('sha256', config.deviceTokenSecret, 'robbie/worker-tokens', 'v1', 32),
+        )
+      : null;
 
   /**
    * Verifies a worker token and returns its principal.

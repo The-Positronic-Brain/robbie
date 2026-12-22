@@ -66,6 +66,7 @@ export default tseslint.config(
       '**/*.test.ts',
       'tests/**/*.ts',
       '**/cli.ts',
+      '**/admin-cli.ts',
       'packages/cli/**/*.ts',
       'evals/**/*.ts',
       '**/*.config.ts',

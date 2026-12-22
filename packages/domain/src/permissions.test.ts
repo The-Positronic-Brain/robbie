@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  organizationRoleGrantsSpaceAccess,
-  permissionLevel,
-  spaceRoleSatisfies,
-} from './permissions.js';
+import { permissionLevel, spaceRoleSatisfies } from './permissions.js';
 
 describe('permissionLevel', () => {
   it('accepts the qualified form from spec §8.3', () => {
@@ -44,11 +40,12 @@ describe('spaceRoleSatisfies', () => {
   });
 });
 
-describe('organizationRoleGrantsSpaceAccess', () => {
-  it('is true only for owner and admin (spec §7.4)', () => {
-    expect(organizationRoleGrantsSpaceAccess('owner')).toBe(true);
-    expect(organizationRoleGrantsSpaceAccess('admin')).toBe(true);
-    expect(organizationRoleGrantsSpaceAccess('member')).toBe(false);
-    expect(organizationRoleGrantsSpaceAccess('guest')).toBe(false);
+describe('organization roles', () => {
+  // ADR 0026: administering an organization is not a way into its spaces. The names overlap with
+  // space roles only at 'owner', so the rest must confer nothing if one is passed by mistake.
+  it('grant nothing on a space', () => {
+    for (const role of ['admin', 'member', 'guest']) {
+      expect(spaceRoleSatisfies(role, 'read')).toBe(false);
+    }
   });
 });

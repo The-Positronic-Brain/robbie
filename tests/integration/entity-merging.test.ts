@@ -23,6 +23,7 @@ import { applyEntityBackfill } from '../../services/brain-api/src/modules/models
 import { applyExtraction } from '../../services/brain-api/src/modules/models/application/apply-extraction.js';
 import { RobbieClient, entityNameOwner } from '../../packages/sdk-ts/src/index.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+import { addSpace } from '../helpers/spaces.js';
 import { leasedJob } from '../helpers/leased-job.js';
 
 /**
@@ -433,19 +434,15 @@ describe('merge and split', () => {
     }
 
     // Same organisation, another space: not found in this one.
-    const other = await db.migratorPool.query<{ id: string }>(
-      `INSERT INTO spaces (organization_id, slug, name, kind)
-       VALUES ($1,'second','second','project') RETURNING id`,
-      [ORG],
-    );
-    await db.migratorPool.query(
-      `INSERT INTO space_memberships (space_id, user_id, role) VALUES ($1,$2,'owner')`,
-      [other.rows[0]!.id, SEED.alice.userId],
-    );
+    const other = await addSpace(db.migratorPool, {
+      organizationId: ORG,
+      ownerId: SEED.alice.userId,
+      slug: 'second',
+    });
     const elsewhere = await db.migratorPool.query<{ id: string }>(
       `INSERT INTO entities (organization_id, space_id, entity_type, canonical_name, name_key)
        VALUES ($1,$2,'person','Elsewhere','elsewhere') RETURNING id`,
-      [ORG, other.rows[0]!.id],
+      [ORG, other],
     );
     expect((await post(`${ines}/merge`, { target_id: elsewhere.rows[0]!.id })).statusCode).toBe(
       404,

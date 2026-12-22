@@ -41,4 +41,12 @@ export interface PrincipalResolver {
    * bite at the next request rather than at the next token.
    */
   resolveDevice(session: { userId: string; deviceId: string }): Promise<Principal | null>;
+  /**
+   * The same principal, reached by a local account's session token (ADR 0026).
+   *
+   * There is nothing to verify first: the token is random and the database holds its digest, so
+   * looking it up is the check. Null when it was revoked, expired or left idle, or when its
+   * owner was disabled.
+   */
+  resolveLocalSession(token: string): Promise<{ principal: Principal; sessionId: string } | null>;
 }

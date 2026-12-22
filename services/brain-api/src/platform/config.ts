@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 /**
  * brain-api configuration. Everything is ROBBIE_* (spec §22.4 — branding stays in env vars,
  * container names and the CLI, and never reaches the domain model).
@@ -9,7 +11,10 @@ export interface ApiConfig {
   /** Spec §7.5 — the OIDC issuer this server trusts. */
   oidcIssuer: string;
   oidcAudience: string;
-  /** Dev-issuer signing secret. Absent in any deployment using a real OIDC provider. */
+  /**
+   * Dev-issuer signing secret. Absent in any real deployment, where people sign in with local
+   * accounts (ADR 0026) or through an OIDC provider.
+   */
   devIssuerSecret: string | null;
   /**
    * Signs device-key sessions (spec §7.5). Null disables device credentials entirely — the
@@ -23,6 +28,12 @@ export interface ApiConfig {
   /** Lifetime of a device access token. Short: a device mints another whenever it likes. */
   deviceTokenTtlSeconds: number;
   objectStoreRoot: string;
+  /**
+   * Reverse proxies in front of this server, as addresses or CIDR ranges. Only a connection from
+   * one of these may say, with X-Forwarded-For, which address it is forwarding for. Absent or
+   * empty means none.
+   */
+  trustedProxies?: string[];
   logLevel: string;
   /**
    * How search queries are embedded (ADR 0013). Absent means the in-process hashing provider.
@@ -58,8 +69,37 @@ function env(name: string, fallback?: string): string {
   return value;
 }
 
+/**
+ * Addresses and ranges only. "Trust everything", a hop count, and a range wide enough to be the
+ * same thing all let any client choose the address it is limited by, so they are refused at
+ * startup and not quietly accepted.
+ */
+export function parseTrustedProxies(value: string | undefined): string[] {
+  const entries = (value ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  for (const entry of entries) {
+    const [address = '', prefix, ...rest] = entry.split('/');
+    const family = isIP(address);
+    const widest = family === 6 ? 128 : 32;
+    const valid =
+      family !== 0 &&
+      rest.length === 0 &&
+      (prefix === undefined ||
+        (/^\d{1,3}$/.test(prefix) && Number(prefix) >= 8 && Number(prefix) <= widest));
+    if (!valid) {
+      throw new Error(
+        `ROBBIE_TRUSTED_PROXIES: "${entry}" is not an IP address or a CIDR range of /8 or narrower.`,
+      );
+    }
+  }
+  return entries;
+}
+
 export function loadConfig(): ApiConfig {
-  const devSecret = process.env.ROBBIE_DEV_ISSUER_SECRET ?? null;
+  // `||`: Docker Compose passes a variable that is not set as an empty string.
+  const devSecret = process.env.ROBBIE_DEV_ISSUER_SECRET || null;
 
   // Spec §30 decision 3 is "port-first with a dev issuer"; that is a development posture, not
   // a deployment one. Refusing to start rather than warning is the difference between a
@@ -67,7 +107,8 @@ export function loadConfig(): ApiConfig {
   if (process.env.NODE_ENV === 'production' && devSecret) {
     throw new Error(
       'ROBBIE_DEV_ISSUER_SECRET is set with NODE_ENV=production. The dev issuer is for local ' +
-        'development only — configure a real OIDC provider (spec §7.5) before deploying.',
+        'development only — use local accounts (`pnpm admin:init`, ADR 0026) or a real OIDC ' +
+        'provider (spec §7.5).',
     );
   }
 
@@ -89,6 +130,7 @@ export function loadConfig(): ApiConfig {
     devIssuerSecret: devSecret,
     deviceTokenSecret: deviceSecret,
     deviceTokenTtlSeconds: Number.parseInt(env('ROBBIE_DEVICE_TOKEN_TTL_SECONDS', '3600'), 10),
+    trustedProxies: parseTrustedProxies(process.env.ROBBIE_TRUSTED_PROXIES),
     objectStoreRoot: env('ROBBIE_OBJECT_STORE_ROOT', './var/objects'),
     logLevel: env('ROBBIE_LOG_LEVEL', 'info'),
     embedding: {

@@ -96,8 +96,10 @@ export async function seed(pool: Pool, issuer = DEV_ISSUER): Promise<void> {
       // the whole of its authority: revoke the row and the agent goes inert.
       await client.query(
         `INSERT INTO service_principals (id, organization_id, name, kind, client_id,
-                                         secret_hash, capabilities)
-         VALUES ($1, $2, $3, 'worker', $4, $5,
+                                         secret_hash, is_compute_worker, capabilities)
+         -- The development installation's compute worker, so a space created through the API is
+         -- granted to it (ADR 0026) and its captures are processed.
+         VALUES ($1, $2, $3, 'worker', $4, $5, true,
                  '["claim.propose", "embed", "transcribe", "extract_claims",
                    "extract_entities", "title_note"]'::jsonb)
          -- Refresh the credential on re-seed rather than DO NOTHING: an existing development
@@ -105,6 +107,7 @@ export async function seed(pool: Pool, issuer = DEV_ISSUER): Promise<void> {
          -- agent would fail to authenticate for reasons nothing in the output explains.
          ON CONFLICT (id) DO UPDATE
            SET secret_hash = EXCLUDED.secret_hash,
+               is_compute_worker = EXCLUDED.is_compute_worker,
                capabilities = EXCLUDED.capabilities`,
         [
           person.servicePrincipalId,

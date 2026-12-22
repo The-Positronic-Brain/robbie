@@ -79,6 +79,16 @@ export const idempotencyMismatch = () =>
  * Carries `retry_after_seconds` in the body as well as the header: a mobile client that has to
  * decide how long to sleep should not have to parse response headers to find out.
  */
+/** Nothing wrong with the request; the server is at the limit of something it bounds. */
+export const busy = (detail: string, retryAfterSeconds: number) =>
+  new ProblemError({
+    type: 'about:blank',
+    title: 'Service Unavailable',
+    status: 503,
+    detail,
+    retry_after_seconds: retryAfterSeconds,
+  });
+
 export const rateLimited = (detail: string, retryAfterSeconds: number) =>
   new ProblemError({
     type: ProblemType.RATE_LIMITED,

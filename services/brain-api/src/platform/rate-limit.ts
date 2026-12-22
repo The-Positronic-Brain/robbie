@@ -49,4 +49,21 @@ export class RateLimiter {
     }
     return null;
   }
+
+  /** How many times a key has been counted in its current window. */
+  count(key: string, now: number = Date.now()): number {
+    const window = this.#windows.get(key);
+    return window && window.resetAt > now ? window.count : 0;
+  }
+
+  /** Takes one back, for an attempt that was never made. */
+  refund(key: string): void {
+    const window = this.#windows.get(key);
+    if (window && window.count > 0) window.count -= 1;
+  }
+
+  /** Forgets a key, for a caller that has just proved who it is. */
+  reset(key: string): void {
+    this.#windows.delete(key);
+  }
 }

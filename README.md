@@ -218,9 +218,9 @@ open http://localhost:8081
 Face token for pyannote's gated models — all three of them, listed in `.env.example`. Changing
 that variable is a rebuild, not a restart.
 
-Sign in with a token from `pnpm dev:token alice` (run here, in the core) and the organization id. Robbie has no login
-provider yet — §7.5 specifies OIDC with Authorization Code + PKCE, and the screen says so
-rather than pretending otherwise.
+Sign in with a token from `pnpm dev:token alice` (run here, in the core) and the organization id. That
+is for development. To run Robbie for several people, each with an account and a space of their own,
+see [People and shared spaces](docs/people-and-spaces.md).
 
 The web workspace lives in [`robbie-web`](https://github.com/The-Positronic-Brain/robbie-web); `pnpm up` runs its published image. For
 development with hot reload, clone that repository and run `pnpm dev:web`: it serves on :5173 and
@@ -396,6 +396,7 @@ Some ADRs mention the old `apps/` paths: they record decisions as they were made
   [how retrieval is fused and why two embedding providers](adr/0013-hybrid-retrieval-and-embedding-provider.md),
   [why a retraction flags rather than cascades](adr/0012-retraction-flags-dependents.md),
   [why AGPL](adr/0011-license-agpl.md) and [why RLS](adr/0002-postgres-tenancy-and-rls.md)
+- [People and shared spaces](docs/people-and-spaces.md) — accounts, what is private, and from whom
 - [Threat model](docs/threat-model.md) — what is defended, and what is not
 - [Brand](brand/README.md) — identity, palette, voice
 - [Contributing](CONTRIBUTING.md)

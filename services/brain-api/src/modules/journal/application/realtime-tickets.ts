@@ -25,6 +25,12 @@ export interface TicketScope {
   userId: string;
   organizationId: string;
   spaceIds: string[];
+  /**
+   * The credential that asked, when it can be revoked by itself. The socket ends with it, so
+   * signing out or unpairing a phone also closes what it had open (ADR 0026).
+   */
+  sessionId?: string;
+  deviceId?: string;
 }
 
 interface StoredTicket extends TicketScope {
@@ -77,6 +83,8 @@ export class RealtimeTickets {
       userId: stored.userId,
       organizationId: stored.organizationId,
       spaceIds: stored.spaceIds,
+      ...(stored.sessionId ? { sessionId: stored.sessionId } : {}),
+      ...(stored.deviceId ? { deviceId: stored.deviceId } : {}),
     };
   }
 

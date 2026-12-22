@@ -8,6 +8,7 @@ import {
 } from '../../services/brain-api/src/modules/cognition/application/handlers.js';
 import { getBeliefGraph } from '../../services/brain-api/src/modules/cognition/application/queries.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+import { addSpace } from '../helpers/spaces.js';
 
 /**
  * The belief graph draws what is believed now and how it hangs together. What it must not do
@@ -265,12 +266,8 @@ describe('the belief graph, claim standing', () => {
   });
 
   it('shows a same-organization caller proposed claims only of the spaces they name', async () => {
-    const second = await db.migratorPool.query<{ id: string }>(
-      `INSERT INTO spaces (organization_id, slug, name, kind)
-       VALUES ($1,'porto','Porto','project') RETURNING id`,
-      [ORG],
-    );
-    const porto = second.rows[0]!.id;
+    const second = await addSpace(db.migratorPool, { organizationId: ORG, slug: 'porto' });
+    const porto = second;
     await db.migratorPool.query(
       `INSERT INTO grants (organization_id, space_id, subject_type, subject_id, permission,
                            granted_by, reason)

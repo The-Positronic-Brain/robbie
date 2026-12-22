@@ -1,11 +1,15 @@
 import type {
   AddEntityNameResult,
+  AddSpaceMemberBody,
   AttentionPreferences,
   AudioEvidence,
   AudioEvidenceDetail,
   AudioEvidenceList,
   AuditEntry,
+  ChangePasswordBody,
   ContextPack,
+  CreatePersonBody,
+  CreateSpaceBody,
   CreateUploadBody,
   ClientCommandBatchResult,
   CommandEnvelope,
@@ -18,20 +22,30 @@ import type {
   EntityList,
   EntityNameConflict,
   EntitySummary,
+  LocalSession,
+  LoginBody,
+  ManagedPersonList,
   MergeEntityResult,
   MeResponse,
   MissionSnapshot,
   OpenLoopList,
   Notification,
   NotificationList,
+  PersonList,
   ProblemDetails,
   RenameEntityResult,
   SearchRequest,
   SearchResponse,
+  SetupBody,
+  SetupCode,
+  Space,
+  SpaceMemberList,
+  SpaceRole,
   SplitEntityResult,
   TimelineEntry,
   TranscriptCorrectionResult,
   TranscriptSegment,
+  UpdatePersonBody,
   UploadSession,
 } from '@robbie-brain/contracts';
 
@@ -72,6 +86,45 @@ export function entityNameOwner(error: unknown): { id: string; name: string } | 
   const { entity_id: id, entity_name: name } = error.problem as Partial<EntityNameConflict>;
   return typeof id === 'string' && typeof name === 'string' ? { id, name } : null;
 }
+
+/** Where the server is, before there is anybody to be on it. */
+export interface RobbieServer {
+  baseUrl: string;
+  fetchImpl?: typeof fetch;
+}
+
+async function openSession(server: RobbieServer, path: string, body: unknown) {
+  const send = server.fetchImpl ?? fetch.bind(globalThis);
+  const response = await send(new URL(path, server.baseUrl).toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const parsed: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new RobbieError(
+      (parsed as ProblemDetails | null) ?? {
+        type: 'about:blank',
+        title: 'Request failed',
+        status: response.status,
+      },
+    );
+  }
+  return parsed as LocalSession;
+}
+
+/**
+ * Sign in with a local account (ADR 0026).
+ *
+ * A function and not a method: a `RobbieClient` belongs to somebody in an organization, and this
+ * is how one finds out which. Build the client from `access_token` and `organization_id`.
+ */
+export const login = (server: RobbieServer, body: LoginBody): Promise<LocalSession> =>
+  openSession(server, '/v1/auth/login', body);
+
+/** Choose a password with the code an administrator handed over, and sign in. */
+export const setupAccount = (server: RobbieServer, body: SetupBody): Promise<LocalSession> =>
+  openSession(server, '/v1/auth/setup', body);
 
 export interface RobbieClientOptions {
   baseUrl: string;
@@ -194,6 +247,69 @@ export class RobbieClient {
 
   me(): Promise<MeResponse> {
     return this.#request('GET', '/v1/me');
+  }
+
+  // --- Accounts, people and shared spaces (ADR 0026) ---
+
+  /** Ends the local session this client uses. The token is of no use afterwards. */
+  async logout(): Promise<void> {
+    return this.#request<void>('POST', '/v1/auth/logout');
+  }
+
+  /** A 403 means the current password was wrong; the session is still good. */
+  async changePassword(body: ChangePasswordBody): Promise<void> {
+    return this.#request<void>('POST', '/v1/auth/password', body);
+  }
+
+  /** People one could invite to a space. */
+  async people(): Promise<PersonList> {
+    return this.#request<PersonList>('GET', '/v1/people');
+  }
+
+  async createSpace(body: CreateSpaceBody): Promise<Space & { role: SpaceRole }> {
+    return this.#request('POST', '/v1/spaces', body);
+  }
+
+  async renameSpace(spaceId: string, name: string): Promise<Space & { role: SpaceRole }> {
+    return this.#request('PATCH', `/v1/spaces/${spaceId}`, { name });
+  }
+
+  async spaceMembers(spaceId: string): Promise<SpaceMemberList> {
+    return this.#request<SpaceMemberList>('GET', `/v1/spaces/${spaceId}/members`);
+  }
+
+  async addSpaceMember(spaceId: string, body: AddSpaceMemberBody): Promise<void> {
+    return this.#request<void>('POST', `/v1/spaces/${spaceId}/members`, body);
+  }
+
+  async setSpaceMemberRole(spaceId: string, userId: string, role: SpaceRole): Promise<void> {
+    return this.#request<void>('PATCH', `/v1/spaces/${spaceId}/members/${userId}`, { role });
+  }
+
+  async removeSpaceMember(spaceId: string, userId: string): Promise<void> {
+    return this.#request<void>('DELETE', `/v1/spaces/${spaceId}/members/${userId}`);
+  }
+
+  async leaveSpace(spaceId: string): Promise<void> {
+    return this.#request<void>('POST', `/v1/spaces/${spaceId}/leave`);
+  }
+
+  /** For owners and admins of the organization, from a browser and not a paired device. */
+  async managedPeople(): Promise<ManagedPersonList> {
+    return this.#request<ManagedPersonList>('GET', '/v1/admin/people');
+  }
+
+  /** The setup code in the answer is not available again. */
+  async createPerson(body: CreatePersonBody): Promise<SetupCode> {
+    return this.#request<SetupCode>('POST', '/v1/admin/people', body);
+  }
+
+  async updatePerson(userId: string, body: UpdatePersonBody): Promise<void> {
+    return this.#request<void>('PATCH', `/v1/admin/people/${userId}`, body);
+  }
+
+  async issueSetupCode(userId: string): Promise<SetupCode> {
+    return this.#request<SetupCode>('POST', `/v1/admin/people/${userId}/setup-code`);
   }
 
   // -- missions -------------------------------------------------------------

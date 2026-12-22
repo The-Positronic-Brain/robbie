@@ -42,18 +42,13 @@ services:
       args:
         SERVICE: brain-api
     environment:
-      # NODE_ENV=development, deliberately.
-      #
-      # The only identity provider that exists today is the local dev issuer (spec §30
-      # decision 3, "port-first"), and brain-api refuses to start if that is enabled under
-      # NODE_ENV=production — which is exactly the guard we want. Rather than weaken the
-      # guard, this stack declares what it actually is: a personal/development deployment.
-      #
-      # Going to production means configuring a real OIDC provider (Fase 1: Zitadel),
-      # removing ROBBIE_DEV_ISSUER_SECRET, and setting NODE_ENV=production. The server will
-      # then refuse to start if the dev issuer was left behind.
-      NODE_ENV: development
-      ROBBIE_DEV_ISSUER_SECRET: ${ROBBIE_DEV_ISSUER_SECRET:?set ROBBIE_DEV_ISSUER_SECRET in .env}
+      # Development unless told otherwise, because the dev issuer and `pnpm dev:token` are how the
+      # quick start signs in, and brain-api refuses to start with that issuer under
+      # NODE_ENV=production. That guard is the point: an installation other people use sets
+      # ROBBIE_NODE_ENV=production, leaves ROBBIE_DEV_ISSUER_SECRET empty, and signs in with local
+      # accounts (`pnpm admin:init`, ADR 0026). See docs/people-and-spaces.md.
+      NODE_ENV: ${ROBBIE_NODE_ENV:-development}
+      ROBBIE_DEV_ISSUER_SECRET: ${ROBBIE_DEV_ISSUER_SECRET-}
       ROBBIE_DATABASE_URL: postgres://robbie_app:${ROBBIE_APP_PASSWORD:-change-me-app}@postgres:5432/robbie
       ROBBIE_API_HOST: 0.0.0.0
       ROBBIE_API_PORT: 8080
@@ -64,6 +59,10 @@ services:
       # out of the box, and a deployment that replaces the dev issuer can still keep devices.
       ROBBIE_DEVICE_TOKEN_SECRET: ${ROBBIE_DEVICE_TOKEN_SECRET:-}
       ROBBIE_DEVICE_TOKEN_TTL_SECONDS: ${ROBBIE_DEVICE_TOKEN_TTL_SECONDS:-3600}
+      # The one address allowed to say who it is forwarding for: `web`, below. Not a range,
+      # because everything that reaches the published port arrives from this same network. An
+      # HTTPS proxy of your own is added to the list with a comma (docs/people-and-spaces.md).
+      ROBBIE_TRUSTED_PROXIES: ${ROBBIE_TRUSTED_PROXIES:-${ROBBIE_WEB_PROXY_ADDRESS:-172.30.250.6}}
       ROBBIE_OBJECT_STORE_ROOT: /var/lib/robbie/objects
       ROBBIE_LOG_LEVEL: ${ROBBIE_LOG_LEVEL:-info}
       # How search queries are embedded (ADR 0013). Empty means in-process hashing.
@@ -79,6 +78,7 @@ services:
       ROBBIE_RERANK_TIMEOUT_MS: ${ROBBIE_RERANK_TIMEOUT_MS:-}
     ports:
       - '127.0.0.1:8080:8080'
+    networks: [default, edge]
     volumes:
       - object-store:/var/lib/robbie/objects
     depends_on:
@@ -165,10 +165,21 @@ services:
       # Loopback only, like everything else in the personal profile (§19.4). Remote access
       # goes over a VPN or a reverse proxy in front of this, never by widening the binding.
       - '127.0.0.1:${ROBBIE_WEB_PORT:-8081}:8081'
+    networks:
+      edge:
+        ipv4_address: ${ROBBIE_WEB_PROXY_ADDRESS:-172.30.250.6}
     depends_on:
       brain-api:
         condition: service_started
     restart: unless-stopped
+
+networks:
+  # Between the web proxy and the API only, with a fixed address for the proxy so the API can
+  # tell it from anything else. The highest one, because the API takes the lowest. Change both variables together if the range is taken.
+  edge:
+    ipam:
+      config:
+        - subnet: ${ROBBIE_EDGE_SUBNET:-172.30.250.0/29}
 
 volumes:
   postgres-data:

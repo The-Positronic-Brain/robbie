@@ -12,6 +12,7 @@ export * from './primitives.js';
 export * from './errors.js';
 export * from './journal.js';
 export * from './tenancy.js';
+export * from './accounts.js';
 export * from './devices.js';
 export * from './attention.js';
 export * from './capture.js';

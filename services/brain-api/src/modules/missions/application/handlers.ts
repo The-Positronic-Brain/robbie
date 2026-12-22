@@ -1,5 +1,6 @@
 import type { TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import { requireInSpace } from '../../journal/application/require-in-space.js';
 import { badRequest, conflict, forbidden, notFound } from '../../../platform/problem.js';
 import { canTransition, isTerminal, type MissionState } from '../domain/state-machine.js';
 
@@ -30,6 +31,7 @@ export async function createMissionHandler(
   input: CommandInput<CreateMissionPayload>,
 ): Promise<HandlerOutcome<{ missionId: string; state: string; createdAt: string }>> {
   const { payload } = input;
+  await requireInSpace(client, input, 'intents', payload.intentId);
 
   const { rows } = await client.query<{ id: string; created_at: string }>(
     `INSERT INTO missions (organization_id, space_id, intent_id, title, objective,
@@ -204,6 +206,8 @@ export async function recordDecisionHandler(
   input: CommandInput<RecordDecisionPayload>,
 ): Promise<HandlerOutcome<{ decisionId: string; decidedAt: string }>> {
   const { payload } = input;
+  await requireInSpace(client, input, 'missions', payload.missionId);
+  await requireInSpace(client, input, 'decisions', payload.supersedesDecisionId);
 
   const { rows } = await client.query<{ id: string; decided_at: string }>(
     `INSERT INTO decisions (organization_id, space_id, mission_id, title, statement, rationale,
@@ -303,18 +307,7 @@ export async function createOpenLoopHandler(
 ): Promise<HandlerOutcome<{ openLoopId: string }>> {
   const { payload } = input;
 
-  // A loop may only point at a mission that lives in the same space and that this caller can
-  // read (RLS applies to this query). Otherwise the loop would carry a link into a space its
-  // readers may not see. 404 rather than 400, so an unreadable mission and a nonexistent one are
-  // indistinguishable (§8.4).
-  if (payload.missionId !== undefined) {
-    const { rows: linked } = await client.query(
-      `SELECT 1 FROM missions
-        WHERE id = $1 AND space_id = $2 AND organization_id = $3 AND deleted_at IS NULL`,
-      [payload.missionId, input.spaceId, input.organizationId],
-    );
-    if (!linked[0]) throw notFound();
-  }
+  await requireInSpace(client, input, 'missions', payload.missionId);
 
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO open_loops (organization_id, space_id, mission_id, question, loop_type,
@@ -549,6 +542,8 @@ export async function recordOutcomeHandler(
   input: CommandInput<RecordOutcomePayload>,
 ): Promise<HandlerOutcome<{ outcomeId: string }>> {
   const { payload } = input;
+  await requireInSpace(client, input, 'missions', payload.missionId);
+  await requireInSpace(client, input, 'decisions', payload.decisionId);
 
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO outcomes (organization_id, space_id, mission_id, decision_id, statement,

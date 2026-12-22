@@ -9,6 +9,8 @@
  * The two implementations must agree. `tests/rls/permission-parity.test.ts` asserts that by
  * evaluating both over the same matrix — if this table and the SQL ever drift, that test
  * fails rather than one layer silently becoming more permissive than the other.
+ *
+ * An organization role is absent on purpose: it grants nothing on a space (ADR 0026).
  */
 
 export type SpaceRole = 'owner' | 'editor' | 'contributor' | 'reader';
@@ -44,9 +46,4 @@ export function spaceRoleLevel(role: string): number {
 
 export function spaceRoleSatisfies(role: string, permission: string): boolean {
   return spaceRoleLevel(role) >= permissionLevel(permission);
-}
-
-/** Spec §7.4 — organization owners and admins reach every space in their organization. */
-export function organizationRoleGrantsSpaceAccess(role: string): boolean {
-  return role === 'owner' || role === 'admin';
 }

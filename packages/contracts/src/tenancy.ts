@@ -63,6 +63,8 @@ export const User = Type.Object({
   id: Uuid,
   display_name: Type.String(),
   email: Type.Union([Type.String({ format: 'email' }), Type.Null()]),
+  /** The local account's name (ADR 0026). Null for somebody who signs in through OIDC. */
+  username: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   created_at: Timestamp,
 });
 export type User = Static<typeof User>;

@@ -76,7 +76,6 @@ export {
   permissionLevel,
   spaceRoleLevel,
   spaceRoleSatisfies,
-  organizationRoleGrantsSpaceAccess,
   type SpaceRole,
   type OrganizationRole,
   type PermissionVerb,
@@ -109,3 +108,15 @@ export {
   deriveNoteTitle,
   sanitizeModelTitle,
 } from './note-title.js';
+export {
+  LOCAL_ISSUER,
+  MIN_PASSWORD_LENGTH,
+  generateSessionToken,
+  generateSetupCode,
+  hashPassword,
+  hashSessionToken,
+  hashSetupCode,
+  isLongEnough,
+  isSessionToken,
+  verifyPassword,
+} from './accounts.js';

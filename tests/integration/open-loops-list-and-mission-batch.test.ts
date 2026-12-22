@@ -13,6 +13,7 @@ import {
   transitionMissionHandler,
 } from '../../services/brain-api/src/modules/missions/application/handlers.js';
 import { startTestDatabase, type TestDatabase } from '../helpers/database.js';
+import { addSpace } from '../helpers/spaces.js';
 
 /**
  * `GET /v1/open-loops` and the mission commands in the offline batch (ADR 0023 addendum).
@@ -173,12 +174,8 @@ beforeAll(async () => {
   });
   agentToken = token.json().access_token;
 
-  const second = await db.migratorPool.query<{ id: string }>(
-    `INSERT INTO spaces (organization_id, slug, name, kind)
-     VALUES ($1,'porto','Porto','project') RETURNING id`,
-    [ORG],
-  );
-  otherSpace = second.rows[0]!.id;
+  const second = await addSpace(db.migratorPool, { organizationId: ORG, slug: 'porto' });
+  otherSpace = second;
 }, 240_000);
 
 afterAll(async () => {

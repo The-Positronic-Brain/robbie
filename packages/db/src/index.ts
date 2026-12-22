@@ -16,6 +16,14 @@ export {
 export { migrateUp, migrateDown, migrationStatus, discoverMigrations } from './migrate.js';
 export { seed, SEED, DEV_ISSUER, DEV_CLIENT_SECRET } from './seed.js';
 export {
+  AdminError,
+  initializeInstallation,
+  listAdministrators,
+  recoverAdministrator,
+  type Administrator,
+  type Initialized,
+} from './admin.js';
+export {
   TITLE_SOURCE_CHARS,
   applyDerivedTitle,
   refreshDerivedTitle,

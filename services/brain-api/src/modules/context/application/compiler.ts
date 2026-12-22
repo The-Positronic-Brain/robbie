@@ -479,6 +479,18 @@ export async function compileContext(
       ...(ctx.servicePrincipalId ? { servicePrincipalId: ctx.servicePrincipalId } : {}),
     },
     async (client) => {
+      // The pack is filed under the spaces it was compiled from, and whoever cannot read every
+      // one of them cannot read it (migration 0032). So the spaces recorded are the ones this
+      // caller can reach, not the ones they typed: filing it under somebody else's would both
+      // fail and tell them the space is there.
+      const reachable = await client.query<{ id: string }>(
+        `SELECT s.id FROM unnest($1::uuid[]) WITH ORDINALITY AS s(id, position)
+          WHERE app_can_access_space(s.id, 'read') ORDER BY s.position`,
+        [request.space_ids],
+      );
+      const spaceIds = reachable.rows.map((row) => row.id);
+      if (spaceIds.length === 0) throw notFound();
+
       /**
        * The mission's revision is the journal position it was last touched at — the highest
        * event sequence carrying this mission_id.
@@ -522,7 +534,7 @@ export async function compileContext(
         consumerType: request.consumer.type,
         consumerModel: request.consumer.model ?? null,
         task: request.task ?? null,
-        spaceIds: request.space_ids,
+        spaceIds,
         policyRevision,
         maxTokens,
         format,
@@ -645,9 +657,9 @@ export async function compileContext(
          RETURNING id`,
         [
           ctx.organizationId,
-          request.space_ids[0],
+          spaceIds[0],
           request.mission_id,
-          request.space_ids,
+          spaceIds,
           request.consumer.type,
           request.consumer.model ?? null,
           JSON.stringify(request.consumer.capabilities ?? []),
@@ -674,7 +686,7 @@ export async function compileContext(
         [
           requestRow.rows[0]!.id,
           ctx.organizationId,
-          request.space_ids[0],
+          spaceIds[0],
           request.mission_id,
           revision,
           cacheKey,
@@ -699,7 +711,7 @@ export async function compileContext(
           [
             compilationId,
             ctx.organizationId,
-            request.space_ids[0],
+            spaceIds[0],
             item.section,
             item.objectType,
             item.objectId,

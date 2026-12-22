@@ -37,6 +37,9 @@ export class DevIssuerProvider implements IdentityProvider {
 
     if (!payload.sub) throw new Error('Token has no subject claim');
     if (!payload.exp) throw new Error('Token has no expiry claim');
+    // Worker tokens are signed with the same key in development. One must not be read as a
+    // person whose subject happens to be the worker's client id (§7.5).
+    if (payload.principal_type !== undefined) throw new Error("Not a person's token");
 
     const deviceId = typeof payload.device_id === 'string' ? payload.device_id : null;
     const email = typeof payload.email === 'string' ? payload.email : null;

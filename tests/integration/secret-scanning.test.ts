@@ -22,23 +22,27 @@ const GITHUB = ['ghp_', 'a'.repeat(36)].join('');
 const ANTHROPIC = ['sk-ant-', 'api03-', 'x'.repeat(30)].join('');
 
 async function capture(text: string): Promise<string> {
-  return withTenantTransaction(db.appPool, tenant, async (client) => {
+  const evidenceId = await withTenantTransaction(db.appPool, tenant, async (client) => {
     const ev = await client.query<{ id: string }>(
       `INSERT INTO evidence (organization_id, space_id, kind, title, ingest_state)
        VALUES ($1,$2,'text','note','stored') RETURNING id`,
       [ORG, SPACE],
     );
-    const evidenceId = ev.rows[0]!.id;
+    const id = ev.rows[0]!.id;
     // The capture command normally creates this; the indexing handler reads it for its event.
     await client.query(
       `INSERT INTO aggregate_versions (organization_id, aggregate_type, aggregate_id, version)
        VALUES ($1,'evidence',$2,1)`,
-      [ORG, evidenceId],
+      [ORG, id],
     );
     await client.query(
       `INSERT INTO evidence_versions (evidence_id, version, text_content) VALUES ($1,1,$2)`,
-      [evidenceId, text],
+      [id, text],
     );
+    return id;
+  });
+  // As brain-worker runs it: its own role, and no user.
+  await withTenantTransaction(db.workerPool, { ...tenant, userId: null }, async (client) => {
     await captureIndexHandler(client, {
       id: crypto.randomUUID(),
       organizationId: ORG,
@@ -49,8 +53,8 @@ async function capture(text: string): Promise<string> {
       maxAttempts: 3,
       traceId: null,
     });
-    return evidenceId;
   });
+  return evidenceId;
 }
 
 beforeAll(async () => {

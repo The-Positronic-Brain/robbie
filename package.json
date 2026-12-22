@@ -24,6 +24,8 @@
     "db:migrate:down": "tsx --env-file-if-exists=.env packages/db/src/cli.ts down",
     "db:status": "tsx --env-file-if-exists=.env packages/db/src/cli.ts status",
     "db:seed": "tsx --env-file-if-exists=.env packages/db/src/cli.ts seed",
+    "admin:init": "tsx --env-file-if-exists=.env packages/db/src/admin-cli.ts init",
+    "admin:recover": "tsx --env-file-if-exists=.env packages/db/src/admin-cli.ts recover",
     "openapi:generate": "tsx --env-file-if-exists=.env services/brain-api/src/openapi-cli.ts > docs/openapi.json",
     "openapi:check": "tsx --env-file-if-exists=.env services/brain-api/src/openapi-cli.ts | diff -u docs/openapi.json - && echo 'openapi.json is up to date'",
     "up": "docker compose --env-file .env -f infra/compose/docker-compose.yml up -d",

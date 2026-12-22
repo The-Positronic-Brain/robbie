@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { withSystemTransaction } from '@robbie-brain/db';
+import { hashSessionToken } from '@robbie-brain/domain';
 import type { PrincipalResolver, VerifiedToken } from '../application/identity-provider.js';
 import type { Principal } from '../domain/principal.js';
 
@@ -77,6 +78,32 @@ export class SqlPrincipalResolver implements PrincipalResolver {
         deviceId: session.deviceId,
         issuer: row.issuer,
         subject: row.subject,
+      };
+    });
+  }
+
+  /** Resolve a local session via `resolve_local_session` (migration 0032). */
+  async resolveLocalSession(
+    token: string,
+  ): Promise<{ principal: Principal; sessionId: string } | null> {
+    return withSystemTransaction(this.#pool, async (client) => {
+      const { rows } = await client.query<{
+        user_id: string;
+        session_id: string;
+        issuer: string;
+        subject: string;
+      }>('SELECT * FROM resolve_local_session($1)', [hashSessionToken(token)]);
+      const row = rows[0];
+      if (!row) return null;
+      return {
+        sessionId: row.session_id,
+        principal: {
+          kind: 'user',
+          userId: row.user_id,
+          deviceId: null,
+          issuer: row.issuer,
+          subject: row.subject,
+        },
       };
     });
   }

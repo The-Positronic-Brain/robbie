@@ -1,5 +1,6 @@
 import type { TenantClient } from '@robbie-brain/db';
 import type { CommandInput, HandlerOutcome } from '../../journal/application/command-bus.js';
+import { requireInSpace } from '../../journal/application/require-in-space.js';
 import { badRequest } from '../../../platform/problem.js';
 
 /**
@@ -47,23 +48,23 @@ export async function createAudioCaptureHandler(
     throw badRequest('An audio capture requires a stored object and its media type.');
   }
 
+  await requireInSpace(client, input, 'missions', payload.missionId);
+
   const sensitivity = payload.sensitivity ?? 'internal';
 
   /**
    * The object row, if this content is new to the space.
    *
    * Deduplication is scoped to the space and never global (ADR 0009): two organizations
-   * holding identical bytes must not be able to learn that about each other, and a global
-   * `objects` primary key would make that discoverable through a conflict. The primary key is
-   * the hash alone, so `ON CONFLICT DO NOTHING` plus an RLS-filtered read is what keeps the
-   * two facts apart — a row that exists in another tenant is invisible here, and inserting
-   * over it is a no-op rather than an error that reveals it.
+   * holding identical bytes must not be able to learn that about each other, and neither must
+   * two people of one. The primary key is therefore the space and the hash (migration 0032).
+   * It used to be the hash alone, and whoever came second had a note with no recording behind it.
    */
   await client.query(
     `INSERT INTO objects (content_hash, organization_id, space_id, byte_size, media_type,
                           storage_backend, storage_key)
      VALUES ($1,$2,$3,$4,$5,'filesystem',$1)
-     ON CONFLICT (content_hash) DO NOTHING`,
+     ON CONFLICT (space_id, content_hash) DO NOTHING`,
     [payload.contentHash, input.organizationId, input.spaceId, payload.byteSize, payload.mediaType],
   );
 

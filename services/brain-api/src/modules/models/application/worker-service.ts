@@ -274,7 +274,7 @@ export async function resolveJobInput(
       }>(
         `SELECT o.content_hash, o.media_type, o.byte_size
          FROM evidence e
-         JOIN objects o ON o.content_hash = e.content_hash
+         JOIN objects o ON o.space_id = e.space_id AND o.content_hash = e.content_hash
          WHERE e.id = $1 AND e.kind = 'audio' AND e.deleted_at IS NULL AND o.deleted_at IS NULL`,
         [evidenceId],
       );
@@ -358,8 +358,10 @@ export async function completeJob(
     );
     await withSystemTransaction(pool, async (client) => {
       await holdJobLease(client, job, worker.servicePrincipalId);
-      await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+      await client.query('SELECT finish_ai_job($1,$2,$3,true,false,NULL,NULL,$4,$5,$6,$7::jsonb)', [
         job.id,
+        worker.servicePrincipalId,
+        job.attempts,
         completion.modelId ?? null,
         completion.promptVersion ?? null,
         completion.durationMs ?? null,
@@ -388,8 +390,10 @@ export async function completeJob(
     );
     await withSystemTransaction(pool, async (client) => {
       await holdJobLease(client, job, worker.servicePrincipalId);
-      await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+      await client.query('SELECT finish_ai_job($1,$2,$3,true,false,NULL,NULL,$4,$5,$6,$7::jsonb)', [
         job.id,
+        worker.servicePrincipalId,
+        job.attempts,
         completion.modelId ?? null,
         completion.promptVersion ?? null,
         completion.durationMs ?? null,
@@ -419,8 +423,10 @@ export async function completeJob(
     );
     await withSystemTransaction(pool, async (client) => {
       await holdJobLease(client, job, worker.servicePrincipalId);
-      await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+      await client.query('SELECT finish_ai_job($1,$2,$3,true,false,NULL,NULL,$4,$5,$6,$7::jsonb)', [
         job.id,
+        worker.servicePrincipalId,
+        job.attempts,
         completion.modelId ?? null,
         completion.promptVersion ?? null,
         completion.durationMs ?? null,
@@ -522,8 +528,10 @@ export async function completeJob(
     // G08 — one row per attempt, recording which model and prompt produced what. Vectors are
     // not kept here: they are large, and the accepted ones already live in segment_embeddings.
     await holdJobLease(client, job, worker.servicePrincipalId);
-    await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+    await client.query('SELECT finish_ai_job($1,$2,$3,true,false,NULL,NULL,$4,$5,$6,$7::jsonb)', [
       job.id,
+      worker.servicePrincipalId,
+      job.attempts,
       completion.modelId ?? null,
       completion.promptVersion ?? null,
       completion.durationMs ?? null,
@@ -796,8 +804,10 @@ async function applyTranscribeResult(
 
   await withSystemTransaction(pool, async (client) => {
     await holdJobLease(client, job, worker.servicePrincipalId);
-    await client.query('SELECT finish_ai_job($1,true,false,NULL,NULL,$2,$3,$4,$5::jsonb)', [
+    await client.query('SELECT finish_ai_job($1,$2,$3,true,false,NULL,NULL,$4,$5,$6,$7::jsonb)', [
       job.id,
+      worker.servicePrincipalId,
+      job.attempts,
       completion.modelId ?? null,
       completion.promptVersion ?? null,
       completion.durationMs ?? null,
@@ -852,8 +862,10 @@ async function recordFailure(
 ): Promise<{ accepted: false }> {
   await withSystemTransaction(pool, async (client) => {
     await holdJobLease(client, job, _worker.servicePrincipalId);
-    await client.query('SELECT finish_ai_job($1,false,$2,$3,$4,NULL,NULL,NULL,NULL)', [
+    await client.query('SELECT finish_ai_job($1,$2,$3,false,$4,$5,$6,NULL,NULL,NULL,NULL)', [
       job.id,
+      _worker.servicePrincipalId,
+      job.attempts,
       retryable,
       errorCode,
       message.slice(0, 2000),

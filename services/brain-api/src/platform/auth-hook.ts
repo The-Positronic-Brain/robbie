@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { withSystemTransaction } from '@robbie-brain/db';
+import { isSessionToken } from '@robbie-brain/domain';
 import type {
   IdentityProvider,
   PrincipalResolver,
@@ -23,7 +24,8 @@ import { badRequest, forbidden, unauthenticated } from './problem.js';
  * denial and is far harder to detect in an audit.
  */
 export function createAuthHook(options: {
-  identityProvider: IdentityProvider;
+  /** Absent when only local accounts and devices sign in (ADR 0026). */
+  identityProvider?: IdentityProvider;
   principalResolver: PrincipalResolver;
   pool: Pool;
   /**
@@ -42,7 +44,8 @@ export function createAuthHook(options: {
     const raw = header.slice('Bearer '.length).trim();
 
     /*
-     * Two credentials reach step 1, and which one this is decided by the token's own issuer.
+     * Three credentials reach step 1. A local session's token says what it is by its prefix and
+     * is not a JWT; which of the other two this is, is decided by the token's own issuer.
      *
      * The unverified issuer is safe to read here because nothing is trusted on the strength of
      * it: it only chooses which verifier gets to reject the token. Both paths end at the same
@@ -52,7 +55,12 @@ export function createAuthHook(options: {
     const viaDevice = options.deviceSessions?.owns(raw) === true;
 
     let principal;
-    if (viaDevice) {
+    if (isSessionToken(raw)) {
+      const session = await options.principalResolver.resolveLocalSession(raw);
+      if (!session) throw unauthenticated('This session has ended. Sign in again.');
+      principal = session.principal;
+      request.ctx.localSessionId = session.sessionId;
+    } else if (viaDevice) {
       let session;
       try {
         session = await options.deviceSessions!.verify(raw);
@@ -66,6 +74,7 @@ export function createAuthHook(options: {
         throw unauthenticated('This device is no longer able to authenticate.');
       }
     } else {
+      if (!options.identityProvider) throw unauthenticated('Token is not valid.');
       let verified;
       try {
         verified = await options.identityProvider.verify(raw);

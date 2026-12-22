@@ -123,7 +123,7 @@ export async function resolveAudioObject(
     }>(
       `SELECT o.content_hash, o.media_type, o.byte_size
        FROM evidence e
-       JOIN objects o ON o.content_hash = e.content_hash
+       JOIN objects o ON o.space_id = e.space_id AND o.content_hash = e.content_hash
        WHERE e.id = $1 AND e.kind = 'audio' AND e.deleted_at IS NULL AND o.deleted_at IS NULL`,
       [evidenceId],
     );

@@ -73,3 +73,16 @@ it('has_space_permission pins its search_path (spec §8.3)', async () => {
     expect(fn.config?.join(','), `${fn.proname} must pin search_path`).toContain('search_path=');
   }
 });
+
+it('every SECURITY DEFINER function searches pg_temp last', async () => {
+  // Unlisted, pg_temp is searched FIRST for tables, and any role may create a temporary "users".
+  const { rows } = await db.migratorPool.query<{ name: string; path: string | null }>(
+    `SELECT p.oid::regprocedure::text AS name,
+            (SELECT c FROM unnest(p.proconfig) c WHERE c LIKE 'search_path=%') AS path
+       FROM pg_proc p
+      WHERE p.prosecdef AND p.pronamespace = 'public'::regnamespace
+        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')`,
+  );
+  expect(rows.length).toBeGreaterThan(40);
+  expect(rows.filter((fn) => fn.path !== 'search_path=pg_catalog, public, pg_temp')).toEqual([]);
+});

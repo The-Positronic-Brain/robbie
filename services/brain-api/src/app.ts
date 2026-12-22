@@ -1,7 +1,8 @@
 import Fastify, { type FastifyError, type FastifyInstance, type RouteOptions } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie-brain/db';
+import { withSystemTransaction, withTenantTransaction } from '@robbie-brain/db';
+import { LOCAL_ISSUER } from '@robbie-brain/domain';
 import { RealtimeTicketRequest, RealtimeTicketResponse } from '@robbie-brain/contracts';
 import type { ApiConfig } from './platform/config.js';
 import { ProblemError, forbidden } from './platform/problem.js';
@@ -10,7 +11,7 @@ import { createAuthHook } from './platform/auth-hook.js';
 import { DevIssuerProvider } from './modules/identity/infrastructure/dev-issuer.js';
 import { SqlPrincipalResolver } from './modules/identity/infrastructure/principal-resolver.js';
 import type { IdentityProvider } from './modules/identity/application/identity-provider.js';
-import { Broadcaster } from './modules/journal/infrastructure/broadcaster.js';
+import { Broadcaster, type Authorize } from './modules/journal/infrastructure/broadcaster.js';
 import { RealtimeTickets } from './modules/journal/application/realtime-tickets.js';
 import { registerRoutes } from './routes/index.js';
 import { buildQueryEmbedder } from './modules/retrieval/infrastructure/query-embedder.js';
@@ -21,7 +22,13 @@ import { registerVoiceRoutes } from './routes/voice.js';
 import { registerClientCommandRoutes } from './routes/client-commands.js';
 import { registerDeviceAuthRoutes, registerDeviceRoutes } from './routes/devices.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
-import { DeviceSessions } from './modules/identity/application/device-sessions.js';
+import { registerAccountAuthRoutes, registerAccountRoutes } from './routes/accounts.js';
+import {
+  DEVICE_SESSION_ISSUER,
+  DeviceSessions,
+} from './modules/identity/application/device-sessions.js';
+import { LocalAccounts } from './modules/identity/application/local-accounts.js';
+import { sqlRefusal } from './platform/sql-refusal.js';
 import { FilesystemObjectStore, type ObjectStore } from './platform/object-store.js';
 
 export interface BuildOptions {
@@ -40,31 +47,36 @@ export interface BuildOptions {
 export interface BuiltApp {
   app: FastifyInstance;
   broadcaster: Broadcaster;
-  identityProvider: IdentityProvider;
+  /** Null when people sign in only with local accounts (ADR 0026). */
+  identityProvider: IdentityProvider | null;
   realtimeTickets: RealtimeTickets;
   store: ObjectStore;
   /** Present when device credentials are configured (spec §7.5); tests mint tokens with it. */
   deviceSessions: DeviceSessions | null;
 }
 
+/** How often open change streams are checked with nothing having happened. */
+const STREAM_SWEEP_MS = 60_000;
+
 export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   const { config, pool } = options;
 
   const identityProvider =
     options.identityProvider ??
-    (() => {
-      if (!config.devIssuerSecret) {
-        throw new Error(
-          'No identity provider configured. Set ROBBIE_DEV_ISSUER_SECRET for local ' +
-            'development, or supply an OIDC provider adapter (spec §7.5).',
-        );
-      }
-      return new DevIssuerProvider({
-        issuer: config.oidcIssuer,
-        audience: config.oidcAudience,
-        secret: config.devIssuerSecret,
-      });
-    })();
+    (config.devIssuerSecret
+      ? new DevIssuerProvider({
+          issuer: config.oidcIssuer,
+          audience: config.oidcAudience,
+          secret: config.devIssuerSecret,
+        })
+      : null);
+  // An identity is an issuer and a subject. A provider calling itself by one of our own names
+  // could vouch for any local account.
+  if (identityProvider && [LOCAL_ISSUER, DEVICE_SESSION_ISSUER].includes(identityProvider.issuer)) {
+    throw new Error(
+      `An identity provider cannot use the reserved issuer ${identityProvider.issuer}.`,
+    );
+  }
 
   const app = Fastify({
     logger: {
@@ -82,6 +94,9 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       },
     },
     genReqId: () => crypto.randomUUID(),
+    // Whose X-Forwarded-For is believed when working out `request.ip`, which the limits on
+    // signing in are counted by. Nobody's unless named: the header is the caller's to write.
+    trustProxy: config.trustedProxies?.length ? config.trustedProxies : false,
     // Reject unknown body fields rather than ignoring them: a typo'd field name that is
     // silently dropped is how a client thinks it set `sensitivity` and did not.
     ajv: { customOptions: { removeAdditional: false, allErrors: true } },
@@ -93,7 +108,26 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
 
   await app.register(websocket);
 
-  const broadcaster = new Broadcaster();
+  const authorizeStream: Authorize = (subscriber) =>
+    withSystemTransaction(pool, async (client) => {
+      const { rows } = await client.query<{ spaces: string[] | null }>(
+        'SELECT realtime_scope($1, $2, $3::uuid[], $4, $5) AS spaces',
+        [
+          subscriber.userId,
+          subscriber.organizationId,
+          [...subscriber.spaceIds],
+          subscriber.sessionId ?? null,
+          subscriber.deviceId ?? null,
+        ],
+      );
+      return rows[0]?.spaces ?? null;
+    });
+  const broadcaster = new Broadcaster(authorizeStream);
+  // For what ends without a request to this process: a session reaching its limit, or the
+  // command line on the server.
+  const sweep = setInterval(() => void broadcaster.recheck(), STREAM_SWEEP_MS);
+  sweep.unref();
+  app.addHook('onClose', async () => clearInterval(sweep));
   const realtimeTickets = new RealtimeTickets();
   // ADR 0009 — the filesystem backend for the personal profile. The S3 one is the VPS
   // profile, and nothing above this line knows which is in use.
@@ -116,8 +150,10 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       })
     : null;
 
+  const accounts = new LocalAccounts(pool);
+
   const authenticate = createAuthHook({
-    identityProvider,
+    ...(identityProvider ? { identityProvider } : {}),
     principalResolver,
     pool,
     ...(deviceSessions ? { deviceSessions } : {}),
@@ -128,8 +164,11 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
   });
 
   // RFC 9457 for every error, including validation failures Fastify raises itself.
-  app.setErrorHandler((error: FastifyError, request, reply) => {
+  app.setErrorHandler((raised: FastifyError, request, reply) => {
+    const error = sqlRefusal(raised) ?? raised;
     if (error instanceof ProblemError) {
+      const wait = error.problem.retry_after_seconds;
+      if (wait !== undefined) void reply.header('retry-after', String(wait));
       void reply
         .code(error.problem.status)
         .type('application/problem+json')
@@ -194,7 +233,8 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       await registerVoiceRoutes(scoped, { pool, store, broadcaster });
       await registerClientCommandRoutes(scoped, { pool, broadcaster });
       await registerNotificationRoutes(scoped, { pool });
-      await registerDeviceRoutes(scoped, { pool });
+      await registerDeviceRoutes(scoped, { pool, broadcaster });
+      await registerAccountRoutes(scoped, { pool, accounts, broadcaster });
     },
     { prefix: '' },
   );
@@ -209,7 +249,9 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
     await registerDeviceAuthRoutes(app, { pool, deviceSessions });
   }
 
-  await registerRealtime(app, { broadcaster, realtimeTickets });
+  await registerAccountAuthRoutes(app, { accounts, broadcaster });
+
+  await registerRealtime(app, { broadcaster, realtimeTickets, authorize: authorizeStream });
 
   return { app, broadcaster, identityProvider, realtimeTickets, store, deviceSessions };
 }
@@ -264,6 +306,10 @@ async function registerRealtimeTickets(
         userId: principal.userId,
         organizationId,
         spaceIds: permitted,
+        ...(request.ctx.localSessionId ? { sessionId: request.ctx.localSessionId } : {}),
+        ...(request.ctx.viaDeviceSession && principal.deviceId
+          ? { deviceId: principal.deviceId }
+          : {}),
       });
 
       reply.code(201);
@@ -286,7 +332,7 @@ async function registerRealtimeTickets(
  */
 async function registerRealtime(
   app: FastifyInstance,
-  deps: { broadcaster: Broadcaster; realtimeTickets: RealtimeTickets },
+  deps: { broadcaster: Broadcaster; realtimeTickets: RealtimeTickets; authorize: Authorize },
 ): Promise<void> {
   app.get('/v1/realtime', { websocket: true }, async (socket, request) => {
     const url = new URL(request.url, 'http://localhost');
@@ -313,7 +359,16 @@ async function registerRealtime(
       return;
     }
 
-    const permitted = new Set(scope.spaceIds);
+    // Seconds may have passed since the ticket was issued, and access can end in any of them.
+    const readable = await deps.authorize({ ...scope, spaceIds: new Set(scope.spaceIds) });
+    if (!readable?.length) {
+      close(4401, 'ticket is not valid');
+      return;
+    }
+    // The client may have gone while that was asked. Its close event has then already fired.
+    if (socket.readyState !== socket.OPEN) return;
+
+    const permitted = new Set(readable);
     const organizationId = scope.organizationId;
 
     const unsubscribe = deps.broadcaster.subscribe(crypto.randomUUID(), {
@@ -322,6 +377,9 @@ async function registerRealtime(
       // their own sockets, and not everyone who can read the space it happens to mention.
       userId: scope.userId,
       spaceIds: permitted,
+      ...(scope.sessionId ? { sessionId: scope.sessionId } : {}),
+      ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
+      close: () => close(4401, 'access has ended'),
       send: (change) => socket.send(JSON.stringify({ type: 'change', ...change })),
     });
 

@@ -57,8 +57,9 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
     },
     async (request) => {
       const { user, organizationId } = requireUser(request);
+      const scope = { userId: user.userId, organizationId, spaceIds: [] };
 
-      return withSystemTransaction(pool, async (client) => {
+      return withTenantTransaction(pool, scope, async (client) => {
         const userRow = await client.query<{
           id: string;
           display_name: string;
@@ -67,6 +68,11 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
           (request.ctx.principal as { issuer: string }).issuer,
           (request.ctx.principal as { subject: string }).subject,
         ]);
+
+        const account = await client.query<{ username: string | null }>(
+          'SELECT username FROM users WHERE id = $1',
+          [user.userId],
+        );
 
         const orgs = await client.query('SELECT * FROM list_user_organizations($1)', [user.userId]);
         const spaces = await client.query('SELECT * FROM list_user_spaces($1, $2)', [
@@ -82,6 +88,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
             id: me.id,
             display_name: me.display_name,
             email: me.email,
+            username: account.rows[0]?.username ?? null,
             created_at: new Date().toISOString(),
           },
           device_id: user.deviceId,
