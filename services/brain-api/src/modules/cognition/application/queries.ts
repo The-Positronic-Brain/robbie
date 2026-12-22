@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction, type TenantClient } from '@robbie-brain/db';
+import { withTenantTransaction, type TenantClient, type TenantContext } from '@robbie-brain/db';
 import { nearlyIdenticalNames } from '@robbie-brain/domain';
 import type { ClaimProvenance } from '@robbie-brain/contracts';
 import { notFound } from '../../../platform/problem.js';
@@ -60,7 +60,7 @@ const CORRECTED_SOURCE_JOIN = `
  */
 export async function getClaimProvenance(
   pool: Pool,
-  ctx: QueryContext,
+  ctx: TenantContext,
   claimId: string,
 ): Promise<ClaimProvenance> {
   return withTenantTransaction(pool, ctx, async (client) => {
@@ -68,7 +68,7 @@ export async function getClaimProvenance(
       `SELECT c.id, c.organization_id, c.space_id, c.mission_id, c.statement, c.claim_type,
               c.review_state, c.confidence, c.sensitivity, c.superseded_by, c.retracted_at,
               c.retraction_reason, c.needs_review_reason, c.needs_review_since, c.source_type,
-              c.model_id, c.created_at, c.updated_at,
+              c.model_id, c.created_at, c.updated_at, agent_author(c.created_by_sp) AS agent,
               ${CORRECTED_SOURCE_COLUMNS}
        FROM claims c
        ${CORRECTED_SOURCE_JOIN}
@@ -156,7 +156,7 @@ export async function listClaimsForReview(
     const { rows } = await client.query<Record<string, unknown>>(
       `SELECT c.id, c.space_id, c.mission_id, c.statement, c.claim_type, c.review_state,
               c.confidence, c.source_type, c.model_id, c.needs_review_reason,
-              c.needs_review_since, c.created_at,
+              c.needs_review_since, c.created_at, agent_author(c.created_by_sp) AS agent,
               (SELECT count(*) FROM claim_support s
                 WHERE s.claim_id = c.id AND s.support_type = 'supports'
                   AND s.deleted_at IS NULL) AS support_count,

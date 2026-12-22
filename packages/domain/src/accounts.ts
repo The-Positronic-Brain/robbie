@@ -120,3 +120,14 @@ export function isSessionToken(token: string): boolean {
 export function hashSessionToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
+
+/** The same for the token of an agent (ADR 0029): it names no person, and says so at a glance. */
+export const AGENT_TOKEN_PREFIX = 'rba_';
+
+export function generateAgentToken(): string {
+  return AGENT_TOKEN_PREFIX + randomBytes(32).toString('base64url');
+}
+
+export function isAgentToken(token: string): boolean {
+  return token.startsWith(AGENT_TOKEN_PREFIX);
+}

@@ -10,6 +10,9 @@
  * That distinction is the whole reason it is safe. A `context.md` that were authoritative
  * would be a second source of truth living in a git repository, drifting from the server and
  * from every other client.
+ *
+ * It is the person's own tool: it acts with their token, and so does whoever is given that token. An
+ * agent gets an identity of its own and the MCP server instead (ADR 0029, docs/agents.md).
  */
 
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -77,6 +80,9 @@ const USAGE = `brain — Robbie CLI (spec §14.3)
   brain decision record --space <id> --mission <id> --title "..." --statement "..."
 
 Environment: ROBBIE_API_URL, ROBBIE_TOKEN, ROBBIE_ORGANIZATION_ID
+
+ROBBIE_TOKEN is yours (or your device's). An agent that holds it IS you: what it writes counts as
+said and decided by you. Give an agent its own token and the MCP server instead (docs/agents.md).
 `;
 
 /**

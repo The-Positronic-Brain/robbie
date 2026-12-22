@@ -220,6 +220,7 @@ export async function applyExtraction(
     organizationId: job.organization_id,
     spaceId: job.space_id,
     actor: { type: 'service_principal' as const, id: worker.servicePrincipalId },
+    ofJob: true,
   };
 
   try {

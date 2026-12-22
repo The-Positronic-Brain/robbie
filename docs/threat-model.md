@@ -38,6 +38,12 @@ reword only its own proposals (ADR 0023, addendum). Closing or reopening a missi
 open loop, are a person's acts too: an agent gets 403 on a terminal mission transition, and its
 answer to an open loop is stored as a proposal that leaves the loop open (ADR 0023, second addendum).
 
+A third gap, found on 2026-12-22, was under all of these: the documented MCP setup gave the agent a device
+credential, so the server took it for its person and none of the refusals above applied. An agent now has
+an identity of its own that reaches eight routes, in the spaces its person names, and the MCP server
+starts with nothing else (ADR 0029). Withdrawing its own proposal no longer puts in doubt a claim a person
+settled on top of it.
+
 ADR 0028 gave a model's result its first way to make something leave the review queue: the new
 reading of a note a person corrected can replace an undecided proposal of the reading before it. The
 suite holds it to that. It cannot touch an accepted claim, a person's or another agent's proposal, or
@@ -77,6 +83,12 @@ Stated plainly, because an unstated gap reads as an oversight.
   the schema or the policies, or read password hashes in bulk, session tokens or setup codes. Functions
   that take a user id refuse any but the current one once there is a current one, which catches a
   mistake and not an attacker (migration 0032).
+- **An agent that holds its person's credential.** A session or a device credential given to an agent makes
+  it that person, and the server cannot tell. The same goes for an agent that runs on the person's machine
+  as their user and takes the token from the browser or the shell. ADR 0029 gives it no reason to need one;
+  it cannot keep it from taking one.
+- **A person who accepts without reading.** Proposals say which agent made them and for whom. Nothing makes
+  anybody look.
 - **An eavesdropper on the local network.** The server speaks HTTP. Passwords and tokens are as
   private as whatever is put in front of it.
 - **Traffic analysis.** Request timing and sizes may reveal activity patterns.
@@ -130,6 +142,8 @@ Verified properties include:
 - a user with another tenant's exact UUID still gets nothing;
 - an agent acts only through a grant naming it, never by inheriting its owner's permissions,
   and goes inert the moment that grant is revoked;
+- a person's agent has the lower of its grant and what its person has at that moment, and nobody else,
+  administrators included, can see that it exists except as the author of something in a space they read;
 - a retraction cascade cannot flag a claim in another tenant's space;
 - embeddings cannot be read, overwritten, or probed by nearest-neighbour search across
   tenants — a stolen vector leaks meaning even when no text column was selected;

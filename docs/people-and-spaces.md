@@ -14,6 +14,9 @@ invites the others. Everybody in it sees everything in it, including what was th
 arrived. The same company noted in your personal space and in a shared one is two separate things,
 and nothing in the shared space says that you have the other.
 
+An [agent](agents.md) of yours reaches only the spaces you give it. In a shared one the others see what it
+wrote and that it acts for you. When you leave, it is out too.
+
 | In a space    | Reads | Writes | Decides who is in it |
 | ------------- | :---: | :----: | :------------------: |
 | `owner`       |  yes  |  yes   |         yes          |
@@ -26,7 +29,8 @@ you rely on it, and tell the people you make accounts for:
 
 - Whoever controls the machine, its disk, the database or a backup can read everything.
 - An administrator can issue a setup code for somebody and sign in as them. It cannot be done
-  quietly: that person's password stops working, their devices are unpaired, and the act is in the
+  quietly: that person's password stops working, their devices are unpaired, their agents are revoked,
+  and the act is in the
   activity log they can read. But it is not prevented.
 - Passwords and tokens cross your network. Over plain `http://` anybody on it can read them, so put
   HTTPS in front of the server, or reach it over a VPN.
@@ -101,6 +105,9 @@ INSERT INTO space_memberships (space_id, user_id, role) VALUES ('<space id>', '<
 COMMIT;
 ```
 
+This also ends what the [agents](agents.md) of whoever was in the space could reach in it, even when the
+same person goes back in. They can give it to them again.
+
 An administrator from before has no username. List them, and give yours one:
 
 ```bash
@@ -122,13 +129,17 @@ without one, grant it.
 Rolling 0032 back is refused while the same recording is stored in two spaces: the older schema can
 hold only one of them, and the other would become unreadable. Take a backup before migrating.
 
+Rolling 0035 back is refused while an agent is live, and once an agent has written a note or reported an
+outcome: the older schema could only record those as somebody else's.
+
 ## When something goes wrong
 
 - **Somebody forgot their password.** Issue them a new setup code. The old password works until they
-  use it. Using it signs them out everywhere and unpairs their devices.
+  use it. Using it signs them out everywhere, unpairs their devices and revokes their
+  [agents](agents.md).
 - **A phone is lost.** Its owner revokes it under their devices. Changing the password does not
   unpair devices; a setup code does.
-- **Somebody should no longer have access.** Disable them. Every browser, phone and open stream of
+- **Somebody should no longer have access.** Disable them. Every browser, phone, agent and open stream of
   theirs stops at the next request. Their data stays, and nobody else gains access to it. If they
   were the only owner of a shared space, the others keep working in it, but nobody can change its
   members until they are enabled again.

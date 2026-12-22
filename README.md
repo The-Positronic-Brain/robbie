@@ -295,10 +295,14 @@ brain mission open $MISSION --space $SPACE   # writes .brain/{context.md,revisio
 brain context compile --mission $MISSION --space $SPACE --known-revision $(cat .brain/revision)
 ```
 
+`ROBBIE_TOKEN` is yours, and the `brain` CLI is your own tool: an agent holding that token is you. Give an
+agent an identity of its own instead, as below.
+
 Both agents get the same `manifest_hash` for the same state; the second gets
 `is_delta: true` and only the sections that moved.
 
-To wire it into an agent, add the MCP server to its config:
+To wire it into an agent, [create one](docs/agents.md) with the spaces it may use, and add the MCP server
+to its config with the token you get:
 
 ```jsonc
 {
@@ -308,13 +312,16 @@ To wire it into an agent, add the MCP server to its config:
       "args": ["/path/to/robbie/packages/mcp-server/dist/main.js"],
       "env": {
         "ROBBIE_API_URL": "http://localhost:8080",
-        "ROBBIE_MCP_TOKEN": "<device credential>",
+        "ROBBIE_MCP_TOKEN": "rba_…",
         "ROBBIE_ORGANIZATION_ID": "<org uuid>",
       },
     },
   },
 }
 ```
+
+The server refuses to start with your session or a device credential: with either, what the agent wrote
+would count as decided by you ([ADR 0029](adr/0029-an-agent-has-its-own-identity.md)).
 
 It exposes eight tools. It deliberately exposes no `brain_execute`, and no way to accept or
 retract a claim — an agent proposes, a person accepts

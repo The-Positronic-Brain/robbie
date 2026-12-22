@@ -24,6 +24,7 @@ import { registerClientCommandRoutes } from './routes/client-commands.js';
 import { registerDeviceAuthRoutes, registerDeviceRoutes } from './routes/devices.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
 import { registerNoteRoutes } from './routes/notes.js';
+import { registerAgentRoutes } from './routes/agents.js';
 import { registerAccountAuthRoutes, registerAccountRoutes } from './routes/accounts.js';
 import {
   DEVICE_SESSION_ISSUER,
@@ -239,6 +240,7 @@ export async function buildApp(options: BuildOptions): Promise<BuiltApp> {
       await registerNoteRoutes(scoped, { pool });
       await registerDeviceRoutes(scoped, { pool, broadcaster });
       await registerAccountRoutes(scoped, { pool, accounts, broadcaster });
+      await registerAgentRoutes(scoped, { pool });
     },
     { prefix: '' },
   );

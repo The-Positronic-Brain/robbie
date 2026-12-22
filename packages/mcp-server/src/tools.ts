@@ -178,8 +178,8 @@ export const TOOLS: ToolDefinition[] = [
     name: 'brain_record_decision',
     risk: 'write',
     description:
-      'Record a decision and the options that were rejected, so the reasoning survives and ' +
-      'the same debate is not reopened later.',
+      'Propose a decision, with the options that were rejected, so the reasoning survives and ' +
+      'the same debate is not reopened later. It is not listed as decided until a person says so.',
     method: 'POST',
     path: '/v1/decisions',
     inputSchema: {
@@ -225,7 +225,9 @@ export const TOOLS: ToolDefinition[] = [
         decision_id: uuid,
         verified_by: {
           type: 'string',
-          enum: ['user_assertion', 'automated_check', 'external_receipt'],
+          enum: ['automated_check', 'external_receipt'],
+          description:
+            'What verified it. Leave out when nothing did: it is then recorded as your report.',
         },
         verification_note: { type: 'string' },
       },

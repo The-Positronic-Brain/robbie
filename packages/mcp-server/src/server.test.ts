@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { agentTokenProblem } from './agent-token.js';
 import { McpServer } from './server.js';
 import { DEFERRED_TOOLS, TOOLS } from './tools.js';
 
@@ -20,7 +21,7 @@ const okFetch = (capture: { calls: { url: string; init: RequestInit }[] }) =>
 const server = (fetchImpl: typeof fetch) =>
   new McpServer({
     baseUrl: 'http://brain.test',
-    token: 'device-credential',
+    token: `rba_${'a'.repeat(43)}`,
     organizationId: '01930000-0000-7000-8000-0000000000a0',
     fetchImpl,
   });
@@ -125,7 +126,7 @@ describe('§14.1 — the tool surface is a capability grant', () => {
 });
 
 describe('calling a tool maps onto the Brain Server API', () => {
-  it('sends the device credential and organization on every call', async () => {
+  it('sends the agent token and organization on every call', async () => {
     const capture = { calls: [] as { url: string; init: RequestInit }[] };
     await server(okFetch(capture)).handle({
       jsonrpc: '2.0',
@@ -134,7 +135,7 @@ describe('calling a tool maps onto the Brain Server API', () => {
       params: { name: 'brain_search', arguments: { query: 'x', space_ids: ['s1'] } },
     });
     const headers = capture.calls[0]!.init.headers as Record<string, string>;
-    expect(headers.authorization).toBe('Bearer device-credential');
+    expect(headers.authorization).toBe(`Bearer rba_${'a'.repeat(43)}`);
     expect(headers['x-robbie-organization']).toBeTruthy();
   });
 
@@ -175,7 +176,7 @@ describe('calling a tool maps onto the Brain Server API', () => {
     const restricted = (fetchImpl: typeof fetch) =>
       new McpServer({
         baseUrl: 'http://brain.test',
-        token: 'device-credential',
+        token: `rba_${'a'.repeat(43)}`,
         organizationId: '01930000-0000-7000-8000-0000000000a0',
         sourceTypes: ['user', 'device'],
         fetchImpl,
@@ -278,5 +279,14 @@ describe('calling a tool maps onto the Brain Server API', () => {
     const result = response!.result as { isError: boolean; content: { text: string }[] };
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain('at least one space');
+  });
+});
+
+describe('the credential', () => {
+  it('is an agent token, and nothing that would make the agent the person', () => {
+    expect(agentTokenProblem(`rba_${'a'.repeat(43)}`)).toBeNull();
+    for (const token of [`rbs_${'a'.repeat(43)}`, 'eyJhbGciOiJIUzI1NiJ9.e30.x', 'rba_', '']) {
+      expect(agentTokenProblem(token)).toContain('POST /v1/agents');
+    }
   });
 });

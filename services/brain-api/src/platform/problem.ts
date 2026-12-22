@@ -82,8 +82,9 @@ export const idempotencyMismatch = () =>
     title: 'Idempotency Key Reused',
     status: 409,
     detail:
-      'This client_command_id was already used with a different payload. Generate a new id ' +
-      'for a new command, or resend the original payload to replay the result.',
+      'This client_command_id was already used for something else: another payload, another kind ' +
+      'of command, or by somebody else. Generate a new id for a new command. To replay a result, ' +
+      'send the original command again as the same caller.',
   });
 
 /**

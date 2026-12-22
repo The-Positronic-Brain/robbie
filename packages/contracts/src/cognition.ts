@@ -1,4 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
+import { AgentAuthor } from './agents.js';
 import { ReviewState, Sensitivity, Timestamp, Uuid } from './primitives.js';
 
 /**
@@ -50,6 +51,9 @@ const CorrectedSource = {
   correction_of: Type.Optional(Type.Union([ClaimReference, Type.Null()])),
 };
 
+/** The agent that proposed the claim and for whom (ADR 0029). Null when it was not an agent. */
+const ProposedByAgent = { agent: Type.Optional(Type.Union([AgentAuthor, Type.Null()])) };
+
 export const Claim = Type.Object({
   id: Uuid,
   organization_id: Uuid,
@@ -70,6 +74,7 @@ export const Claim = Type.Object({
   created_at: Timestamp,
   updated_at: Timestamp,
   ...CorrectedSource,
+  ...ProposedByAgent,
 });
 export type Claim = Static<typeof Claim>;
 
@@ -91,6 +96,7 @@ export const ReviewQueueItem = Type.Object(
     /** A decimal string, as it has always been sent. */
     support_count: Type.String(),
     ...CorrectedSource,
+    ...ProposedByAgent,
   },
   // A field this schema does not list yet is sent, not silently dropped by the serializer.
   { additionalProperties: true },
@@ -222,6 +228,11 @@ export const RetractionResult = Type.Object({
    * its own (ADR 0012 addendum). Listed so "not flagged" is never confused with "not reached".
    */
   spared_grounded: Type.Array(Uuid),
+  /**
+   * Dependents a person has accepted, left as they are because it was an agent that withdrew or
+   * reworded its own proposal (ADR 0029). Empty when a person did.
+   */
+  spared_settled: Type.Optional(Type.Array(Uuid)),
 });
 export type RetractionResult = Static<typeof RetractionResult>;
 

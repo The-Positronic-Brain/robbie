@@ -1,6 +1,10 @@
 import type {
   AddEntityNameResult,
   AddSpaceMemberBody,
+  Agent,
+  AgentAuthor,
+  AgentList,
+  AgentToken,
   AttentionPreferences,
   AudioEvidence,
   AudioEvidenceDetail,
@@ -8,6 +12,7 @@ import type {
   AuditEntry,
   ChangePasswordBody,
   ContextPack,
+  CreateAgentBody,
   CreatePersonBody,
   CreateSpaceBody,
   CreateUploadBody,
@@ -52,6 +57,7 @@ import type {
   TimelineEntry,
   TranscriptCorrectionResult,
   TranscriptSegment,
+  UpdateAgentBody,
   UpdatePersonBody,
   UploadSession,
 } from '@robbie-brain/contracts';
@@ -317,6 +323,33 @@ export class RobbieClient {
 
   async issueSetupCode(userId: string): Promise<SetupCode> {
     return this.#request<SetupCode>('POST', `/v1/admin/people/${userId}/setup-code`);
+  }
+
+  // -- agents ---------------------------------------------------------------
+
+  /** Your own agents and what each reaches now (ADR 0029). */
+  async agents(): Promise<AgentList> {
+    return this.#request<AgentList>('GET', '/v1/agents');
+  }
+
+  /** From a signed-in browser, not a paired device. The token is not available again. */
+  async createAgent(body: CreateAgentBody): Promise<AgentToken> {
+    return this.#request<AgentToken>('POST', '/v1/agents', body);
+  }
+
+  async updateAgent(agentId: string, body: UpdateAgentBody): Promise<Agent> {
+    return this.#request<Agent>('PATCH', `/v1/agents/${agentId}`, body);
+  }
+
+  /** The old token stops working at once. Without `expiresAt` the new one does not expire. */
+  async replaceAgentToken(agentId: string, expiresAt?: string): Promise<AgentToken> {
+    return this.#request<AgentToken>('POST', `/v1/agents/${agentId}/token`, {
+      ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
+    });
+  }
+
+  async revokeAgent(agentId: string): Promise<void> {
+    return this.#request<void>('DELETE', `/v1/agents/${agentId}`);
   }
 
   // -- missions -------------------------------------------------------------
@@ -973,6 +1006,8 @@ export interface ReviewQueueClaim extends CorrectedSourceView {
   needs_review_since: string | null;
   created_at: string;
   support_count: string;
+  /** The agent that proposed it and for whom; null when it was not an agent. */
+  agent?: AgentAuthor | null;
 }
 
 export interface ClaimProvenanceView {
@@ -984,6 +1019,7 @@ export interface ClaimProvenanceView {
     retracted_at: string | null;
     source_type: string;
     model_id: string | null;
+    agent?: AgentAuthor | null;
   } & CorrectedSourceView;
   support: {
     evidence_id: string | null;
@@ -1030,9 +1066,15 @@ export interface RetractionResultView {
   flagged_dependents: { claim_id: string; statement: string; depth: number }[];
   truncated: boolean;
   spared_grounded: string[];
+  /** Accepted dependents an agent’s withdrawal left alone. */
+  spared_settled?: string[];
 }
 
 export type {
+  Agent,
+  AgentAuthor,
+  AgentList,
+  AgentToken,
   NoteDetail,
   NoteList,
   AddEntityNameResult,

@@ -95,9 +95,9 @@ interface Requestish {
 }
 
 /**
- * Resolves the acting principal. Unlike the capture routes, agents are first-class here:
- * §26 requires two different agents to advance one mission, so a service principal must be
- * able to propose claims and record decisions — it simply cannot ACCEPT them (§3.4).
+ * Resolves the acting principal. §26 requires two different agents to advance one mission, so a
+ * service principal must be able to propose claims and record decisions — it simply cannot ACCEPT
+ * them (§3.4). Which routes an agent reaches at all is decided before this (`AGENT_ROUTES`).
  */
 export function actor(request: Requestish) {
   const principal = request.ctx.principal;
@@ -114,7 +114,18 @@ export function actor(request: Requestish) {
   };
 }
 
-/** Reads still require a human: agent-facing reads arrive through MCP in Fase 4. */
+/** For the reads an agent also makes (`AGENT_ROUTES`), as itself. */
+function readContextOfAny(request: Requestish, spaceIds: readonly string[]) {
+  const { organizationId, userId, actor: who } = actor(request);
+  return {
+    userId,
+    organizationId,
+    spaceIds,
+    ...(userId === null ? { servicePrincipalId: who.id } : {}),
+  };
+}
+
+/** Every other read requires a person. */
 export function readContext(request: Requestish, spaceIds: readonly string[]) {
   const principal = request.ctx.principal;
   const organizationId = request.ctx.organizationId;
@@ -341,7 +352,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         after_sequence?: string;
         limit?: number;
       };
-      const ctx = readContext(request, spaceIdsFrom(query.space_ids));
+      const ctx = readContextOfAny(request, spaceIdsFrom(query.space_ids));
       const { id } = request.params as { id: string };
       return getMissionTimeline(pool, ctx, id, {
         ...(query.after_sequence !== undefined ? { afterSequence: query.after_sequence } : {}),
@@ -657,6 +668,11 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
     async (request, reply) => {
       const { organizationId, actor: who } = actor(request);
       const body = request.body as typeof ProposeClaimBody.static;
+      // The job a claim says it came from is what lets a new reading of the note replace it (ADR
+      // 0028). The extractor's own do not come through here.
+      if (body.job_id !== undefined && who.type !== 'user') {
+        throw badRequest('An agent’s proposal does not come from a job. Leave `job_id` out.');
+      }
 
       const output = await executeCommand(
         pool,
@@ -838,6 +854,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         flagged_dependents: output.result.flaggedDependents,
         truncated: output.result.truncated,
         spared_grounded: output.result.sparedGrounded ?? [],
+        spared_settled: output.result.sparedSettled ?? [],
       };
     },
   );
@@ -889,6 +906,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
         flagged_dependents: output.result.flaggedDependents,
         truncated: output.result.truncated,
         spared_grounded: output.result.sparedGrounded ?? [],
+        spared_settled: output.result.sparedSettled ?? [],
       };
     },
   );
@@ -1299,7 +1317,7 @@ export async function registerMissionRoutes(app: FastifyInstance, deps: RouteDep
     },
     async (request) => {
       const query = request.query as { space_ids: string };
-      const ctx = readContext(request, spaceIdsFrom(query.space_ids));
+      const ctx = readContextOfAny(request, spaceIdsFrom(query.space_ids));
       const { id } = request.params as { id: string };
       return getClaimProvenance(pool, ctx, id);
     },

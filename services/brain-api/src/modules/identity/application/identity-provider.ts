@@ -49,4 +49,11 @@ export interface PrincipalResolver {
    * owner was disabled.
    */
   resolveLocalSession(token: string): Promise<{ principal: Principal; sessionId: string } | null>;
+  /**
+   * An agent, by its own token (ADR 0029). A service principal, never the person it acts for.
+   *
+   * Null when it was revoked or expired, or when that person can no longer sign in to the
+   * organization themselves.
+   */
+  resolveAgent(token: string): Promise<Principal | null>;
 }

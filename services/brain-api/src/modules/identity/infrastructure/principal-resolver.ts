@@ -107,4 +107,22 @@ export class SqlPrincipalResolver implements PrincipalResolver {
       };
     });
   }
+
+  /** Resolve an agent's token via `resolve_agent_token` (migration 0035). */
+  async resolveAgent(token: string): Promise<Principal | null> {
+    return withSystemTransaction(this.#pool, async (client) => {
+      const { rows } = await client.query<{ agent_id: string; organization_id: string }>(
+        'SELECT * FROM resolve_agent_token($1)',
+        [hashSessionToken(token)],
+      );
+      const row = rows[0];
+      if (!row) return null;
+      return {
+        kind: 'service_principal',
+        servicePrincipalId: row.agent_id,
+        organizationId: row.organization_id,
+        capabilities: [],
+      };
+    });
+  }
 }

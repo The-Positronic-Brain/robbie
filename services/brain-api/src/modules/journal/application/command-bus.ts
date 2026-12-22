@@ -41,6 +41,11 @@ export interface CommandInput<P = unknown> {
   payload: P;
   issuedAt?: Date;
   expectedVersion?: number;
+  /**
+   * The id comes from a compute job and the payload names it. A job whose lease expired goes to
+   * whichever worker is free, so its retry may carry another worker's id. Never set for a request.
+   */
+  ofJob?: boolean;
   requestId?: string;
   traceId?: string;
 }
@@ -136,9 +141,13 @@ export async function executeCommand<P, R>(
         command_id: string;
         payload_hash: string;
         result: CommandOutput<R>;
+        command_type: string | null;
+        actor_type: CommandActor['type'] | null;
+        actor_id: string | null;
       }>(
-        `SELECT command_id, payload_hash, result FROM idempotency_keys
-         WHERE organization_id = $1 AND space_id = $2 AND client_command_id = $3`,
+        `SELECT k.command_id, k.payload_hash, k.result, c.command_type, c.actor_type, c.actor_id
+           FROM idempotency_keys k LEFT JOIN commands c ON c.id = k.command_id
+          WHERE k.organization_id = $1 AND k.space_id = $2 AND k.client_command_id = $3`,
         [input.organizationId, input.spaceId, input.clientCommandId],
       );
 
@@ -148,6 +157,15 @@ export async function executeCommand<P, R>(
         // would hide it. Spec §19.1 lists "acción repetida por retry" as a threat: the danger
         // is not the replay, it is a replay that was actually a different intent.
         if (previous.payload_hash !== payloadHash) throw idempotencyMismatch();
+        if (previous.command_type !== input.commandType) throw idempotencyMismatch();
+        // Nor is it a retry when somebody else did it: the answer would give them a result that is
+        // not theirs, and say that something was done that was not (ADR 0029). The exception is a
+        // job's, between machines; the equal payload names the job, which the API lets no agent do.
+        const same =
+          previous.actor_type === input.actor.type &&
+          (previous.actor_id === input.actor.id ||
+            (input.ofJob === true && previous.actor_type === 'service_principal'));
+        if (!same) throw idempotencyMismatch();
         return { ...previous.result, status: 'replayed' as const, published: [] };
       }
 

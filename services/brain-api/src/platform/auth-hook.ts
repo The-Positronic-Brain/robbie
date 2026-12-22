@@ -1,12 +1,13 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { withSystemTransaction } from '@robbie-brain/db';
-import { isSessionToken } from '@robbie-brain/domain';
+import { isAgentToken, isSessionToken } from '@robbie-brain/domain';
 import type {
   IdentityProvider,
   PrincipalResolver,
 } from '../modules/identity/application/identity-provider.js';
 import type { DeviceSessions } from '../modules/identity/application/device-sessions.js';
+import { AGENT_ROUTES } from './agent-routes.js';
 import { badRequest, forbidden, unauthenticated } from './problem.js';
 
 /**
@@ -44,8 +45,9 @@ export function createAuthHook(options: {
     const raw = header.slice('Bearer '.length).trim();
 
     /*
-     * Three credentials reach step 1. A local session's token says what it is by its prefix and
-     * is not a JWT; which of the other two this is, is decided by the token's own issuer.
+     * Four credentials reach step 1. A local session's token and an agent's say what they are by
+     * their prefix and are not JWTs; which of the other two this is, is decided by the token's own
+     * issuer.
      *
      * The unverified issuer is safe to read here because nothing is trusted on the strength of
      * it: it only chooses which verifier gets to reject the token. Both paths end at the same
@@ -60,6 +62,9 @@ export function createAuthHook(options: {
       if (!session) throw unauthenticated('This session has ended. Sign in again.');
       principal = session.principal;
       request.ctx.localSessionId = session.sessionId;
+    } else if (isAgentToken(raw)) {
+      principal = await options.principalResolver.resolveAgent(raw);
+      if (!principal) throw unauthenticated('This agent token is not valid.');
     } else if (viaDevice) {
       let session;
       try {
@@ -92,6 +97,14 @@ export function createAuthHook(options: {
 
     request.ctx.principal = principal;
     request.ctx.viaDeviceSession = viaDevice;
+
+    // Default deny (ADR 0029). The handlers were written when only people reached them.
+    if (
+      principal.kind !== 'user' &&
+      !AGENT_ROUTES.has(`${request.method} ${request.routeOptions.url}`)
+    ) {
+      throw forbidden('An agent cannot do this. It needs a person.');
+    }
 
     // Organization selection is explicit. A user in several organizations (§7.1 — everyone is,
     // since everyone has a personal one) has no "current" organization server-side, because a

@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEV_ISSUER } from '@robbie-brain/db';
-import { buildApp, type BuiltApp } from '../../services/brain-api/src/app.js';
+import { buildApp, type BuildOptions, type BuiltApp } from '../../services/brain-api/src/app.js';
 import type { ApiConfig } from '../../services/brain-api/src/platform/config.js';
 import type { TestDatabase } from './database.js';
 import type { Person } from './household.js';
@@ -14,6 +14,7 @@ export const DEVICE_SECRET = 'household-device-secret-at-least-16';
 export const productionApp = (
   db: TestDatabase,
   overrides: Partial<ApiConfig> = {},
+  onRoute?: BuildOptions['onRoute'],
 ): Promise<BuiltApp> =>
   buildApp({
     config: {
@@ -29,6 +30,7 @@ export const productionApp = (
       ...overrides,
     },
     pool: db.appPool,
+    ...(onRoute ? { onRoute } : {}),
   });
 
 export type Send = (

@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { withTenantTransaction } from '@robbie-brain/db';
+import { withTenantTransaction, type TenantContext } from '@robbie-brain/db';
 import type { MissionSnapshot, TimelineEntry } from '@robbie-brain/contracts';
 import { decodeCursor, encodeCursor } from '../../../platform/keyset-cursor.js';
 import { notFound } from '../../../platform/problem.js';
@@ -175,7 +175,7 @@ export async function getMissionSnapshot(
  */
 export async function getMissionTimeline(
   pool: Pool,
-  ctx: QueryContext,
+  ctx: TenantContext,
   missionId: string,
   options: { limit?: number; afterSequence?: string } = {},
 ): Promise<{ items: TimelineEntry[]; next_cursor: string | null }> {
@@ -194,10 +194,12 @@ export async function getMissionTimeline(
       aggregate_type: string;
       aggregate_id: string;
       actor_id: string | null;
+      agent: TimelineEntry['agent'];
       occurred_at: string;
       payload: unknown;
     }>(
-      `SELECT sequence, event_type, aggregate_type, aggregate_id, actor_id, occurred_at, payload
+      `SELECT sequence, event_type, aggregate_type, aggregate_id, actor_id,
+              agent_author(actor_id) AS agent, occurred_at, payload
        FROM events
        WHERE mission_id = $1 AND sequence > $2::bigint
        ORDER BY sequence
@@ -211,6 +213,7 @@ export async function getMissionTimeline(
       aggregate_type: row.aggregate_type,
       aggregate_id: row.aggregate_id,
       actor_id: row.actor_id,
+      agent: row.agent,
       occurred_at: row.occurred_at,
       payload: row.payload,
     }));

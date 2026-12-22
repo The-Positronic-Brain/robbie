@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  generateAgentToken,
   generateSessionToken,
   generateSetupCode,
   hashPassword,
   hashSessionToken,
   hashSetupCode,
   isLongEnough,
+  isAgentToken,
   isSessionToken,
   verifyPassword,
 } from './accounts.js';
@@ -71,5 +73,15 @@ describe('session tokens', () => {
     expect(isSessionToken('eyJhbGciOiJIUzI1NiJ9.e30.x')).toBe(false);
     expect(hashSessionToken(token)).toMatch(/^[0-9a-f]{64}$/);
     expect(hashSessionToken(token)).not.toContain(token);
+  });
+});
+
+describe('agent tokens', () => {
+  it('are told apart from a session at a glance', () => {
+    const token = generateAgentToken();
+    expect(token).toMatch(/^rba_[A-Za-z0-9_-]{43}$/);
+    expect(isAgentToken(token)).toBe(true);
+    expect(isSessionToken(token)).toBe(false);
+    expect(isAgentToken(generateSessionToken())).toBe(false);
   });
 });

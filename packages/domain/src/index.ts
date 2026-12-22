@@ -132,13 +132,16 @@ export {
   sanitizeModelTitle,
 } from './note-title.js';
 export {
+  AGENT_TOKEN_PREFIX,
   LOCAL_ISSUER,
   MIN_PASSWORD_LENGTH,
+  generateAgentToken,
   generateSessionToken,
   generateSetupCode,
   hashPassword,
   hashSessionToken,
   hashSetupCode,
+  isAgentToken,
   isLongEnough,
   isSessionToken,
   verifyPassword,

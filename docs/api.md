@@ -18,13 +18,14 @@ tenant.
 
 ## Signing in
 
-Three kinds of bearer token work on the same routes:
+Three kinds of bearer token stand for a person and work on the same routes. A fourth is an agent's:
 
-| Token                  | From                                                                                                        | Ends                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Local session (`rbs_`) | `POST /v1/auth/login`, `POST /v1/auth/setup` ([ADR 0026](../adr/0026-local-accounts-and-private-spaces.md)) | After 30 days, 7 days unused, on sign-out, reset or disabling |
-| Device session         | `POST /v1/devices/tokens` ([ADR 0019](../adr/0019-device-credentials.md))                                   | Within the hour, or when the device is revoked                |
-| OIDC token             | The configured provider, or the dev issuer in development                                                   | When the provider says                                        |
+| Token                  | From                                                                                                        | Ends                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Local session (`rbs_`) | `POST /v1/auth/login`, `POST /v1/auth/setup` ([ADR 0026](../adr/0026-local-accounts-and-private-spaces.md)) | After 30 days, 7 days unused, on sign-out, reset or disabling                 |
+| Device session         | `POST /v1/devices/tokens` ([ADR 0019](../adr/0019-device-credentials.md))                                   | Within the hour, or when the device is revoked                                |
+| OIDC token             | The configured provider, or the dev issuer in development                                                   | When the provider says                                                        |
+| Agent (`rba_`)         | `POST /v1/agents` ([ADR 0029](../adr/0029-an-agent-has-its-own-identity.md))                                | At `expires_at` if it has one, when replaced or revoked, or with a setup code |
 
 `login` and `setup` need neither header above. Their answer has `organization_id`, which is what to
 send as `X-Robbie-Organization`, and `organizations` when there are several. Both give one 401 for
@@ -37,6 +38,27 @@ the session is still good.
 An organization role says who may administer people (`/v1/admin/people`, never from a device session).
 It gives no access to a space. `GET /v1/me` lists the spaces the caller can use, each with its `kind`
 and the caller's `role` in it.
+
+## Agents
+
+An agent acts for the person who created it, in the spaces they named ([how to use one](agents.md)). It
+reaches these routes and gets 403 on every other: `POST /v1/search`, `POST /v1/context/compile`,
+`GET /v1/claims/{id}/provenance`, `GET /v1/missions/{id}/timeline`, `POST /v1/captures`,
+`POST /v1/claims/proposals`, `POST /v1/decisions`, `POST /v1/outcomes`.
+
+- `GET` and `POST /v1/agents`, `PATCH` and `DELETE /v1/agents/{id}` and `POST /v1/agents/{id}/token` are
+  the person's, about their own agents only; another person's is 404. A device session can list them and
+  not change them.
+- A capture by an agent is stored as `model`. Declaring any other `source_type` is 400. A `mission_id` is
+  kept as a record of what it was for and links nothing.
+- A decision or an outcome by an agent is `proposed`. `verified_by` of an outcome defaults to
+  `agent_report`; `user_assertion` is 400, and so is a proposal with a `job_id`.
+- Claims (review queue, provenance) and timeline entries have `agent`: `{id, name, acts_for: {id,
+display_name}}`, or null when no agent made them.
+- Retracting or correcting a claim answers with `spared_settled`: the claims that depend on it and were
+  left as they are, because a person had settled them and an agent asked. Always empty for a person.
+- A `client_command_id` belongs to the caller who used it and to that kind of command. Sent by another
+  person or agent, or for another command, it is 409 even when the payload is the same.
 
 ## Two rules that shape every endpoint
 

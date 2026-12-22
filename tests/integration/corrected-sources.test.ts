@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { ContextPack, MissionSnapshot, NoteList } from '@robbie-brain/contracts';
 import { hashPayload } from '@robbie-brain/domain';
 import { correctClaimHandler } from '../../services/brain-api/src/modules/cognition/application/handlers.js';
+import { applyExtraction } from '../../services/brain-api/src/modules/models/application/apply-extraction.js';
 import { executeCommand } from '../../services/brain-api/src/modules/journal/application/command-bus.js';
 import { runJob } from '../../services/brain-worker/src/queue.js';
 import { transcriptRereadHandler } from '../../services/brain-worker/src/handlers/transcript-reread.js';
@@ -288,6 +289,116 @@ afterEach(async () => {
   process.env.ROBBIE_EXTRACTION_ENABLED = '1';
   await sql(`UPDATE ai_jobs SET status = 'cancelled' WHERE status IN ('pending','leased')`);
   await sql(`UPDATE outbox_jobs SET status = 'succeeded' WHERE status IN ('pending','leased')`);
+});
+
+describe('a job whose lease passes to another worker', () => {
+  it('replays what the first one had written instead of failing', async () => {
+    const [second] = await sql<{ id: string }>(
+      `INSERT INTO service_principals (organization_id, name, kind, client_id, secret_hash,
+                                       is_compute_worker)
+       SELECT organization_id, 'second', kind, 'second-' || gen_random_uuid(), secret_hash, true
+         FROM service_principals WHERE id = $1 RETURNING id`,
+      [home.workerId],
+    );
+    await sql(
+      `INSERT INTO grants (organization_id, space_id, subject_type, subject_id, permission)
+       VALUES ($1, $2, 'service_principal', $3, 'write')`,
+      [home.organizationId, space, second!.id],
+    );
+    /** The apply step of one attempt, which stops before the job is finished. */
+    const attempt = async (job: Leased, principal: string, said: Said) => {
+      const [leased] = await sql(
+        `UPDATE ai_jobs SET status = 'leased', lease_until = now() + interval '1 hour',
+                leased_by_worker = register_compute_worker($2, 'gpu', '["extract_claims"]'::jsonb,
+                                                           'secret', 'test')
+          WHERE id = $1 RETURNING *`,
+        [job.id, principal],
+      );
+      return applyExtraction(
+        db.appPool,
+        leased as never,
+        { servicePrincipalId: principal },
+        [{ ...said, segment_id: job.payload.segments[0]!.segment_id }],
+        { modelId: 'test-model', promptVersion: 'extract-v4' },
+      );
+    };
+    const both = async (said: Said) => {
+      await brainWorker();
+      const [job] = await lease();
+      const results = [];
+      for (const principal of [home.workerId, second!.id]) {
+        results.push(await attempt(job!, principal, said));
+        // Refused in between, or the second attempt would skip it as already held.
+        await sql(`UPDATE claims SET review_state = 'rejected' WHERE statement = $1`, [
+          said.statement,
+        ]);
+      }
+      await sql(`UPDATE ai_jobs SET status = 'succeeded' WHERE id = $1`, [job!.id]);
+      expect(results[1]).toEqual(results[0]);
+      expect(results[0]).toMatchObject({ proposed: 1 });
+      expect(
+        await sql('SELECT created_by_sp FROM claims WHERE space_id = $1 AND statement = $2', [
+          space,
+          said.statement,
+        ]),
+      ).toEqual([{ created_by_sp: home.workerId }]);
+    };
+
+    const voice = await note([HEARD]);
+    await both(wings('Halcion'));
+    await corrected(voice, 0, FIXED);
+    await both(wings('Halcyon'));
+  });
+});
+
+describe('a proposal an agent made', () => {
+  it('is never replaced by the extractor reading the note again', async () => {
+    const made = await send(lucia, 'POST', '/v1/agents', {
+      name: 'Planner',
+      spaces: [{ space_id: space, permission: 'write' }],
+    });
+    const agent = { token: made.json().token as string };
+    const voice = await note([HEARD]);
+    await read([wings('Halcion')], names('Halcion'));
+    const extracted = await inQueue(wings('Halcion').statement);
+    const response = await send(agent, 'POST', '/v1/claims/proposals', {
+      client_command_id: randomUUID(),
+      space_id: space,
+      statement: 'The Halcion wings are for the agent.',
+      support: [
+        { evidence_id: voice.id, segment_id: voice.lines[0], excerpt: wings('Halcion').quote },
+      ],
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    const own = response.json().claim_id as string;
+    // As like the extractor's own as it can be made: the same names, and the job it came from. The
+    // API refuses that from an agent; the reading must not depend on it.
+    await sql(
+      `INSERT INTO claim_entities (organization_id, space_id, claim_id, entity_id)
+       SELECT organization_id, space_id, $1, entity_id FROM claim_entities WHERE claim_id = $2`,
+      [own, extracted.id],
+    );
+    await sql(
+      `UPDATE claims SET job_id = (SELECT job_id FROM claims WHERE id = $2) WHERE id = $1`,
+      [own, extracted.id],
+    );
+
+    await corrected(voice, 0, FIXED);
+    const result = await read(
+      [
+        wings('Halcyon'),
+        { statement: 'The Halcyon wings are for the agent.', quote: wings('Halcyon').quote },
+      ],
+      names('Halcyon'),
+    );
+    expect(result).toMatchObject({ superseded: 1 });
+    expect((await claimOf(extracted.id)).claim.review_state).toBe('superseded');
+    expect((await claimOf(own)).claim).toMatchObject({
+      review_state: 'proposed',
+      superseded_by: null,
+      source_corrected: true,
+    });
+  });
 });
 
 describe('a misheard name', () => {

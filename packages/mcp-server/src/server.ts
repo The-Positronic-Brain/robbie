@@ -19,9 +19,8 @@ export interface McpServerOptions {
   /** Brain Server base URL. */
   baseUrl: string;
   /**
-   * A device credential issued by the Brain Server (§14.2). Not a passthrough of the user's
-   * session token: §14.2 explicitly forbids token passthrough, so a compromised MCP client
-   * cannot replay the credential against anything else.
+   * An agent token issued by the Brain Server (ADR 0029). Never the person's session or a device
+   * credential: both make the agent the person, whose word is accepted as it is written.
    */
   token: string;
   organizationId: string;
@@ -172,9 +171,8 @@ export class McpServer {
       if (tool.name === 'brain_capture') {
         payload.kind = 'text';
         payload.device_id ??= randomUUID();
-        // Text an agent captures is the agent's, whatever the credential it holds (ADR 0024).
-        // Set here, not left to the model: the credential is a device's, and without this the
-        // capture would read as something the person wrote on that device.
+        // Text an agent captures is the agent's (ADR 0024). The server stores it so for an agent
+        // token and refuses anything else, so what the model sent is replaced here.
         payload.source_type = 'model';
       }
       if (tool.name === 'brain_search' && this.#options.sourceTypes) {
@@ -231,8 +229,8 @@ export class McpServer {
 
 /**
  * Run the server over stdio — the transport a local agent (Codex, Claude Code, OpenCode)
- * uses. §14.2: a STDIO server authenticates with a device credential issued by the Brain
- * Server, never by reusing a human session.
+ * uses. It authenticates with an agent token issued by the Brain Server (ADR 0029), never by
+ * reusing a person's session or device.
  *
  * Messages are newline-delimited JSON.
  */

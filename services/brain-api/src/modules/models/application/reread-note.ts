@@ -187,7 +187,11 @@ export async function rereadNoteHandler(
              OR (c.review_state = 'superseded' AND EXISTS (
                    SELECT 1 FROM claims n WHERE n.id = c.superseded_by AND n.created_by IS NOT NULL
                  ))) AS declined,
-            (c.created_by_sp IS NOT NULL AND j.id IS NOT NULL) AS extracted,
+            -- The extractor's own. An agent is a service principal too, and its proposal waits for
+            -- a person whatever it says about where it came from (ADR 0029).
+            (j.id IS NOT NULL AND EXISTS (SELECT 1 FROM service_principals sp
+                                           WHERE sp.id = c.created_by_sp AND sp.kind <> 'agent'))
+              AS extracted,
             j.payload AS read_from,
             (SELECT json_agg(json_build_object('id', s.id, 'segment_id', s.segment_id,
                                                'excerpt', s.excerpt,

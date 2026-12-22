@@ -64,7 +64,16 @@ export async function createCaptureHandler(
   if (payload.sourceType !== undefined && !['import', 'model'].includes(payload.sourceType)) {
     throw badRequest("`source_type` may only be 'import' or 'model'.");
   }
-  const sourceType = payload.sourceType ?? (input.actor.deviceId ? 'device' : 'user');
+  const byAgent = input.actor.type === 'service_principal';
+  // An agent's text is the agent's, declared or not (ADR 0029). 'import' says a person brought a
+  // file in, which it cannot say for them.
+  if (byAgent && payload.sourceType !== undefined && payload.sourceType !== 'model') {
+    throw badRequest("What an agent captures is always stored as `source_type: 'model'`.");
+  }
+  const sourceType = byAgent
+    ? 'model'
+    : (payload.sourceType ?? (input.actor.deviceId ? 'device' : 'user'));
+  const author = byAgent ? null : input.actor.id;
 
   await requireInSpace(client, input, 'missions', payload.missionId);
 
@@ -125,14 +134,14 @@ export async function createCaptureHandler(
   const inserted = await client.query<{ id: string; created_at: string }>(
     `INSERT INTO evidence (organization_id, space_id, kind, title, media_type, ingest_state,
                            created_by, source_type, source_id, sensitivity, content_hash,
-                           valid_from, metadata, mission_id)
-     VALUES ($1,$2,'text',$3,$11,'stored',$4,$5,$6,$7,$8,$9,$10,$12)
+                           valid_from, metadata, mission_id, created_by_sp)
+     VALUES ($1,$2,'text',$3,$11,'stored',$4,$5,$6,$7,$8,$9,$10,$12,$13)
      RETURNING id, created_at`,
     [
       input.organizationId,
       input.spaceId,
       title,
-      input.actor.id,
+      author,
       sourceType,
       input.actor.deviceId ?? input.actor.id,
       payload.sensitivity ?? 'internal',
@@ -141,6 +150,7 @@ export async function createCaptureHandler(
       JSON.stringify(payload.metadata ?? {}),
       mediaType,
       payload.missionId ?? null,
+      byAgent ? input.actor.id : null,
     ],
   );
   const evidence = inserted.rows[0];
@@ -151,7 +161,7 @@ export async function createCaptureHandler(
   await client.query(
     `INSERT INTO evidence_versions (evidence_id, version, text_content, byte_size, created_by)
      VALUES ($1, 1, $2, $3, $4)`,
-    [evidence.id, text, Buffer.byteLength(text, 'utf8'), input.actor.id],
+    [evidence.id, text, Buffer.byteLength(text, 'utf8'), author],
   );
 
   const link = await linkCapture(client, input, evidence.id);

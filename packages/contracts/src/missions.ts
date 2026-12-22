@@ -1,4 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
+import { AgentAuthor } from './agents.js';
 import { Sensitivity, Timestamp, Uuid } from './primitives.js';
 
 /**
@@ -189,6 +190,7 @@ export const RecordOutcomeBody = Type.Object({
     Type.Literal('failure'),
     Type.Literal('inconclusive'),
   ]),
+  /** An agent cannot send `user_assertion`: without this field its result is its own report. */
   verified_by: Type.Optional(
     Type.Union([
       Type.Literal('user_assertion'),
@@ -211,6 +213,8 @@ export const TimelineEntry = Type.Object({
   aggregate_type: Type.String(),
   aggregate_id: Uuid,
   actor_id: Type.Union([Uuid, Type.Null()]),
+  /** The agent that did it and for whom (ADR 0029). Null when it was not an agent. */
+  agent: Type.Optional(Type.Union([AgentAuthor, Type.Null()])),
   occurred_at: Timestamp,
   payload: Type.Unknown(),
 });

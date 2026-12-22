@@ -152,7 +152,7 @@ export async function registerAccountAuthRoutes(
         operationId: 'setupAccount',
         description:
           'Set a password with a setup code, and sign in. Ends every other session of that ' +
-          'person and unpairs their devices. The code works once.',
+          'person, unpairs their devices and revokes their agents. The code works once.',
         body: SetupBody,
         response: {
           200: LocalSession,

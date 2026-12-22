@@ -55,7 +55,7 @@ it('goes down and up again without losing a claim, and changes no policy', async
     [believed],
   );
 
-  await migrateDown(db.migratorPool, 1);
+  await migrateDown(db.migratorPool, 2); // 0035 and 0034 off
   const before = await schema();
   const policies = (rows: Record<string, unknown>[]) => rows.filter((r) => r.what === 'policy');
   expect(policies(before)).toEqual(policies(after));
@@ -76,6 +76,8 @@ it('goes down and up again without losing a claim, and changes no policy', async
 });
 
 it('refuses to go down while a live claim is marked, and changes nothing', async () => {
+  const complete = await schema();
+  await migrateDown(db.migratorPool, 1); // 0035 off
   const [note] = await query<{ id: string }>(
     `INSERT INTO evidence (organization_id, space_id, kind) VALUES ($1,$2,'audio') RETURNING id`,
     [SEED.alice.organizationId, SEED.alice.spaceId],
@@ -109,5 +111,5 @@ it('refuses to go down while a live claim is marked, and changes nothing', async
   );
   await migrateDown(db.migratorPool, 1);
   await migrateUp(db.migratorPool);
-  expect(await schema()).toEqual(before);
+  expect(await schema()).toEqual(complete);
 });

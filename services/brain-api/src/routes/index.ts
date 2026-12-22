@@ -21,6 +21,7 @@ import {
 } from '../modules/retrieval/infrastructure/query-embedder.js';
 import { badRequest, forbidden, notFound, scopeRequired } from '../platform/problem.js';
 import { isUser } from '../modules/identity/domain/principal.js';
+import { actor } from './missions.js';
 
 interface RouteDeps {
   pool: Pool;
@@ -32,7 +33,7 @@ interface RouteDeps {
   crossEncoderDepth?: number | undefined;
 }
 
-/** Every scoped route needs the caller as a user; service principals use /v1/workers/*. */
+/** For the routes only a person uses. An agent also captures and searches, as itself. */
 function requireUser(request: { ctx: { principal: unknown; organizationId: string | null } }) {
   const principal = request.ctx.principal;
   if (!principal || typeof principal !== 'object' || !isUser(principal as never)) {
@@ -159,7 +160,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
       },
     },
     async (request, reply) => {
-      const { user, organizationId } = requireUser(request);
+      const { organizationId, actor: who } = actor(request);
       const body = request.body as typeof CreateCaptureBody.static;
 
       const output = await executeCommand(
@@ -172,12 +173,8 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
           // The device is the authenticated one, never the body's: a client-chosen id could name
           // a device that is not registered (a 500 on the foreign key) or one that belongs to
           // someone else, and the journal would then say that device acted. `device_id` in the
-          // body is kept for compatibility and is honoured only when it matches the principal.
-          actor: {
-            type: 'user',
-            id: user.userId,
-            deviceId: body.device_id === user.deviceId ? body.device_id : user.deviceId,
-          },
+          // body is kept for compatibility and ignored.
+          actor: who,
           payload: {
             kind: body.kind,
             ...(body.text !== undefined ? { text: body.text } : {}),
@@ -231,7 +228,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
       },
     },
     async (request) => {
-      const { user, organizationId } = requireUser(request);
+      const { organizationId, userId, actor: who } = actor(request);
       const body = request.body as typeof SearchRequest.static;
       const strategy = body.strategy ?? 'hybrid';
 
@@ -255,7 +252,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
 
       return hybridSearch(
         pool,
-        { userId: user.userId, organizationId },
+        { userId, organizationId, ...(userId === null ? { servicePrincipalId: who.id } : {}) },
         {
           query: body.query,
           spaceIds: body.space_ids,

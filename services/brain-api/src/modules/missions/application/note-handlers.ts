@@ -146,8 +146,8 @@ export async function linkCapture(
 ): Promise<{ missionId?: string; events: { type: string; payload: unknown }[] }> {
   const { missionId, sourceType } = input.payload;
   if (missionId === undefined) return { events: [] };
+  if (sourceType === 'model' || input.actor.type !== 'user') return { missionId, events: [] };
   const actorId = requirePerson(input);
-  if (sourceType === 'model') return { missionId, events: [] };
   const pair = { missionId, evidenceId };
   const current = await lockDecision(client, pair);
   if (current.standing === 'confirmed' || isOlder(input, current)) return { missionId, events: [] };

@@ -6,19 +6,19 @@ implementation ([ADR 0007](../../adr/0007-rest-websocket-mcp-adapters.md),
 
 Tools: `brain_search`, `brain_context`, `brain_get`, `brain_timeline` (read); `brain_capture`
 (low-risk write); `brain_propose_claim` (proposal only); `brain_record_decision`,
-`brain_report_outcome` (writes; an agent's decision is stored as proposed, ADR 0023).
+`brain_report_outcome` (writes; both are stored as proposed, ADR 0023).
 
 There is deliberately **no** generic `brain_execute` (§14.1), and no tool to accept, retract or
 correct a claim: an agent proposes, a person decides.
 
 ## Configuration
 
-| Variable                  | Meaning                                                                      |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| `ROBBIE_API_URL`          | Brain Server base URL (default `http://localhost:8080`)                      |
-| `ROBBIE_MCP_TOKEN`        | A device credential issued by the Brain Server, never a session token        |
-| `ROBBIE_ORGANIZATION_ID`  | The organization to act in                                                   |
-| `ROBBIE_MCP_SOURCE_TYPES` | Optional, e.g. `user,device`: the only evidence sources the agent may search |
+| Variable                  | Meaning                                                                                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ROBBIE_API_URL`          | Brain Server base URL (default `http://localhost:8080`)                                                                                                        |
+| `ROBBIE_MCP_TOKEN`        | The token of an [agent](../../docs/agents.md) (`rba_…`). Nothing else is accepted: a session or a device credential would make the agent its person (ADR 0029) |
+| `ROBBIE_ORGANIZATION_ID`  | The organization to act in                                                                                                                                     |
+| `ROBBIE_MCP_SOURCE_TYPES` | Optional, e.g. `user,device`: the only evidence sources the agent may search                                                                                   |
 
 ## Provenance (ADR 0024)
 

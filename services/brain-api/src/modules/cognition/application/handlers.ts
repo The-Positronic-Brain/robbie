@@ -727,7 +727,18 @@ export async function flagDependents(
    * `only` limits it to claims whose doubt was just cleared.
    */
   source?: { origin: string; only?: readonly string[] },
-): Promise<{ flagged: FlaggedDependent[]; truncated: boolean; spared: string[] }> {
+  /**
+   * An agent took back a proposal of its own. What a person has settled does not change how it is
+   * presented because of that, or proposing a premise and withdrawing it would be a way to put any
+   * accepted claim that rests on it in doubt. Those are reported and left alone (ADR 0029).
+   */
+  byAgent = false,
+): Promise<{
+  flagged: FlaggedDependent[];
+  truncated: boolean;
+  spared: string[];
+  settled: string[];
+}> {
   // Load the dependency edges for this space. RLS confines the result to what the caller can
   // read, so the cascade can never reach into another tenant's beliefs.
   const { rows: edges } = await client.query<{
@@ -762,8 +773,20 @@ export async function flagDependents(
     grounded: new Set(groundedRows.map((r) => r.claim_id)),
   });
   if (cascade.flagged.length === 0) {
-    return { flagged: [], truncated: cascade.truncated, spared: cascade.spared };
+    return { flagged: [], truncated: cascade.truncated, spared: cascade.spared, settled: [] };
   }
+
+  // The caller holds them all (`lockClaims`), so none is accepted between this and the update.
+  const settled = byAgent
+    ? (
+        await client.query<{ id: string }>(
+          `SELECT id FROM claims
+            WHERE id = ANY($1::uuid[]) AND review_state = 'accepted' AND deleted_at IS NULL
+            ORDER BY id`,
+          [cascade.flagged],
+        )
+      ).rows.map((row) => row.id)
+    : [];
 
   const { rows: flagged } = await client.query<{ id: string; statement: string }>(
     `UPDATE claims
@@ -774,8 +797,9 @@ export async function flagDependents(
        AND review_state NOT IN ('retracted', 'rejected', 'superseded')
        AND ($3::uuid IS NULL OR needs_review_since IS NULL)
        AND ($4::uuid[] IS NULL OR id = ANY($4::uuid[]))
+       AND id <> ALL($5::uuid[])
      RETURNING id, statement`,
-    [cascade.flagged, reason, source?.origin ?? null, source?.only ?? null],
+    [cascade.flagged, reason, source?.origin ?? null, source?.only ?? null, settled],
   );
 
   return {
@@ -786,6 +810,7 @@ export async function flagDependents(
     })),
     truncated: cascade.truncated,
     spared: cascade.spared,
+    settled,
   };
 }
 
@@ -808,6 +833,7 @@ export async function retractClaimHandler(
     flaggedDependents: FlaggedDependent[];
     truncated: boolean;
     sparedGrounded: string[];
+    sparedSettled: string[];
   }>
 > {
   const { payload } = input;
@@ -838,10 +864,12 @@ export async function retractClaimHandler(
     [payload.claimId, input.actor.type === 'user' ? input.actor.id : null, payload.reason],
   );
 
-  const { flagged, truncated, spared } = await flagDependents(
+  const { flagged, truncated, spared, settled } = await flagDependents(
     client,
     payload.claimId,
     `A claim this one depends on was retracted: ${payload.reason}`,
+    undefined,
+    input.actor.type !== 'user',
   );
 
   return {
@@ -856,6 +884,7 @@ export async function retractClaimHandler(
           flagged_dependent_ids: flagged.map((f) => f.claim_id),
           truncated,
           spared_grounded_ids: spared,
+          ...(settled.length > 0 ? { spared_settled_ids: settled } : {}),
         },
       },
     ],
@@ -871,6 +900,7 @@ export async function retractClaimHandler(
       flaggedDependents: flagged,
       truncated,
       sparedGrounded: spared,
+      sparedSettled: settled,
     },
     ...(claim.mission_id ? { missionId: claim.mission_id } : {}),
   };
@@ -905,6 +935,7 @@ export async function correctClaimHandler(
     flaggedDependents: FlaggedDependent[];
     truncated: boolean;
     sparedGrounded: string[];
+    sparedSettled: string[];
   }>
 > {
   const { payload } = input;
@@ -1025,10 +1056,12 @@ export async function correctClaimHandler(
   // Dependents of the OLD claim need re-examination against the new statement. They are not
   // moved onto the replacement automatically: whether the new wording still supports them is
   // a judgement, not a rewrite.
-  const { flagged, truncated, spared } = await flagDependents(
+  const { flagged, truncated, spared, settled } = await flagDependents(
     client,
     payload.claimId,
     `A claim this one depends on was corrected: ${payload.reason}`,
+    undefined,
+    input.actor.type !== 'user',
   );
 
   return {
@@ -1044,6 +1077,7 @@ export async function correctClaimHandler(
           flagged_dependent_ids: flagged.map((f) => f.claim_id),
           truncated,
           spared_grounded_ids: spared,
+          ...(settled.length > 0 ? { spared_settled_ids: settled } : {}),
         },
       },
     ],
@@ -1060,6 +1094,7 @@ export async function correctClaimHandler(
       flaggedDependents: flagged,
       truncated,
       sparedGrounded: spared,
+      sparedSettled: settled,
     },
     ...(original.mission_id ? { missionId: original.mission_id } : {}),
   };

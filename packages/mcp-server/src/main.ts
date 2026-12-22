@@ -4,6 +4,7 @@
  * Configured through the environment rather than flags, because an MCP client launches this
  * as a subprocess and a credential on a command line ends up in process listings.
  */
+import { agentTokenProblem } from './agent-token.js';
 import { runStdio } from './server.js';
 
 const baseUrl = process.env.ROBBIE_API_URL ?? 'http://localhost:8080';
@@ -19,9 +20,14 @@ if (!token || !organizationId) {
   // stream for the client.
   process.stderr.write(
     'robbie-mcp: ROBBIE_MCP_TOKEN and ROBBIE_ORGANIZATION_ID are required.\n' +
-      'Obtain a device credential from the Brain Server (spec §14.2); do not reuse a ' +
-      'human session token.\n',
+      'Create an agent on the Brain Server and use its token (docs/agents.md); never a ' +
+      'session or device token.\n',
   );
+  process.exit(1);
+}
+const problem = agentTokenProblem(token);
+if (problem) {
+  process.stderr.write(`robbie-mcp: ${problem}`);
   process.exit(1);
 }
 

@@ -545,11 +545,22 @@ export async function recordOutcomeHandler(
   await requireInSpace(client, input, 'missions', payload.missionId);
   await requireInSpace(client, input, 'decisions', payload.decisionId);
 
+  // Saying nothing about it means a person vouches for the result when a person sends it, and only
+  // that the agent says so when an agent does (ADR 0029).
+  const byAgent = input.actor.type === 'service_principal';
+  if (byAgent && payload.verifiedBy === 'user_assertion') {
+    throw badRequest(
+      'An agent cannot say that a person verified this. Leave `verified_by` out, or name the ' +
+        'check or the receipt.',
+    );
+  }
+  const verifiedBy = payload.verifiedBy ?? (byAgent ? 'agent_report' : 'user_assertion');
+
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO outcomes (organization_id, space_id, mission_id, decision_id, statement,
                            result, verified_by, verification_note, created_by, created_by_sp,
-                           source_type)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                           source_type, review_state)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      RETURNING id`,
     [
       input.organizationId,
@@ -558,11 +569,12 @@ export async function recordOutcomeHandler(
       payload.decisionId ?? null,
       payload.statement,
       payload.result,
-      payload.verifiedBy ?? 'user_assertion',
+      verifiedBy,
       payload.verificationNote ?? null,
-      input.actor.type === 'service_principal' ? null : input.actor.id,
-      input.actor.type === 'service_principal' ? input.actor.id : null,
-      input.actor.type === 'service_principal' ? 'model' : 'user',
+      byAgent ? null : input.actor.id,
+      byAgent ? input.actor.id : null,
+      byAgent ? 'model' : 'user',
+      byAgent ? 'proposed' : 'accepted',
     ],
   );
   const outcome = rows[0];
@@ -578,7 +590,7 @@ export async function recordOutcomeHandler(
           outcome_id: outcome.id,
           mission_id: payload.missionId ?? null,
           result: payload.result,
-          verified_by: payload.verifiedBy ?? 'user_assertion',
+          verified_by: verifiedBy,
         },
       },
     ],

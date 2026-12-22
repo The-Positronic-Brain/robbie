@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-17
+- **Amended by:** ADR 0029 (an agent no longer holds a device credential)
 - **Spec reference:** §9.7 (`source_type`), §12.1, §14, §19 (threat 5), ADR 0013, ADR 0023
 
 ## Context
