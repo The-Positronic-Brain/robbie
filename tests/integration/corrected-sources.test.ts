@@ -56,6 +56,7 @@ interface QueueItem {
   needs_review_reason: string | null;
   replaces: { claim_id: string; statement: string }[];
   correction_of: { claim_id: string; statement: string } | null;
+  evidence_id: string | null;
 }
 interface Leased {
   id: string;
@@ -1929,5 +1930,41 @@ describe('the journal lock', () => {
     // The counter is flushed a moment after a transaction ends.
     await new Promise((done) => setTimeout(done, 1200));
     expect(await deadlocks()).toBe(before);
+  });
+});
+
+describe('the note a proposal in the review queue came from', () => {
+  const LINES = ['The Halcion wings are printing.'];
+  const SAID = { statement: 'The Halcion wings are printing.', quote: LINES[0]! };
+  const noteOf = async (statement: string, who = lucia) => {
+    const item = (await queue(who)).find((found) => found.statement === statement);
+    expect(item, statement).toBeDefined();
+    return item!.evidence_id;
+  };
+
+  it('is named for a voice note, null for a typed claim and for a deleted note', async () => {
+    const voice = await note(LINES);
+    await read([SAID]);
+    await propose({ statement: 'The wing moulds are kept in Porto.' });
+    expect(await noteOf(SAID.statement)).toBe(voice.id);
+    expect(await noteOf('The wing moulds are kept in Porto.')).toBeNull();
+
+    await sql('UPDATE evidence SET deleted_at = now() WHERE id = $1', [voice.id]);
+    expect(await noteOf(SAID.statement)).toBeNull();
+  });
+
+  it('is null for somebody who cannot see the space the note is in', async () => {
+    const voice = await note(LINES);
+    await read([SAID]);
+    const added = await send(lucia, 'POST', `/v1/spaces/${space}/members`, {
+      username: home.mariana.username,
+      role: 'reader',
+    });
+    expect(added.statusCode, added.body).toBeLessThan(300);
+    expect(await noteOf(SAID.statement, home.mariana)).toBe(voice.id);
+
+    // The API never lets a citation cross spaces; this is the read holding up if one did.
+    await sql('UPDATE evidence SET space_id = $2 WHERE id = $1', [voice.id, lucia.personalSpaceId]);
+    expect(await noteOf(SAID.statement, home.mariana)).toBeNull();
   });
 });

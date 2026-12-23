@@ -258,3 +258,50 @@ describe('when it is not certain that two claims are one', () => {
     expect(plan.readings[0]).toMatchObject({ propose: true, correctionOf: null });
   });
 });
+
+describe('the second reading once a voice has a name', () => {
+  const SAID = 'I will send the signed report to Meridian on Friday.';
+  const heard = say(`speaker_1: ${SAID}`);
+  const spokenBy = (statement: string, id = 'report'): PriorClaim =>
+    claim({ id, statement, passages: [{ segmentId: 's1', excerpt: SAID }], readFrom: heard });
+
+  // "Voice 1" is how the model is shown `speaker_1`; older proposals say the label itself.
+  for (const label of ['Voice 1', 'speaker_1']) {
+    it(`replaces a proposal that says "${label}"`, () => {
+      const plan = planRereading(
+        [spokenBy(`${label} will send the signed report to Meridian on Friday.`)],
+        [reading('Ines will send the signed report to Meridian on Friday.', SAID)],
+        say(`Ines: ${SAID}`),
+      );
+      expect(plan.undecided).toEqual([{ id: 'report', fate: 'superseded', by: 0, marked: false }]);
+    });
+  }
+
+  it('replaces one that names the voice in the middle of the sentence', () => {
+    const plan = planRereading(
+      [spokenBy('On Friday Voice 1 will send the signed report to Meridian.')],
+      [reading('On Friday Ines will send the signed report to Meridian.', SAID)],
+      say(`Ines: ${SAID}`),
+    );
+    expect(plan.undecided).toEqual([{ id: 'report', fate: 'superseded', by: 0, marked: false }]);
+  });
+
+  it('keeps one in mid-sentence that said the label, on the same lines', () => {
+    const plan = planRereading(
+      [spokenBy('On Friday speaker_1 will send the signed report to Meridian.')],
+      [reading('On Friday Voice 1 will send the signed report to Meridian.', SAID)],
+      heard,
+    );
+    expect(plan.readings[0]).toEqual({ propose: false, same: 'report', correctionOf: null });
+  });
+
+  it('keeps a proposal that said the label when the reading now says "Voice 1"', () => {
+    const plan = planRereading(
+      [spokenBy('speaker_1 will send the signed report to Meridian on Friday.')],
+      [reading('Voice 1 will send the signed report to Meridian on Friday.', SAID)],
+      heard,
+    );
+    expect(plan.undecided).toEqual([{ id: 'report', fate: 'kept', by: 0, marked: false }]);
+    expect(plan.readings[0]).toEqual({ propose: false, same: 'report', correctionOf: null });
+  });
+});

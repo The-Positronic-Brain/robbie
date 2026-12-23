@@ -8,7 +8,7 @@ import {
   type StatementDifference,
   type WordDiff,
 } from './source-meaning.js';
-import { normaliseStatement } from './claim-grounding.js';
+import { normaliseStatement, voicesAsLabels } from './claim-grounding.js';
 
 /**
  * What a second reading of a corrected note does to the claims of the first (ADR 0028).
@@ -79,11 +79,18 @@ const whole = (lines: ReadonlyMap<string, SpokenLine>): string =>
   [...lines.values()].map(spoken).join('\n');
 
 export function planRereading(
-  prior: readonly PriorClaim[],
-  readings: readonly NewReading[],
+  priorClaims: readonly PriorClaim[],
+  newReadings: readonly NewReading[],
   /** The note as it is now, by segment. */
   lines: ReadonlyMap<string, SpokenLine>,
 ): RereadingPlan {
+  // An unnamed voice is one word, the same however the statement writes it.
+  const asLabels = <T extends { statement: string }>(claim: T): T => ({
+    ...claim,
+    statement: voicesAsLabels(claim.statement),
+  });
+  const prior = priorClaims.map(asLabels);
+  const readings = newReadings.map(asLabels);
   const plan: RereadingPlan = {
     readings: readings.map(() => ({ propose: true, same: null, correctionOf: null })),
     undecided: [],

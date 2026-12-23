@@ -95,6 +95,12 @@ export const ReviewQueueItem = Type.Object(
     created_at: Timestamp,
     /** A decimal string, as it has always been sent. */
     support_count: Type.String(),
+    evidence_id: Type.Optional(
+      Type.Union([Uuid, Type.Null()], {
+        description:
+          'The note its first supporting citation is in; null when the caller sees none.',
+      }),
+    ),
     ...CorrectedSource,
     ...ProposedByAgent,
   },

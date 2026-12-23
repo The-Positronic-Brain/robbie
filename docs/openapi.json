@@ -5132,6 +5132,19 @@
                           "support_count": {
                             "type": "string"
                           },
+                          "evidence_id": {
+                            "description": "The note its first supporting citation is in; null when the caller sees none.",
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "description": "UUIDv7 — time-ordered, so IDs sort by creation.",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "version": {
                             "minimum": 0,
                             "type": "integer"

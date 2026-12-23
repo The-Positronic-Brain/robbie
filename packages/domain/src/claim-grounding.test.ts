@@ -34,3 +34,14 @@ describe('normaliseStatement', () => {
     );
   });
 });
+
+describe('normaliseStatement and unnamed voices', () => {
+  it('reads "Voice 1" and the stored label as the same speaker', () => {
+    expect(normaliseStatement('Voice 1 will send the report.')).toBe(
+      normaliseStatement('speaker_1 will send the report'),
+    );
+    expect(normaliseStatement('Voice 1 will go.')).not.toBe(
+      normaliseStatement('Voice 11 will go.'),
+    );
+  });
+});

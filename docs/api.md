@@ -235,6 +235,8 @@ change of case, accents, spacing or punctuation alone reaches nothing.
 
 **On claims** (`GET /v1/claims/review-queue`, `GET /v1/claims/{id}/provenance`), all additive:
 
+- `evidence_id` (review queue only): the note of the claim's first supporting citation, to open it
+  (to name its voices, say). Null for a claim without one, a deleted note or one you cannot see.
 - `version`: what a command on this claim names as `expected_version`.
 - `source_corrected`, `source_corrected_at`: the note was corrected after the claim was made from it,
   and neither a new reading nor a person has looked at the claim since. A **proposal** says it here

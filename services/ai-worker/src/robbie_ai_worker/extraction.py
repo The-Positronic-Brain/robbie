@@ -265,6 +265,22 @@ class OpenAICompatibleChat:
         return choice["message"]["content"]
 
 
+#: A diarizer's label for a voice nobody has named yet.
+_DIARIZER_LABEL = re.compile(r"speaker_(\d+)")
+
+#: The same voice written as a name, which is not one.
+_UNNAMED_VOICE = re.compile(r"(?:voice|speaker)[ _]?\d+", re.IGNORECASE)
+
+
+def _speaker_for_model(label: str) -> str:
+    """``speaker_1`` as "Voice 1", what people are shown; a typed name as it is.
+
+    For prompts only: the server compares stored labels with those of the job payload.
+    """
+    voice = _DIARIZER_LABEL.fullmatch(label)
+    return f"Voice {voice[1]}" if voice else label
+
+
 def build_user_message(segments: list[dict[str, str]]) -> str:
     parts = []
     for segment in segments:
@@ -275,7 +291,7 @@ def build_user_message(segments: list[dict[str, str]]) -> str:
         if isinstance(speaker, str) and speaker.strip():
             # A diarizer's label or a name a person typed: text all the same, so no quotes or
             # angle brackets that could close the attribute or the tag.
-            clean = re.sub(r'["<>]', "", speaker).strip()[:64]
+            clean = re.sub(r'["<>]', "", _speaker_for_model(speaker)).strip()[:64]
             if clean:
                 label = f' speaker="{clean}"'
         parts.append(f'<segment id="{segment["segment_id"]}"{label}>\n{text}\n</segment>')
@@ -359,6 +375,8 @@ def _parse_entities(raw: Any) -> list[dict[str, str]]:
         name = " ".join(name.split())[:120]
         kind = kind.strip().lower()
         if not name or kind not in ENTITY_KINDS or name.casefold() in seen:
+            continue
+        if _UNNAMED_VOICE.fullmatch(name):
             continue
         seen.add(name.casefold())
         out.append({"name": name, "kind": kind})

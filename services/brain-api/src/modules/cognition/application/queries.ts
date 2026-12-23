@@ -160,6 +160,11 @@ export async function listClaimsForReview(
               (SELECT count(*) FROM claim_support s
                 WHERE s.claim_id = c.id AND s.support_type = 'supports'
                   AND s.deleted_at IS NULL) AS support_count,
+              -- Both tables under the caller's RLS: a note they cannot see is null.
+              (SELECT e.id FROM claim_support s
+                 JOIN evidence e ON e.id = s.evidence_id AND e.deleted_at IS NULL
+                WHERE s.claim_id = c.id AND s.support_type = 'supports' AND s.deleted_at IS NULL
+                ORDER BY s.created_at, s.id LIMIT 1) AS evidence_id,
               ${CORRECTED_SOURCE_COLUMNS}
        FROM claims c
        ${CORRECTED_SOURCE_JOIN}

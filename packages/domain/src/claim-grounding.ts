@@ -29,7 +29,15 @@ export function quoteIsGrounded(quote: string, sourceText: string): boolean {
   return normalise(sourceText).includes(q);
 }
 
+/**
+ * A statement with "Voice 1" written as the stored label, `speaker_1`. A model is shown the
+ * former and older claims say the latter. For comparing only, never for storing.
+ */
+export function voicesAsLabels(statement: string): string {
+  return statement.replace(/\bvoice (\d+)\b/giu, 'speaker_$1');
+}
+
 /** The statement a duplicate check compares: case, spacing and trailing full stops ignored. */
 export function normaliseStatement(statement: string): string {
-  return normalise(statement).replace(/[.\s]+$/u, '');
+  return normalise(voicesAsLabels(statement)).replace(/[.\s]+$/u, '');
 }
