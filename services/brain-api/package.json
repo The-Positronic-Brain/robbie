@@ -16,7 +16,7 @@
     "@robbie-brain/db": "workspace:*",
     "@robbie-brain/domain": "workspace:*",
     "@sinclair/typebox": "^0.34.52",
-    "fastify": "^5.12.9",
+    "fastify": "^5.12.10",
     "jose": "^5.10.0",
     "pg": "^8.23.1"
   },
