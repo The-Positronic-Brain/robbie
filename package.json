@@ -58,7 +58,7 @@
     "testcontainers": "^11.14.0",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.76.0",
+    "typescript-eslint": "^8.79.0",
     "vitest": "^4.1.12"
   }
 }
